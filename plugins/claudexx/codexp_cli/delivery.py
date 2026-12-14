@@ -1,0 +1,55 @@
+"""Write-ahead state for delivery and recovery without another injection."""
+
+from datetime import datetime, timezone
+
+from . import history
+
+
+def make_plan(report, thread_id, fingerprints, instructions_version, refresh_scope, payload_digest):
+    return {
+        "format": 1,
+        "revision": report["sha256"],
+        "thread": thread_id,
+        "payload": payload_digest,
+        "markers": {str(seq): fingerprint for seq, fingerprint in fingerprints.items()},
+        "last_seq": report["preserved"],
+        "archive_classification": report["classification"],
+        "source_snapshot": {"bytes": report.get("source_bytes"), "file_id": report.get("source_identity")},
+        "instructions_version": instructions_version,
+        "refresh_scope": refresh_scope,
+    }
+
+
+def validate(plan, thread, db):
+    if not isinstance(plan, dict) or plan.get("format") != 1 or plan.get("thread") != thread:
+        raise history.TransferError("This pending delivery predates recovery metadata or belongs to another thread.")
+    markers = {int(seq): digest for seq, digest in plan["markers"].items()}
+    report = history.metadata(db)
+    if report["sha256"] != plan["revision"] or history.markers(db, markers) != markers:
+        raise history.TransferError("The archive changed since the pending delivery. Its receipt remains intact.")
+
+
+def apply(state, plan, *, uncertain=False):
+    markers = plan["markers"]
+    if uncertain:
+        held = state.setdefault("uncertain_markers", {})
+        held.update(markers)
+        state.setdefault("unverified_deliveries", []).append({
+            "payload": plan["payload"], "revision": plan["revision"],
+            "records": sorted(int(seq) for seq in markers),
+            "instructions_version": plan["instructions_version"],
+        })
+    else:
+        state.setdefault("delivered", {}).update(markers)
+        state["injected"] = sorted(set(state.get("injected", [])) | {int(seq) for seq in markers})
+        if plan["payload"]:
+            note_sync(state, "claude-to-codex")
+    for key in ("revision", "last_seq", "archive_classification", "source_snapshot",
+                "instructions_version", "refresh_scope"):
+        if plan[key] is not None:
+            state[key] = plan[key]
+    state.pop("pending_injection", None)
+
+
+def note_sync(state, direction):
+    state["last_sync"] = {"direction": direction, "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}

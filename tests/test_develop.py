@@ -1,0 +1,550 @@
+import contextlib
+import io
+import json
+from pathlib import Path
+import sqlite3
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+import uuid
+
+from codexp_cli import bridge, codexp as c, history as h, picker
+from codexp_cli.progress import Progress
+from codexp_cli.provenance import CLAUDE_EVIDENCE
+from database_guard import fail_database
+from test_overnight import converted, line, row
+
+
+def message(mid, kind, value):
+    if kind == "userMessage":
+        return {"id": mid, "type": kind, "content": [{"type": "text", "text": value}]}
+    return {"id": mid, "type": kind, "text": value}
+
+
+def native_turn(tid, *items):
+    return {"id": tid, "status": "completed", "items": list(items)}
+
+
+class Native:
+    """Strict synthetic JSON-RPC stand-in. No native stores or techniques of inference."""
+
+    def __init__(self, tid, turns=()):
+        self.tid = tid
+        self.turns = list(turns)
+        self.calls = []
+        self.injected = []
+        self.status = "idle"
+        self.cwd = None
+
+    def request(self, method, params):
+        self.calls.append(method)
+        if "threadId" in params:
+            assert params["threadId"] == self.tid
+        if method == "thread/read":
+            return {"thread": {"id": self.tid, "status": {"type": self.status}, "cwd": self.cwd}}
+        if method == "thread/turns/list":
+            assert params["itemsView"] == "full" and params["sortDirection"] == "desc"
+            page = int(params.get("cursor", "0"))
+            turns = list(reversed(self.turns))
+            return {"data": turns[page:page + 1], "nextCursor": str(page + 1) if page + 1 < len(turns) else None}
+        if method == "thread/resume":
+            return {"thread": {"id": self.tid}, "activePermissionProfile": {"id": ":workspace"}}
+        if method == "thread/inject_items":
+            self.injected.extend(params["items"])
+            return {}
+        raise AssertionError(method)
+
+
+class DevelopTest(unittest.TestCase):
+    def setUp(self):
+        guard = patch.object(sqlite3, "connect", fail_database)
+        guard.start()
+        self.addCleanup(guard.stop)
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.profile = self.root / "isolated"
+        self.group = self.profile / "projects" / "-test"
+        self.group.mkdir(parents=True)
+        self.sid = str(uuid.uuid4())
+        self.tid = str(uuid.uuid4())
+        self.root_state = self.root / "private"
+        self.root_state.mkdir(mode=0o700)
+        self.sessions = h.private_dir(self.root_state / "sessions")
+        self.directory = h.private_dir(self.sessions / self.sid)
+        self.state_path = self.directory / "binding.json"
+        self.source = self.group / f"{self.sid}.jsonl"
+        self.source.touch()
+        self.state = {"uuid": self.sid, "thread_id": self.tid, "cwd": str(self.root)}
+        h.atomic_json(self.state_path, self.state)
+        for key, value in (("ROOT", self.root_state), ("PROFILE", self.profile), ("PROJECTS", self.root)):
+            guard = patch.object(h, key, value)
+            guard.start()
+            self.addCleanup(guard.stop)
+
+    def test_return_is_incremental_bound_and_ignores_roundtrip_echoes(self):
+        server = Native(self.tid, [
+            native_turn("turn-1", message("u1", "userMessage", "Keep all requests idempotent."),
+                        message("i1", "agentMessage", CLAUDE_EVIDENCE + " forward-only fixture"),
+                        message("a1", "agentMessage", "Redis alternative rejected for predictable retries."),
+                        message("p1", "plan", "Validate the three scenarios.")),
+            native_turn("turn-2", {"id": "r1", "type": "reasoning", "content": ["private fixture"]},
+                        {"id": "t1", "type": "commandExecution", "command": "python -m unittest",
+                         "aggregatedOutput": "Ran 3 tests. OK", "exitCode": 0, "cwd": str(self.root)},
+                        {"id": "c1", "type": "contextCompaction"}),
+        ])
+        evidence, checkpoint = bridge.collect(server, self.tid, {})
+        value = bridge.prepare(self.directory, self.state, self.state_path, evidence, checkpoint, [])
+        self.assertIn("Redis alternative", str(evidence))
+        self.assertIn("Ran 3 tests", str(evidence))
+        self.assertNotIn("private fixture", str(evidence))
+        self.assertNotIn("forward-only fixture", str(evidence))
+        self.assertEqual(value, bridge.prepare(self.directory, self.state, self.state_path, evidence, checkpoint, []))
+        with self.assertRaises((OSError, h.TransferError)):
+            bridge.packet(self.directory, str(uuid.uuid4()), value["receipt"])
+        self.assertNotIn("Redis", bridge.shell_line("claude-profile", self.sid, value["receipt"]))
+        bridge.acknowledge(self.state, self.state_path, value)
+        self.assertEqual(bridge.collect(server, self.tid, self.state["return_checkpoint"]), ([], None))
+        server.turns.append(native_turn("turn-3", message("a2", "agentMessage", "New decision: block retries."),
+                                        message("dupe", "agentMessage", "Redis alternative rejected for predictable retries.")))
+        newer, position = bridge.collect(server, self.tid, self.state["return_checkpoint"])
+        self.assertEqual([entry["item"] for entry in newer], ["a2"])
+        self.assertEqual(position[0]["id"], "turn-3")
+        server.turns.pop(1)
+        with self.assertRaisesRegex(h.TransferError, "disappeared"):
+            bridge.collect(server, self.tid, self.state["return_checkpoint"])
+
+    def test_markers_are_filtered_without_losing_claude_lineage(self):
+        history = [
+            row(self.sid, "a", "user", "original fixture priority"),
+            row(self.sid, "b", "user", bridge.prompt(self.sid, str(uuid.uuid4())), "a"),
+            row(self.sid, "c", "assistant", "[codexp:return-review] repeated return", "b"),
+            row(self.sid, "d", "user", "new fixture priority", "c"),
+        ]
+        database, report = converted(self.sid, history)
+        self.assertEqual(report["preserved"], 2)
+        self.assertTrue(all(entry["lane"] == "active" for entry in database.rows.values()))
+
+    def test_ten_round_trips_keep_only_each_directions_new_evidence(self):
+        server = Native(self.tid)
+        records = []
+        delivered = {}
+        after = 0
+        parent = None
+        for index in range(10):
+            decision = f"Independent Codex decision {index}."
+            follow_up = f"Independent Claude decision {index}."
+            server.turns.append(native_turn(f"turn-{index}",
+                message(f"echo-{index}", "agentMessage", CLAUDE_EVIDENCE + " " + str(parent)),
+                message(f"decision-{index}", "userMessage", decision)))
+            evidence, position = bridge.collect(server, self.tid, self.state.get("return_checkpoint", {}))
+            self.assertEqual([entry["text"] for entry in evidence], [decision])
+            packet = bridge.prepare(self.directory, self.state, self.state_path, evidence, position, [])
+            bridge.acknowledge(self.state, self.state_path, packet)
+            self.assertEqual(bridge.collect(server, self.tid, self.state["return_checkpoint"]), ([], None))
+            receipt = f"receipt-{index}"
+            records.extend((row(self.sid, receipt, "assistant", bridge.review_marker(packet["receipt"]), parent),
+                            row(self.sid, f"source-{index}", "user", follow_up, receipt)))
+            parent = f"source-{index}"
+            database, report = converted(self.sid, records)
+            excerpts, selected, _ = c.sample(database, 8_000, set(delivered), after=after,
+                                              fingerprints=delivered.values())
+            self.assertEqual(len(selected), 1)
+            self.assertIn(follow_up, excerpts)
+            self.assertNotIn(decision, excerpts)
+            delivered.update(h.markers(database, selected))
+            after = report["preserved"]
+        self.assertEqual(len(delivered), 10)
+        self.assertEqual(self.state["thread_id"], self.tid)
+
+    def test_return_hook_only_attaches_to_explicit_validated_session(self):
+        server = Native(self.tid, [native_turn("turn-1", message("a1", "agentMessage", "new fixture decision"))])
+        evidence, checkpoint = bridge.collect(server, self.tid, {})
+        value = bridge.prepare(self.directory, self.state, self.state_path, evidence, checkpoint, [])
+        payload = {"hook_event_name": "UserPromptSubmit", "prompt": bridge.prompt(self.sid, value["receipt"]),
+                   "transcript_path": str(self.source), "session_id": str(uuid.uuid4())}
+        def submit():
+            output = io.StringIO()
+            with (patch.object(c, "configure"), patch.dict(c.os.environ, {}, clear=True),
+                  patch.object(c.sys, "stdin", io.StringIO(json.dumps(payload))),
+                  contextlib.redirect_stdout(output)):
+                self.assertEqual(c.receive_return(self.profile), 0)
+            return json.loads(output.getvalue()) if output.getvalue() else None
+        self.assertEqual(submit()["decision"], "block")
+        payload["session_id"] = self.sid
+        self.assertIn("new fixture decision", submit()["hookSpecificOutput"]["additionalContext"])
+        self.assertIn("return_pending", json.loads(self.state_path.read_text()))
+        failed = dict(payload, hook_event_name="StopFailure", last_assistant_message="simulated quota error")
+        with patch.object(c.sys, "stdin", io.StringIO(json.dumps(failed))):
+            self.assertEqual(c.confirm_return(self.profile), 0)
+        self.assertIn("new fixture decision", submit()["hookSpecificOutput"]["additionalContext"])
+        completed = dict(payload, hook_event_name="Stop", last_assistant_message=bridge.review_marker(value["receipt"]))
+        with (patch.object(c, "configure"), patch.dict(c.os.environ, {}, clear=True),
+              patch.object(c.sys, "stdin", io.StringIO(json.dumps(completed)))):
+            self.assertEqual(c.confirm_return(self.profile), 0)
+        self.assertNotIn("return_pending", json.loads(self.state_path.read_text()))
+        self.assertIn("already confirmed", submit()["hookSpecificOutput"]["additionalContext"])
+        payload["prompt"] = "regular unrelated prompt"
+        self.assertIsNone(submit())
+
+    def test_picker_ten_sessions_no_transcript_reads(self):
+        entries = []
+        for i in range(10):
+            sid = self.sid if i == 2 else str(uuid.uuid4())
+            file = self.group / f"{sid}.jsonl"
+            file.write_bytes(line(row(sid, "old", "user", f"private fixture {i}")))
+            entries.append({"sessionId": sid, "customTitle": f"Team {i} \x1b",
+                            "projectPath": str(self.root), "firstPrompt": "Never list this field"})
+        (self.group / "sessions-index.json").write_text(json.dumps({"entries": entries}))
+        real_open = Path.open
+        def safe_open(path, *args, **kwargs):
+            if path.suffix == ".jsonl":
+                raise AssertionError("Picker attempted to open a transcript")
+            return real_open(path, *args, **kwargs)
+        with patch.object(Path, "open", safe_open):
+            results = picker.sessions(self.profile, self.root_state, self.root)
+        output = io.StringIO()
+        inputs = iter(["/Team 2", "1"])
+        self.assertEqual(picker.choose(results, get=lambda: next(inputs), output=output), self.sid)
+        self.assertEqual(len(results), 10)
+        self.assertNotIn("Never list", output.getvalue())
+        self.assertNotIn("\x1b", output.getvalue())
+
+    def test_claude_resume_without_a_pending_receipt_leaves_no_state(self):
+        unknown = str(uuid.uuid4())
+        transcript = self.group / f"{unknown}.jsonl"
+        transcript.touch()
+        for sid, source in ((unknown, transcript), (self.sid, self.source)):
+            payload = {"hook_event_name": "SessionStart", "source": "resume",
+                       "session_id": sid, "transcript_path": str(source)}
+            with (patch.object(c, "configure"), patch.object(c, "plugin_profile", return_value=self.profile),
+                  patch.dict(c.os.environ, {}, clear=True), patch.object(c.sys, "stdin", io.StringIO(json.dumps(payload))),
+                  contextlib.redirect_stdout(io.StringIO()) as output):
+                self.assertEqual(c.receive_return(self.profile, plugin_launcher="fixture"), 0)
+                self.assertEqual(output.getvalue(), "")
+        self.assertFalse((self.sessions / unknown).exists())
+        self.assertFalse((self.directory / "lock").exists())
+
+    def test_claude_resume_after_beta6_acknowledgement_ignores_stale_startup_receipt(self):
+        acknowledged = str(uuid.uuid4())
+        self.state.update(resume_receipt=acknowledged, return_checkpoint={"last_receipt": acknowledged})
+        h.atomic_json(self.state_path, self.state)
+        payload = {"hook_event_name": "SessionStart", "source": "resume",
+                   "session_id": self.sid, "transcript_path": str(self.source)}
+        with (patch.object(c, "configure"), patch.object(c, "plugin_profile", return_value=self.profile),
+              patch.dict(c.os.environ, {}, clear=True), patch.object(c.sys, "stdin", io.StringIO(json.dumps(payload))),
+              patch.object(h, "locked", side_effect=AssertionError("An acknowledged receipt must not take the lock")),
+              contextlib.redirect_stdout(io.StringIO()) as output):
+            self.assertEqual(c.receive_return(self.profile, plugin_launcher="fixture"), 0)
+            self.assertEqual(output.getvalue(), "")
+
+    def test_return_revalidates_the_origin_inside_the_transfer_lock(self):
+        self.state.update(origin_profile=str(self.root / "other-profile"))
+        h.atomic_json(self.state_path, self.state)
+        with patch.object(c, "AppServer", side_effect=AssertionError("App Server opened for mismatched origin")):
+            with self.assertRaisesRegex(h.TransferError, "selected Claude session and profile"):
+                c.prepare_return(self.tid, None, source_id=self.sid, hook_turn="fixture")
+
+    def test_refresh_updates_existing_thread_with_preview_and_no_repeat(self):
+        db, report = converted(self.sid, [
+            row(self.sid, "one", "user", "Initial fixture decision needs clarification"),
+            row(self.sid, "two", "assistant", "Architecture requires sorted keys", "one"),
+            row(self.sid, "tri", "user", "Correction: keep the original sequence", "two"),
+        ])
+        self.state.update(revision=report["sha256"], last_seq=report["preserved"],
+                          delivered={"1": h.markers(db, [1])[1]}, injected=[1], archive_classification=2)
+        h.atomic_json(self.state_path, self.state)
+        native = Native(self.tid)
+        args = SimpleNamespace(refresh_context=True, preview=True, mode="max", summarize=False, context_tokens=None)
+        before = self.state_path.read_bytes()
+        with (patch.object(c, "AppServer", return_value=contextlib.nullcontext(native)),
+              patch.object(h, "read_archive", return_value=contextlib.nullcontext(db)),
+              patch.object(c, "model_config", return_value={"model_context_window": 300_000})):
+            def apply():
+                state = c.load_binding(self.state_path, self.sid, self.tid)
+                return c.inject(args, Progress("max", quiet=True), "synthetic", {}, self.directory,
+                                report, state, self.state_path, self.root, [], False)
+            self.assertTrue(apply()[0])
+            self.assertEqual(self.state_path.read_bytes(), before)
+            self.assertNotIn("thread/resume", native.calls)
+            args.preview = False
+            self.assertTrue(apply()[0])
+            self.assertEqual(sum(call == "thread/inject_items" for call in native.calls), 1)
+            serialized = json.dumps(native.injected)
+            self.assertIn("--around 2", serialized)
+            self.assertIn("--prior-context", serialized)
+            self.assertNotIn("Initial fixture decision", serialized)
+            sync = c.load_binding(self.state_path, self.sid, self.tid)["last_sync"]
+            self.assertEqual(sync["direction"], "claude-to-codex")
+            self.assertFalse(apply()[0])
+            self.assertEqual(sum(call == "thread/inject_items" for call in native.calls), 1)
+            self.assertEqual(c.load_binding(self.state_path, self.sid, self.tid)["thread_id"], self.tid)
+            self.assertEqual(c.load_binding(self.state_path, self.sid, self.tid)["last_sync"], sync)
+
+    def test_unicode_return_paging_is_byte_bounded(self):
+        value = {"records": [{"text": "🧪á" * 1000}], "verified_projects": [], "source": self.sid,
+                 "receipt": str(uuid.uuid4())}
+        output = bridge.render(value, limit=500)
+        self.assertLessEqual(len(output.encode()), 500)
+        offset = int(output.rsplit("--offset ", 1)[1][:-1])
+        self.assertIn("Continue", bridge.render(value, limit=500, offset=offset))
+
+    def test_native_link_refresh_updates_the_native_reference_before_mod_resume(self):
+        db, report = converted(self.sid, [row(self.sid, "old", "user", "Preserve the fixture order.")])
+        launcher = self.root / "stable helper" / "codexp"
+        self.state.update(revision=report["sha256"], last_seq=report["preserved"], injected=[1],
+                          delivered={"1": h.markers(db, [1])[1]}, archive_classification=report["classification"],
+                          native_reference=True, instructions_version=2, history_launcher=str(launcher))
+        h.atomic_json(self.state_path, self.state)
+        native = Native(self.tid)
+        args = SimpleNamespace(refresh_context=True, preview=False, mode="max", summarize=False, context_tokens=None)
+        with (patch.object(c, "AppServer", return_value=contextlib.nullcontext(native)),
+              patch.object(h, "read_archive", return_value=contextlib.nullcontext(db)),
+              patch.object(c, "model_config", return_value={"model_context_window": 300_000})):
+            self.assertFalse(c.inject(args, Progress("max", quiet=True), "synthetic", {}, self.directory,
+                                      report, self.state, self.state_path, self.root, [], False)[0])
+        self.assertEqual(len(native.injected), 1)
+        instruction = native.injected[0]["item"]["content"][0]["text"]
+        self.assertIn("$to-claude", instruction)
+        self.assertIn(str(launcher), instruction)
+        self.assertIn(f"--profile-dir {self.profile}", instruction)
+        self.assertNotIn("Preserve the fixture order.", instruction)
+        stored = c.load_binding(self.state_path, self.sid, self.tid)
+        self.assertEqual(stored["instructions_version"], c.INSTRUCTIONS_VERSION)
+        self.assertFalse(c.needs_native_reference(stored, True))
+
+    def test_profile_partitions_identical_uuids(self):
+        other = self.root / "other-profile"
+        group = other / "projects" / "-test"
+        group.mkdir(parents=True)
+        other_source = group / self.source.name
+        other_source.touch()
+        state = self.root / "distribution-state"
+        self.addCleanup(setattr, h, "ROOT", h.ROOT)
+        with patch.dict(c.os.environ, {"CODEXP_HOME": str(state), "CODEXP_WORKSPACE": str(self.root)}, clear=True):
+            c.configure(profile=self.profile, write=True)
+            selected_first = h.ROOT
+            self.assertEqual(h.find_source(self.sid), self.source)
+            c.configure(profile=other, write=True)
+            self.assertNotEqual(selected_first, h.ROOT)
+            self.assertEqual(h.find_source(self.sid), other_source)
+
+    def test_session_catalog_reads_only_metadata_and_can_select_preserved_history(self):
+        (self.group / "sessions-index.json").write_text(json.dumps({"entries": [{"sessionId": self.sid,
+            "firstPrompt": "Never show this synthetic private prompt", "projectPath": None}]}))
+        self.state.update(opening=str(self.group), cwd=str(self.directory), codex_cwd=str(self.root),
+                          codex_title="Verified Codex fixture title",
+                          projects=[{"root": str(self.root)}, {"root": str(self.root.parent)}],
+                          return_pending={"receipt": str(uuid.uuid4())})
+        h.atomic_json(self.state_path, self.state)
+        archive = self.directory / "history.sqlite3"
+        archive.write_bytes(b"not opened by metadata listing")
+        archive.chmod(0o600)
+        original_open = Path.open
+
+        def metadata_only(path, *args, **kwargs):
+            if path.suffix in {".jsonl", ".sqlite3"}:
+                raise AssertionError(f"Catalog opened a source or archive: {path.name}")
+            return original_open(path, *args, **kwargs)
+
+        def command(*args):
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(c.main([*args, "--json"]), 0)
+            return json.loads(output.getvalue())
+
+        with patch.object(Path, "open", metadata_only), patch.object(c, "configure"):
+            original, = command("sessions", "--search", "Codex fixture")
+            self.assertEqual(original["opening"], str(self.group))
+            self.assertEqual(original["codex_cwd"], str(self.root))
+            self.assertEqual(original["projects"], [str(self.root)])
+            self.assertEqual(original["pending"], ["Claude receipt"])
+            self.assertIsNone(original["last_sync"])
+            self.assertEqual(original["archive_bytes"], archive.stat().st_size)
+            self.assertEqual(original["title"], "")
+            self.assertEqual(command("status", self.tid[:8]), [original])
+            self.source.unlink()
+            saved, = command("status", self.sid)
+            self.assertFalse(saved["source_available"])
+            self.assertIsNone(saved["mtime"])
+            self.assertEqual(saved["state"], "linked; source unavailable")
+            self.state_path.unlink()
+            archived, = command("status")
+            self.assertEqual(archived["id"], self.sid)
+            self.assertIsNone(archived["thread"])
+            self.assertEqual(archived["state"], "archived; unlinked")
+            self.assertEqual(picker.choose([archived], get=lambda: "1", output=io.StringIO()), self.sid)
+
+    def test_catalog_refuses_metadata_from_mismatched_profile_binding(self):
+        self.state.update(profile_id="different-profile", codex_title="Private other fixture title")
+        h.atomic_json(self.state_path, self.state)
+        rows = picker.sessions(self.profile, self.root_state, self.root)
+        self.assertEqual(rows[0]["state"], "binding unavailable")
+        self.assertIsNone(rows[0]["thread"])
+        self.assertEqual(rows[0]["codex_title"], "")
+        with self.assertRaises(h.TransferError):
+            c.load_binding(self.state_path, self.sid, None)
+
+    def test_status_checks_ambiguity_across_both_agent_identifiers(self):
+        same = {"id": "00000011-0000-4000-8000-000000000001", "thread": "00000011-0000-4000-8000-000000000002"}
+        different = {"id": "00000011-0000-4000-8000-000000000003", "thread": None}
+        with patch.object(c, "configure"), patch.object(picker, "sessions", return_value=[same]) as lookup:
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(c.main(["status", "00000011", "--json"]), 0)
+                self.assertEqual(json.loads(output.getvalue()), [same])
+            lookup.return_value.append(different)
+            with self.assertRaisesRegex(h.TransferError, "No unique session"):
+                c.main(["status", "00000011", "--json"])
+
+    def test_native_head_change_during_collection_leaves_previous_state(self):
+        class ChangingNative(Native):
+            def request(self, method, params):
+                if method == "thread/read" and self.calls:
+                    self.turns.append(native_turn("unexpected-turn", message("at", "agentMessage", "another edit")))
+                return super().request(method, params)
+        native = ChangingNative(self.tid, [native_turn("turn1", message("a", "agentMessage", "evidence"))])
+        before = self.state_path.read_bytes()
+        with self.assertRaisesRegex(h.TransferError, "changed while"):
+            bridge.collect(native, self.tid, {})
+        self.assertEqual(self.state_path.read_bytes(), before)
+
+    def test_duplicate_user_wording_at_different_turns_is_preserved(self):
+        native = Native(self.tid, [
+            native_turn("turn1", message("u1", "userMessage", "Use the original ordering.")),
+            native_turn("turn2", message("u2", "userMessage", "Use the original ordering.")),
+        ])
+        evidence, _ = bridge.collect(native, self.tid, {})
+        self.assertEqual([entry["item"] for entry in evidence], ["u1", "u2"])
+
+    def test_provisional_native_id_survives_failure_then_refuses_uncertain_reinjection(self):
+        class UncertainNative(Native):
+            def request(self, method, params):
+                if method == "thread/start":
+                    self.calls.append(method)
+                    return {"thread": {"id": self.tid}}
+                if method == "thread/inject_items":
+                    self.calls.append(method)
+                    raise h.TransferError("simulated lost acknowledgement")
+                return super().request(method, params)
+        native = UncertainNative(self.tid)
+        db, report = converted(self.sid, [row(self.sid, "u1", "user", "Recoverable fictional objective")])
+        args = SimpleNamespace(mode="max", summarize=False, context_tokens=None)
+        with (patch.object(c, "AppServer", return_value=contextlib.nullcontext(native)),
+              patch.object(h, "read_archive", return_value=contextlib.nullcontext(db)),
+              patch.object(c, "model_config", side_effect=[{"model_context_window": 4_000},
+                                                          {"model_context_window": 100_000}])):
+            def apply(binding):
+                return c.inject(args, Progress("max", quiet=True), "synthetic", {}, self.directory,
+                                report, binding, self.state_path, self.root, [], False)
+            with self.assertRaisesRegex(h.TransferError, "too small"):
+                apply({})
+            reusable = c.load_binding(self.state_path, self.sid, self.tid)
+            with self.assertRaisesRegex(h.TransferError, "lost acknowledgement"):
+                apply(reusable)
+        self.assertEqual(native.calls.count("thread/start"), 1)
+        self.assertEqual(native.calls.count("thread/inject_items"), 1)
+        with self.assertRaisesRegex(h.TransferError, "no confirmation"):
+            c.load_binding(self.state_path, self.sid, self.tid)
+
+    def test_native_active_cannot_be_forwarded(self):
+        server = Native(self.tid)
+        server.status = "active"
+        with self.assertRaisesRegex(h.TransferError, "Close"):
+            bridge.collect(server, self.tid, {})
+
+    def test_codex_hook_excludes_only_its_own_turn_and_preserves_acknowledged_evidence(self):
+        native = Native(self.tid, [native_turn("finished", message("decision", "userMessage", "Synthetic decision")),
+                                   {"id": "hook-turn", "status": "inProgress", "items": []}])
+        native.status = "active"
+        evidence, checkpoint = bridge.collect(native, self.tid, {}, omit_turn="hook-turn")
+        self.assertEqual([record["text"] for record in evidence], ["Synthetic decision"])
+        self.assertEqual(checkpoint[0]["id"], "finished")
+        self.assertNotIn("thread/resume", native.calls)
+        with self.assertRaisesRegex(h.TransferError, "current Codex turn"):
+            bridge.collect(native, self.tid, {}, omit_turn="unrelated")
+        native.turns[-1]["status"] = "completed"
+        native.turns[-1]["items"].append(message("bridge", "userMessage", "$claudexx:to-claude --no-copy"))
+        evidence, _ = bridge.collect(native, self.tid, {}, omit_turn="next-hook")
+        self.assertEqual([record["text"] for record in evidence], ["Synthetic decision"])
+
+    def test_codex_hook_does_not_run_potentially_slow_project_inspections(self):
+        native = Native(self.tid, [native_turn("finished", {
+            "id": "change", "type": "fileChange", "status": "completed",
+            "changes": [{"path": str(self.root / "fictional.yaml")}],
+        })])
+        self.state.update(origin_profile=str(self.profile), projects=[{"root": str(self.root)}])
+        h.atomic_json(self.state_path, self.state)
+        home = self.root / "isolated-codex"
+        with (patch.object(c, "AppServer", return_value=contextlib.nullcontext(native)),
+              patch.object(c, "actual_dir", return_value=self.root),
+              patch.object(c, "codex_executable", return_value="synthetic"),
+              patch.object(c, "linked_codex_home", return_value=home),
+              patch.object(c, "project_state", side_effect=AssertionError("Git is outside the hook budget")),
+              patch.object(h, "find_source", return_value=self.source)):
+            packet = c.prepare_return(self.tid, "fictional-claude", hook_turn="our-hook", expected_home=home)
+        self.assertEqual(packet["command"], f"fictional-claude --resume {self.sid}")
+        state = json.loads(self.state_path.read_bytes())
+        receipt = bridge.packet(self.directory, self.sid, state["return_pending"]["receipt"])
+        self.assertEqual(receipt["verified_projects"], [])
+        self.assertIn("fictional.yaml", receipt["records"][0]["paths"][0])
+
+    def test_return_alias_uses_existing_profile_specific_configuration_fallback(self):
+        settings = {"profile": str(self.profile), "claude_command": "stored-local-alias"}
+        with (patch.dict(c.os.environ, {"CODEXP_HOME": str(self.root_state)}, clear=True),
+              patch.object(c, "saved_settings", return_value=settings)):
+            self.assertEqual(c.resolve_return_alias(None, {}), ("stored-local-alias", "configured"))
+            with patch.dict(c.os.environ, {"CODEXP_CLAUDE_COMMAND": "environment-alias"}):
+                self.assertEqual(c.resolve_return_alias(None, {}), ("environment-alias", "configured"))
+                self.assertEqual(c.resolve_return_alias(None, {}, "plugin-alias"), ("plugin-alias", "configured"))
+            settings["profile"] = str(self.root / "other-profile")
+            self.assertEqual(c.resolve_return_alias(None, {}), (None, "default"))
+
+    def test_standalone_summary_does_not_poison_a_native_binding_for_the_mod(self):
+        class Terminal(io.StringIO):
+            def isatty(self):
+                return True
+
+        database, report = converted(self.sid, [row(self.sid, "first", "user", "Keep original fixture evidence")])
+        self.state.update(native_reference=True, native_permissions=":workspace", revision=report["sha256"],
+                          instructions_version=c.INSTRUCTIONS_VERSION,
+                          archive_classification=report["classification"])
+        h.atomic_json(self.state_path, self.state)
+        (self.directory / "history.sqlite3").touch()
+        native = Native(self.tid)
+        codex_directory = self.root / "Different current Codex directory"
+        codex_directory.mkdir()
+        native.cwd = str(codex_directory)
+        codex_home = self.root / "codex-fixture"
+        launcher = self.root / "bin" / "codexp"
+        args = c.native_arguments({"session_id": self.sid, "transcript_path": str(self.source),
+                                   "command_args": "--no-offer-return"}, launcher)
+        standalone = SimpleNamespace(**(vars(args) | {"native_resume": False, "summarize": True}))
+
+        def app_server(*_, use_daemon=False):
+            if not use_daemon:
+                raise h.TransferError("The shared daemon already has an active writer")
+            return contextlib.nullcontext(native)
+
+        output = io.StringIO()
+        with (patch.object(c.sys, "stdin", Terminal()), contextlib.redirect_stdout(Terminal()),
+              patch.object(c, "AppServer", side_effect=app_server), patch.object(c, "codex_executable", return_value="codex"),
+              patch.object(c, "codex_home", return_value=codex_home), patch.object(c, "linked_codex_home", return_value=codex_home),
+              patch.object(h, "ingest", return_value=report),
+              patch.object(h, "read_archive", return_value=contextlib.nullcontext(database)),
+              patch.object(c, "worktrees", return_value=(self.root, [])),
+              patch.object(c.runtime, "lookup_launcher", return_value=launcher), patch.object(c.subprocess, "Popen") as launch):
+            launch.return_value.__enter__.return_value.wait.return_value = 0
+            self.assertEqual(c.prepare_and_launch(standalone, Progress("max", stream=output)), 0)
+            self.assertNotIn("restore_permissions", json.loads(self.state_path.read_bytes()))
+            result = c.prepare_and_launch(args, Progress("max", stream=io.StringIO()))
+        self.assertIn("Initial summary skipped", output.getvalue())
+        self.assertEqual(result["thread_id"], self.tid)
+        self.assertEqual(launch.call_args.args[0][:3], ["codex", "resume", self.tid])
+        self.assertEqual(native.calls, ["thread/read"])
+        stored = json.loads(self.state_path.read_bytes())
+        self.assertEqual(stored["cwd"], str(self.root))
+        self.assertEqual(stored["codex_cwd"], str(codex_directory))
+
+
+if __name__ == "__main__":
+    unittest.main()

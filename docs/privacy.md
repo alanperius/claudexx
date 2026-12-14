@@ -1,0 +1,58 @@
+# Privacy and local data
+
+Claudexx reads the Claude Code transcript you select in an explicitly isolated
+profile. The session picker uses filenames and available metadata such as
+titles, timestamps and opening directories. During transfer, Claudexx keeps
+eligible text, relationships between messages, compacted context and some
+tool evidence. Structural exclusions and heuristic filters remove recognized
+secret and private content. Review what you choose to transfer.
+
+## What stays on disk
+
+The default state directory on macOS is
+Library/Application Support/codexp under your home directory. The bridge
+uses per-profile directories for its filtered SQLite archive, bindings,
+checkpoints and JSON return receipts. It restricts access using local
+filesystem ownership and permissions. Claudexx does not encrypt this data
+itself. The default has no automatic expiry.
+
+Deleting the original Claude JSONL can leave its filtered archive searchable.
+Uninstalling or updating either plugin can also leave archives, receipts,
+lookups and backups. Confirming a return advances its checkpoint. The receipt
+file remains. Native Claude Code and Codex sessions, including context already
+attached to them, have their own storage and retention. Removing a local bridge
+copy does not remove copies in the agent or model provider.
+
+New standalone installs record the managed hooks and how to undo them.
+Upgrade backups can retain prior package and installation metadata. Older
+standalone installs may have a full settings backup in the private state.
+Existing backups are preserved. Avoid including the state directory in public
+repositories, distributions or shared terminal logs.
+
+## What can reach a model
+
+Transfer preparation uses local processing and the Codex App Server.
+A selected subset of evidence and instructions persists in the native Codex
+thread. Project paths, branch, revision and change counts can accompany it.
+Return preparation reads finalized linked Codex turns and can preserve
+requests, decisions, command status, paths and bounded eligible test output.
+The initial return page is limited to 8,000 UTF-8 bytes by default. The private
+JSON can hold the larger eligible delta, which is available in pages.
+
+Selected context, subsequent history consultations and the return context
+can reach your configured providers when the agents use them. The optional
+standalone summary starts a Codex model turn. Claudexx has no analytics or
+remote service of its own. The host applications and the marketplace have
+their own network, telemetry and retention policies.
+
+## Clipboard and terminal
+
+The marketplace puts only the generated resume command on the clipboard, with
+the resolved shell name and the session UUID. Standalone commands can contain
+the profile path or an explicit receipt token. Use the no-copy options to
+leave the clipboard alone. Explicit history and status commands can display
+private evidence or metadata. Shell history, redirected output and terminal
+recordings have separate lifecycles.
+
+For troubleshooting and the supported management commands, see
+[commands](commands.md) and [installation](install.md).

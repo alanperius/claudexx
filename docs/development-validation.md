@@ -1,0 +1,78 @@
+# Development validation
+
+## 0.3.0-dev
+
+On Apple Silicon, the native Codex CLI 0.177.4 installed the local marketplace plugin and reviewed it through the native hook trust screen. An isolated PTY and deterministic loopback provider verified submit-time return with the Codex tab open, fail-closed behavior on a corrupt link, exact command bytes in a clipboard substitute and a normal request after a failed transfer. Returning and preparing context made zero provider requests. Claude hook input and acknowledgement were simulated.
+
+A separate acceptance run created the link and private SQLite archive with beta.6, updated the same Codex thread to 0.3 and transferred only the new Claude evidence. Removing and reinstalling the Codex plugin kept the archive and binding unchanged. The beta.6 hook attached and confirmed a 0.3 return with its explicit receipt. A subsequent transfer on each version kept the same Codex UUID and the same receipt checkpoint. Authenticated Claude model turns and the macOS clipboard remain pending.
+
+### SQLite benchmark
+
+Apple Silicon, one observed run per version and size, synthetic input and newly created SQLite archives. Sizes and peak RSS are in decimal MB. Peak RSS covers all phases for each process. The ingestion path is unchanged, so the timings show observed variation between runs.
+
+| Input | Import seconds beta.6 / 0.3 | Reopen seconds beta.6 / 0.3 | Append seconds beta.6 / 0.3 | Peak RSS MB beta.6 / 0.3 |
+|---|---:|---:|---:|---:|
+| 1 MB | 0.0222 / 0.0200 | 0.0009 / 0.0009 | 0.0744 / 0.0675 | 49.69 / 49.35 |
+| 100 MB | 1.9081 / 1.5809 | 0.0406 / 0.0368 | 0.1124 / 0.1047 | 105.74 / 102.27 |
+| 500 MB | 9.3896 / 8.1967 | 0.2035 / 0.1833 | 0.2766 / 0.2500 | 240.04 / 233.85 |
+| 1,000 MB | 19.2664 / 16.3899 | 0.3776 / 0.3579 | 0.4772 / 0.4255 | 224.62 / 229.03 |
+
+Both versions reopened unchanged sources without parsing new bytes. The first 1 GB import preserved 55,535 records in each version, occupying 982,122,496 bytes. The subsequent append verified the original prefix and parsed 4,041,396 new bytes. A separate 0.3 run confirmed 55,807 records and 983,703,552 archive bytes after the append. That run took 37.42 s for the initial import, 0.41 s for the unchanged reopen and 0.50 s for the append; filtering was the longest measured import stage. These runs show variability in elapsed import time.
+
+## 0.2.0-beta.5 native resume
+
+On macOS Apple Silicon, the native Codex 0.177.4 fixture opened the prepared UUID from another directory, once with the official command and once through a shell-only alias. The fixture used ten fictional Claude sessions in one directory and a temporary Codex home. A deterministic loopback provider verified that the selected conversation reached Codex, an unchanged transfer did not inject again, the next transfer appended new evidence once, and the previous Codex turn survived. Preparing the native thread made zero requests to that provider.
+
+The test generated a return receipt after native `/exit`, checked its evidence and original Claude UUID, declined preparation during an active Codex turn, and retried on the same thread once that turn completed. The private history helper remained usable after the fixture's marketplace directory was moved. Separate tests reject an unexpected Unix endpoint, a refused upgrade and a daemon for a different Codex home without launching a second writer.
+
+A regression test simulates a daemon holding the writer while the standalone CLI is asked to summarize a marketplace link. It checks that no temporary permission change is scheduled and the marketplace Mod can prepare the same UUID afterward. The native fixture also exercises this standalone-to-Mod sequence and recovery of a previously pending permission check in the shared daemon.
+
+The JavaScript harness uses the actual Python preparation pipeline and a simulated Claude host and clipboard. Native Claude Code display and clipboard had been verified by the beta.4 probe. A beta.5 smoke test in the native Claude host and an installed marketplace update are pending. The native Codex tests connect only to disposable data and a loopback provider. They do not use a hosted model, personal data or an existing agent database.
+
+The 1 GB synthetic SQLite fixture imported 1,000,000,103 bytes in 15.43 s and used 226.4 MB peak RSS. An unchanged reopen verified the prefix in 0.35 s and parsed zero bytes. An update verified the prefix and parsed only 4,041,396 new bytes in 0.42 s. These measurements cover history processing locally and exclude Codex inference.
+
+## 0.2.0-beta.4 Claude Code Mod
+
+Claude Code 2.1.346 validated the candidate manifest and hooks module. A session-only probe used the native Mods engine and synthetic data. The registered command and the namespaced skill both showed a normal command result in the interactive terminal. The native clipboard operation reported success. A classic expansion hook on the probe's namespaced skill would display a distinct blocking diagnostic if reached, so the normal result also checks the dispatch order. The probe handlers return display-only text and contain no model call.
+
+The Mod integration tests run the real Python launch-command builder with synthetic transcripts. They cover ten sessions in one directory, scope validation, exact clipboard text, clipboard refusal, command collision and a failed native handler. Run them with `node --experimental-default-type=module --test tests/test_mod.mjs`. The 45 Python regression tests and the simulated PTY transfer and return also pass. Updating an installed marketplace copy and opening a user's live conversation with beta.4 are separate checks.
+
+## 0.2.0-beta.1 native and synthetic transfer results
+
+The candidate was tested on macOS Apple Silicon. All conversations and project fixtures were fictional. Production Codex 0.177.4 ran against a temporary home and a deterministic loopback Responses fixture. The test did not use an account, hosted inference, native credentials, project databases or existing agent data.
+
+## Native, simulated and pending
+
+| Scenario | Evidence |
+| --- | --- |
+| Codex start, resume and persisted context | Native App Server and TUI. A loopback provider captured decoded input after resume and confirmed the selected evidence reached the request. |
+| Three round trips and two conversations in the same folder | Native Codex and SQLite, fictional Claude transcripts and synthetic Claude hook events. B was newer. Only A was sent. The same Codex thread retained its turns across three exits and reopens. |
+| Claude return and receipt | The installed hook scripts received simulated events. They attached each new packet to the bound Claude UUID. A synthetic Stop acknowledged the packet. Quota failure left the receipt pending. |
+| Optional clipboard | A fake clipboard executable verified that only the generated command was copied. |
+| Refresh, preview and retained destination identity | Native App Server applied a refresh, a second preview found no new excerpt, and the next native request contained the new evidence once. |
+| Ten sessions sharing one directory, separate profiles and worktrees | Synthetic fixtures and mocked Git data verify explicit selection and scope. |
+| Archive interruption and recovery | A child process exited before commit on a disposable SQLite archive. Native SQLite recovered the hot journal and the next import applied the tail once. |
+| Lost injection acknowledgement | The native item API did not expose raw injected evidence. Tests verified local recovery retains the evidence and never retries the uncertain batch. |
+| Install, reinstall, update, rollback and uninstall | The packaged launcher and hooks ran in private temporary paths, including spaces. Tests checked idempotence, preservation of subsequent settings edits and real package-version replacement. |
+| Native Claude, hosted inference, already-open real Claude tab and other operating systems | Pending. The original alias was unavailable from the automation shell. No native round trip with Claude or native login was performed. |
+
+The default Codex TUI initially exposed a native writer conflict after exit. The CLI's documented foreground mode resolved it in these tests. The wrapper only adds it when supported by the installed version and leaves sandbox and approval configuration in effect. [Codex developer commands](https://learn.chatgpt.com/docs/developer-commands)
+
+## SQLite throughput
+
+Run `PYTHONPATH=plugins/claudexx:. python3 -B tests/bench_sqlite.py 1 10 100 500 1000`. It generates its own transcript and database in a new temporary directory per size. Each process exits to measure peak process RSS independently. Sizes are decimal and nominal. The table excludes transcript generation, agent operations and loading a hosted model.
+
+| JSONL | Import | Parse | Filter | Normalize | SQLite batch and commit¹ | Reconstruct | Select | Query | Reopen | Append² | Peak RSS | Archive |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 MB | 0.019 s | 0.8 ms | 11 ms | 2 ms | 1.9 ms | 0.25 ms | 0.009 s | 0.002 s | 0.001 s | 0.063 s | 47 MB | 1.15 MB |
+| 10 MB | 0.179 s | 8 ms | 118 ms | 20 ms | 13 ms | 12 ms | 0.047 s | 0.024 s | 0.005 s | 0.067 s | 72 MB | 14.1 MB |
+| 100 MB | 1.45 s | 73 ms | 0.99 s | 165 ms | 104 ms | 66 ms | 0.373 s | 0.177 s | 0.034 s | 0.097 s | 100 MB | 100.5 MB |
+| 500 MB | 7.25 s | 370 ms | 4.99 s | 0.82 s | 0.46 s | 0.37 s | 1.81 s | 0.87 s | 0.165 s | 0.226 s | 229 MB | 492 MB |
+| 1 GB | 14.40 s | 0.73 s | 10.14 s | 1.62 s | 0.79 s | 0.66 s | 3.65 s | 1.73 s | 0.330 s | 0.392 s | 228 MB | 982 MB |
+
+¹ Batch insert and index timing plus archive commit/publish. Reconstruction separately includes its own SQLite lane changes.
+² About 4 MB following a verified original prefix. Reopen parsed zero bytes and verified the committed prefix.
+
+The 1 GB append went from 3.57 s to 0.39 s, an 89% reduction. Reconstruction dropped from 3.04 s to 4 ms by retaining the already classified prefix when a new compaction extends the verified lineage. A fresh conversion of the same synthetic compacted history produced identical lanes and fingerprints. Full-import filtering remained the main cost. Selection and ranked retrieval still scan eligible evidence. The parser streams JSONL records and flushes bounded write batches. A single unusually long JSONL line must still fit in memory.
+
+The earlier in-memory double measured about 7.34 s and 14.69 s for 500 MB and 1 GB, with peaks of 742 MB and 1.41 GB. SQLite measured about 229 MB and 228 MB. The memory difference primarily reflects where normalized bodies are held. These synthetic numbers do not estimate the memory or token use of a hosted model.

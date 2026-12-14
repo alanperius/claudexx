@@ -1,0 +1,283 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { register } from "../plugins/claudexx/hooks/register.js";
+
+const root = fileURLToPath(new URL("../plugins/claudexx/", import.meta.url)).replace(/\/$/, "");
+const pluginId = "claudexx@claudexx-marketplace";
+const sid = "a0000000-0000-4000-8000-000000000001";
+const destination = "b0000000-0000-4000-8000-000000000001";
+const fakeServer = `
+const fs = require('fs');
+const rl = require('readline').createInterface({ input: process.stdin });
+if (process.argv[2] !== 'app-server') process.exit(1);
+const file = process.env.CODEX_HOME + '/fake-thread.json';
+const thread = { id: '${destination}', status: { type: 'notLoaded' } };
+rl.on('line', (line) => {
+  const { id, method, params } = JSON.parse(line);
+  if (id === undefined) return;
+  let result = {};
+  if (method === 'thread/start') result = { thread };
+  if (method === 'config/read') result = { config: { model_context_window: 50000 } };
+  if (method === 'thread/inject_items') fs.writeFileSync(file, JSON.stringify(params.items));
+  if (method === 'thread/read' || method === 'thread/resume') {
+    if (process.env.FIXTURE_UNVERIFIED || !fs.existsSync(file)) { console.log(JSON.stringify({ id, error: { message: 'Unavailable' } })); return; }
+    result = { thread };
+  }
+  console.log(JSON.stringify({ id, result }));
+});
+`;
+
+function harness(t, opts = {}) {
+  const tmp = realpathSync(mkdtempSync(join(tmpdir(), "claudexx-mod-test-")));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const home = join(tmp, "home");
+  const profile = join(home, "isolated-profile");
+  const folder = join(profile, "projects", "-one-opening-folder");
+  mkdirSync(folder, { recursive: true });
+  const fakeBin = join(tmp, "bin");
+  mkdirSync(fakeBin);
+  mkdirSync(join(home, "codex"));
+  const fakeCodex = join(fakeBin, "codex");
+  writeFileSync(fakeCodex, `#!${process.execPath}\n${fakeServer}`);
+  chmodSync(fakeCodex, 0o700);
+  const paths = Array.from({ length: 10 }, (_, index) => {
+    const uuid = `a0000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`;
+    const path = join(folder, uuid + ".jsonl");
+    writeFileSync(path, JSON.stringify({ sessionId: uuid, type: "user", uuid: "start",
+      message: { role: "user", content: `synthetic fixture ${index}` }, cwd: tmp }) + "\n");
+    return path;
+  });
+  const hooks = [];
+  const taps = { commands: [], process: [], copies: [], logs: [], statuses: [], next: 0 };
+  const { sessionId = sid, transcript = paths[0], copy = "accept", configuredAlias, isHosted = false } = opts;
+  const engine = {
+    plugin: { root, name: "claudexx" },
+    command: {
+      register: async (config) => {
+        if (opts.otherOwner && config.name === "to-codex") throw new Error("Synthetic collision");
+        taps.commands.push(config);
+      },
+      list: async () => [
+        { name: "to-codex", source: "plugin", plugin: opts.otherOwner ?? pluginId },
+        { name: "claudexx:to-codex", source: "plugin", plugin: "claudexx" },
+        { name: "to-claude", source: "plugin", plugin: pluginId },
+      ],
+    },
+    session: {
+      id: async () => sessionId,
+      info: async () => ({ transcriptPath: transcript, isHosted }),
+    },
+    settings: { read: async (query) => {
+      assert.deepEqual(query, { key: "pluginConfigs" });
+      return { [pluginId]: { options: { claude_alias: configuredAlias, codex_alias: opts.defaultCodexAlias } } };
+    } },
+    process: { spawn: async function* (options) {
+      const { argv } = options;
+      taps.process.push({ argv, options });
+      const { status, stdout, error } = spawnSync(argv[0], argv.slice(1), {
+        cwd: options.cwd, encoding: "utf8", input: options.input,
+        env: {
+          HOME: home, PATH: [fakeBin, process.env.PATH ?? "/usr/bin:/bin"].join(":"),
+          CLAUDE_CONFIG_DIR: opts.invalidProfile ? join(home, ".claude") : profile,
+          CODEXP_HOME: join(home, "state"), CODEX_HOME: join(home, "codex"),
+          ...(opts.unverified ? { FIXTURE_UNVERIFIED: "1" } : {}),
+        },
+        timeout: 5000,
+      });
+      if (error) throw error;
+      const cut = Math.floor(stdout.length / 2);
+      yield { stream: "stdout", text: stdout.slice(0, cut) };
+      yield { stream: "stdout", text: stdout.slice(cut) };
+      return { code: status };
+    } },
+    ui: {
+      copy: async (request) => {
+        taps.copies.push(request);
+        if (copy === "throw") throw new Error("Synthetic clipboard failure");
+        return { isCopied: copy === "accept" };
+      },
+      log: (text) => taps.logs.push(text),
+      status: (text) => taps.statuses.push(text),
+    },
+  };
+  register((name, matcher, run) => {
+    const hook = { name, matcher: run ? matcher : {}, run: run ?? matcher };
+    hooks.push(hook);
+    return { catch: (handler) => { hook.fail = handler; } };
+  });
+  const next = () => { taps.next++; };
+  return {
+    taps, hooks, paths, home,
+    start: () => hooks.find((hook) => hook.name === "session.start").run(engine, {}, next),
+    run: (command, args = "", origin = "composer") => {
+      const hook = hooks.find((item) => item.name === "command.run" && item.matcher.command === command);
+      return hook?.run(engine, { command, args, origin: { kind: origin } }, next);
+    },
+    fail: (command) => hooks.find((hook) => hook.matcher.command === command)
+      .fail(engine, { command }, next),
+  };
+}
+
+test("registers ordinary terminal commands with exact command matchers", async (t) => {
+  const { start, run, taps, hooks } = harness(t);
+  await start();
+  assert.equal(taps.commands[0].name, "to-codex");
+  assert.equal(taps.commands[0].isTerminalOnly, true);
+  assert.equal(Object.hasOwn(taps.commands[0], "immediate"), false);
+  assert.equal(taps.next, 1);
+  assert.deepEqual(hooks.map((h) => h.name), ["session.start", "command.run", "command.run", "command.run"]);
+  assert.equal(await run("unrelated"), undefined);
+  assert.equal(taps.process.length, 0);
+});
+
+test("keeps a conflicting /to-codex owned by its original plugin", async (t) => {
+  const { start, run, fail, taps } = harness(t, { otherOwner: "other-plugin" });
+  await start();
+  await run("to-codex");
+  assert.deepEqual(taps.commands.map((command) => command.name), ["to-claude"]);
+  assert.equal(taps.next, 2);
+  assert.equal(taps.logs.length, 1);
+  assert.equal(taps.process.length, 0);
+  assert.equal(taps.copies.length, 0);
+  assert.equal(await fail("to-codex"), undefined);
+  assert.equal(taps.next, 3);
+});
+
+test("a host error for our own command stays local and leaves the clipboard untouched", async (t) => {
+  const { fail, taps } = harness(t);
+  const result = await fail("to-codex");
+  assert.equal(result.isTextDisplayOnly, true);
+  assert.match(result.text, /could not finish/);
+  assert.equal(taps.next, 0);
+  assert.equal(taps.copies.length, 0);
+});
+
+test("displays and copies exactly one launch command for the active UUID, among ten in one folder", async (t) => {
+  const { run, taps } = harness(t, { configuredAlias: "synthetic-alias" });
+  const answer = await run("to-codex");
+  assert.deepEqual(Object.keys(answer).sort(), ["isTextDisplayOnly", "text"]);
+  assert.equal(answer.isTextDisplayOnly, true);
+  assert.equal(taps.next, 0);
+  assert.equal(taps.process.length, 1);
+  assert.deepEqual(taps.process[0].argv, [join(root, "bin/codexp"), "_mod-command"]);
+  assert.equal(taps.copies.length, 1);
+  const { text } = taps.copies[0];
+  assert.equal(taps.copies[0].surface, "terminal");
+  assert.equal(text.includes("\n"), false);
+  assert.ok(answer.text.split("\n").includes(text));
+  assert.match(answer.text, /Context: Maximum\nCodex: codex \(default\)\nClaude: synthetic-alias \(configured\)\nReturn: On demand via \/to-claude\nClipboard: Copied/);
+  assert.equal(text, `codex resume ${destination}`);
+  assert.ok(taps.statuses.some((status) => status?.includes("Processing") || status?.includes("Ingesting")));
+  assert.equal(taps.statuses.at(-1), undefined);
+  assert.equal(answer.text.includes("synthetic fixture"), false);
+});
+
+for (const copy of ["deny", "throw"]) {
+  test(`keeps the command visible when clipboard ${copy}`, async (t) => {
+    const { run, taps } = harness(t, { copy });
+    const { text } = await run("to-codex", "--claude-alias fictional-claude");
+    assert.match(text, /Claude: fictional-claude \(specified\)/);
+    assert.match(text, /Clipboard: Manual copy needed/);
+    assert.equal(taps.copies[0].text, `codex resume ${destination}`);
+    assert.ok(text.split("\n").includes(taps.copies[0].text));
+  });
+}
+
+test("dispatches the namespaced command without next and keeps internal flags out of the resume command", async (t) => {
+  const { run, taps } = harness(t, { configuredAlias: "unused-default" });
+  const answer = await run("claudexx:to-codex", "--standard --no-copy --no-offer-return --claude-command custom --codex-alias team-codex --timings --quiet");
+  assert.match(answer.text, /Context: Standard\nCodex: team-codex \(specified\)\nClaude: custom \(specified\)\nReturn: Not offered\nClipboard: Skipped/);
+  assert.ok(answer.text.split("\n").includes(`team-codex resume ${destination}`));
+  assert.equal(answer.text.includes("--profile-dir"), false);
+  assert.equal(answer.text.includes("unused-default"), false);
+  assert.equal(taps.copies.length, 0);
+  assert.equal(taps.process.length, 1);
+  assert.equal(taps.next, 0);
+});
+
+test("reports independent alias resolution and preserves exactly the resume command", async (t) => {
+  const { run, taps } = harness(t, { defaultCodexAlias: "market-codex", configuredAlias: "market-claude" });
+  const cases = [
+    ["", "market-codex", "configured", "market-claude", "configured"],
+    ["--claude-alias fixture-claude", "market-codex", "saved", "fixture-claude", "specified"],
+    ["", "market-codex", "saved", "fixture-claude", "saved"],
+    ["--claude-alias fixture-claude", "market-codex", "saved", "fixture-claude", "specified"],
+    ["--codex-alias fixture-codex", "fixture-codex", "specified", "fixture-claude", "saved"],
+    ["--claude-alias other-claude", "fixture-codex", "saved", "other-claude", "specified"],
+    ["", "fixture-codex", "saved", "other-claude", "saved"],
+  ];
+  for (const [args, codex, codexSource, claude, claudeSource] of cases) {
+    const output = await run("to-codex", args);
+    const lines = output.text.split("\n");
+    assert.equal(JSON.parse(taps.process.at(-1).options.input).command_args, args);
+    assert.ok(lines.includes(`Codex: ${codex} (${codexSource})`), output.text);
+    assert.ok(lines.includes(`Claude: ${claude} (${claudeSource})`), output.text);
+    assert.ok(lines.includes(`${codex} resume ${destination}`), output.text);
+    assert.equal(taps.copies.at(-1).text, `${codex} resume ${destination}`);
+  }
+  const bad = await run("to-codex", "--codex-alias 'codex; arbitrary'");
+  assert.match(bad.text, /single alias/);
+  assert.equal(taps.copies.length, cases.length);
+});
+
+test("keeps Codex default when only the Claude alias is supplied in a new binding", async (t) => {
+  const { run, taps } = harness(t);
+  const first = await run("to-codex", "--claude-alias fixture-claude");
+  assert.match(first.text, /Codex: codex \(default\)\nClaude: fixture-claude \(specified\)/);
+  assert.equal(taps.copies[0].text, `codex resume ${destination}`);
+  const reopened = await run("to-codex");
+  assert.match(reopened.text, /Codex: codex \(saved\)\nClaude: fixture-claude \(saved\)/);
+});
+
+test("omitting the return offer does not save an unused Claude configuration", async (t) => {
+  const { run } = harness(t, { configuredAlias: "market-claude" });
+  const noReturn = await run("to-codex", "--no-offer-return");
+  assert.match(noReturn.text, /Claude: No resume alias \(default\)\nReturn: Not offered/);
+  const reopened = await run("to-codex");
+  assert.match(reopened.text, /Claude: market-claude \(configured\)/);
+  const saved = await run("to-codex", "--no-offer-return");
+  assert.match(saved.text, /Claude: market-claude \(saved\)\nReturn: Not offered/);
+});
+
+test("refuses to emit a resume command if App Server cannot re-read the destination", async (t) => {
+  const { run, taps } = harness(t, { unverified: true });
+  const answer = await run("to-codex");
+  assert.match(answer.text, /thread\/read/);
+  assert.equal(answer.text.includes("resume "), false);
+  assert.equal(taps.copies.length, 0);
+});
+
+test("does not migrate a linked session to an incompatible Codex home", async (t) => {
+  const { run, taps, home } = harness(t);
+  assert.ok((await run("to-codex")).text.includes(`codex resume ${destination}`));
+  const answer = await run("to-codex", `--codex-alias other --codex-home '${join(home, "unrelated store")}'`);
+  assert.match(answer.text, /different Codex home/);
+  assert.equal(taps.copies.length, 1);
+});
+
+test("does not run background, SDK or remote requests", async (t) => {
+  const { run, taps } = harness(t, { isHosted: true });
+  for (const origin of ["sdk", "plugin", "bridge", "task-notification"]) {
+    assert.match((await run("to-codex", "", origin)).text, /run this command directly/);
+  }
+  assert.match((await run("to-codex")).text, /saved transcript on this machine/);
+  assert.equal(taps.process.length, 0);
+  assert.equal(taps.copies.length, 0);
+});
+
+test("rejects mismatched UUIDs, default profiles and conflicting flags without clipboard writes", async (t) => {
+  const wrongSession = harness(t, { sessionId: "a0000000-0000-4000-8000-000000000002" });
+  assert.match((await wrongSession.run("to-codex")).text, /UUID e ao perfil autorizados/);
+  assert.equal(wrongSession.taps.copies.length, 0);
+  const wrongProfile = harness(t, { invalidProfile: true });
+  assert.match((await wrongProfile.run("to-codex")).text, /outside the authorized boundary/);
+  assert.equal(wrongProfile.taps.copies.length, 0);
+  const conflict = harness(t);
+  assert.match((await conflict.run("to-codex", "--light --max")).text, /um modo/);
+  assert.equal(conflict.taps.copies.length, 0);
+});

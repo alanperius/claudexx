@@ -1,0 +1,56 @@
+{
+  "modules": ["./register.js"],
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "resume",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/bin/codexp",
+            "args": ["_plugin-return-hook"],
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "UserPromptExpansion": [
+      {
+        "matcher": "^claudexx:to-codex$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/bin/codexp",
+            "args": ["_mod-required"],
+            "timeout": 8,
+            "onFailure": "block"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/bin/codexp",
+            "args": ["_plugin-return-hook"],
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/bin/codexp",
+            "args": ["_plugin-return-stop"],
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

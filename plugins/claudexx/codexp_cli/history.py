@@ -1,0 +1,910 @@
+"""Private, read-only ingestion of one selected Claude transcript."""
+
+import collections
+import contextlib
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import re
+import sqlite3
+import stat
+import tempfile
+import time
+import uuid
+
+from .platform_paths import authorized_path, default_state, try_exclusive_lock, user_id
+from .provenance import is_bridge_text, is_lookup_command
+
+ROOT = default_state()
+PROJECTS = Path.home()
+PROFILE = None
+
+
+def require_profile(profile):
+    if profile is None:
+        raise TransferError("Select an isolated Claude profile with --profile-dir or install one.")
+    try:
+        return authorized_path(profile)
+    except ValueError as exc:
+        raise TransferError(str(exc)) from exc
+
+
+class TransferError(Exception):
+    pass
+
+
+def private(path, directory=False):
+    mode = path.lstat()
+    right_type = stat.S_ISDIR(mode.st_mode) if directory else stat.S_ISREG(mode.st_mode)
+    if not right_type or mode.st_uid != user_id() or mode.st_mode & 0o077:
+        raise TransferError("Área privada com tipo, proprietário ou permissões inesperados.")
+    return path
+
+
+def private_dir(path):
+    path.mkdir(mode=0o700, exist_ok=True)
+    return private(path, directory=True)
+
+
+def sync_dir(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def atomic_json(path, value):
+    if path.exists() or path.is_symlink():
+        private(path)
+    fd, temporary = tempfile.mkstemp(dir=path.parent, prefix=".state-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as file:
+            json.dump(value, file, ensure_ascii=False, indent=2)
+            file.write("\n")
+            file.flush()
+            os.fsync(file.fileno())
+        if path.exists() or path.is_symlink():
+            private(path)
+        os.replace(temporary, path)
+        sync_dir(path.parent)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
+
+
+@contextlib.contextmanager
+def locked(directory, *, wait=0, on_wait=None):
+    flags = os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW
+    path = directory / "lock"
+    with os.fdopen(os.open(path, flags, 0o600), "r+") as lock:
+        private(path)
+        deadline = time.monotonic() + wait
+        waiting = False
+        while True:
+            try:
+                try_exclusive_lock(lock)
+                break
+            except BlockingIOError as exc:
+                if not waiting and on_wait:
+                    on_wait()
+                    waiting = True
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TransferError("This transfer or its linked Codex session is still in use.") from exc
+                time.sleep(min(0.10, remaining))
+        yield
+
+
+def session_id(value):
+    try:
+        canonical = str(uuid.UUID(value))
+    except (TypeError, ValueError, AttributeError) as exc:
+        raise TransferError("UUID de sessão inválido.") from exc
+    if canonical != value:
+        raise TransferError("Use o UUID completo, na forma canônica shown by Claude Code.")
+    return canonical
+
+
+def profile_projects(profile=None):
+    profile = require_profile(profile if profile is not None else PROFILE)
+    if not profile.is_dir():
+        raise TransferError("The isolated profile directory was not found.")
+    projects = require_profile(profile / "projects")
+    if not projects.is_dir():
+        raise TransferError("The Claude projects directory was not found.")
+    return projects
+
+
+def validate_source(source, sid, root):
+    if source.name != f"{sid}.jsonl" or source.parent.parent != root:
+        raise TransferError("A transcrição não corresponde ao UUID e ao perfil autorizados.")
+    require_profile(source)
+    try:
+        mode = source.lstat()
+    except FileNotFoundError:
+        raise TransferError("A transcrição da sessão ainda não está disponível.") from None
+    if not stat.S_ISREG(mode.st_mode) or mode.st_uid != user_id() or mode.st_nlink != 1:
+        raise TransferError("Tipo, propriedade ou vínculo da transcrição inesperado.")
+    return source
+
+
+def find_source(sid, profile=None):
+    profile = require_profile(profile if profile is not None else PROFILE)
+    projects = require_profile(profile / "projects")
+    if not projects.exists() and not projects.is_symlink():
+        return None
+    root = profile_projects(profile)
+    matches = []
+    for project in root.iterdir():
+        if project.is_symlink() or not project.is_dir():
+            continue
+        source = project / f"{sid}.jsonl"
+        if source.exists() or source.is_symlink():
+            matches.append(validate_source(source, sid, root))
+    if len(matches) > 1:
+        raise TransferError("O mesmo UUID aparece em mais de um arquivo do perfil pessoal.")
+    return matches[0] if matches else None
+
+
+@contextlib.contextmanager
+def source_file(source, sid, profile):
+    profile = require_profile(profile if profile is not None else PROFILE)
+    root = profile_projects(profile)
+    validate_source(source, sid, root)
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    root_fd = os.open(root, flags)
+    try:
+        project_fd = os.open(source.parent.name, flags, dir_fd=root_fd)
+        try:
+            fd = os.open(source.name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=project_fd)
+            with os.fdopen(fd, "rb") as file:
+                inode = os.fstat(file.fileno())
+                if (not stat.S_ISREG(inode.st_mode) or inode.st_nlink != 1
+                        or inode.st_uid != user_id()):
+                    raise TransferError("A transcrição mudou durante a abertura.")
+                yield file, inode
+        finally:
+            os.close(project_fd)
+    finally:
+        os.close(root_fd)
+
+
+SENSITIVE_PATH = re.compile(
+    r"(?i)(?:^|[/\\\s\"'])"
+    r"(?:\.env(?:[.\w-]*)?|\.claude(?:\.json|-personal)?|\.ssh|\.aws|\.gnupg"
+    r"|\.npmrc|\.netrc|\.git-credentials|\.pypirc|\.docker|keychains?"
+    r"|credentials?(?:[.\w-]*)?|secrets?(?:[.\w-]*)?|id_(?:rsa|ed25519|ecdsa)(?:[.\w-]*)?"
+    r"|[^/\\\s\"']+\.(?:p12|pfx|pem|key))(?=$|[/\\\s\"':,;])"
+)
+PRIVATE_KEY = re.compile(r"-----BEGIN [^-\n]{0,80}(?:PRIVATE KEY|CREDENTIALS)-----", re.I)
+SECRET = re.compile(
+    r"(?ix)\b(?:sk-(?:ant-|proj-)?[a-z0-9_-]{12,}|"
+    r"gh[pousr]_[a-z0-9]{12,}|github_pat_[a-z0-9_]{12,}|xox[baprs]-[a-z0-9-]{12,}|"
+    r"(?:AKIA|ASIA)[A-Z0-9]{16}|eyJ[a-z0-9_-]{8,}\.[a-z0-9_-]{8,}\.[a-z0-9_-]{8,})\b"
+    r"|https?://[^/\s:@]+:[^/\s@]+@[^/\s]+"
+    r"|\bBearer\s+[^\s,;\"']{6,}"
+)
+FIELD_ASSIGNMENT = re.compile(r"(?<![\w-])([\w-]+)[\x22\x27]?\s*[:=]\s*")
+SENSITIVE_FIELD_NAME = re.compile(
+    r"api[_-]?key|password|passwd|secret|access[_-]?token|refresh[_-]?token|"
+    r"oauth[_-]?token|auth[_-]?token|authorization|cookie|credentials?|"
+    r"private[_-]?key|client[_-]?secret", re.I)
+FIELD_MARKERS = ("key", "pass", "secret", "token", "auth", "cookie", "credential")
+SECRET_MARKERS = ("sk-", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "xox",
+                  "akia", "asia", "eyj", "://", "bearer")
+SENSITIVE_COMMAND = re.compile(
+    r"(?i)(?:^|[\s;&|])(?:printenv|env|set|export|security|op|pass|keychain|"
+    r"aws\s+configure\s+export-credentials)(?:$|[\s;&|])"
+)
+CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069\ud800-\udfff]")
+UNSUITABLE = re.compile(r"(?i)\b(?:racioc[ií]nio privado|hidden chain[- ]of[- ]thought)\s*:")
+ASCII_CONTROL = dict.fromkeys((*range(0, 9), *range(11, 32), 127))
+
+
+def redact_fields(text):
+    # Each candidate key is entered once, even in a huge hyphenated word.
+    # A matched key obscures the remainder of its value line, as before.
+    parts = []
+    start = 0
+    for match in FIELD_ASSIGNMENT.finditer(text):
+        if match.start() < start or not SENSITIVE_FIELD_NAME.search(match[1]):
+            continue
+        end = text.find("\n", match.end())
+        end = len(text) if end < 0 else end
+        begin = match.end()
+        if match.end() == end:
+            # Match the old expression's backtracking for a whitespace-only value.
+            while begin > match.end(1) and text[begin - 1] == "\n":
+                begin -= 1
+            if begin == match.end(1) or not text[begin - 1].isspace():
+                continue
+            begin -= 1
+            end = text.find("\n", begin)
+            end = len(text) if end < 0 else end
+        parts.extend((text[start:begin], "[valor omitido]"))
+        start = end
+    if not parts:
+        return text, 0
+    parts.append(text[start:])
+    return "".join(parts), (len(parts) - 1) // 2
+
+
+def clean(text, stats):
+    if not isinstance(text, str):
+        return ""
+    ascii_text = text.isascii()
+    lowered = text.lower() if ascii_text else None
+    private = (lowered is None or "-----begin " in lowered) and PRIVATE_KEY.search(text)
+    unsuitable = ((lowered is None or "raciocinio privado" in lowered or "hidden chain" in lowered)
+                  and UNSUITABLE.search(text))
+    if private or unsuitable:
+        stats["bloco privado ou credencial"] += 1
+        return "[bloco privado omitido]"
+    if ascii_text:
+        clean_text = text.translate(ASCII_CONTROL)
+        if len(clean_text) != len(text):
+            lowered = clean_text.lower()
+        text = clean_text
+    else:
+        text = CONTROL.sub("", text)
+    # Exact negative checks for ASCII. Unicode still uses the original
+    # case-insensitive patterns, including their Unicode case equivalents.
+    if lowered is None or any(marker in lowered for marker in SECRET_MARKERS):
+        text, count = SECRET.subn("[credencial omitida]", text)
+        stats["credencial reconhecida"] += count
+    if lowered is None or any(marker in lowered for marker in FIELD_MARKERS):
+        text, count = redact_fields(text)
+        stats["campo sensível"] += count
+    return text
+
+
+def identifier(value):
+    if isinstance(value, str) and re.fullmatch(r"[a-zA-Z0-9_-]{1,160}", value):
+        return value
+    return None
+
+
+def disk_path(value):
+    if isinstance(value, str) and len(value) <= 4096 and not CONTROL.search(value) and not SENSITIVE_PATH.search(value):
+        return value
+    return None
+
+
+def tool_details(block, stats):
+    inputs = block.get("input")
+    if not isinstance(inputs, dict):
+        inputs = {}
+    paths = []
+    sensitive = False
+    for name in ("file_path", "file", "path", "cwd", "workdir", "notebook_path", "directory"):
+        value = inputs.get(name)
+        if isinstance(value, str) and SENSITIVE_PATH.search(value):
+            sensitive = True
+        path = disk_path(value)
+        if path:
+            paths.append(path)
+    command = inputs.get("command")
+    if isinstance(command, str) and (SENSITIVE_PATH.search(command) or SENSITIVE_COMMAND.search(command)):
+        sensitive = True
+    if sensitive:
+        stats["operação sensível"] += 1
+        return "[detalhes de operação sensível omitidos]", [], True
+    description = clean(inputs.get("description"), stats)
+    lines = [text for text in (description, clean(command, stats)) if text.strip()]
+    return "\n".join(lines), paths, False
+
+
+def safe_blocks(contents, stats, sensitive_tools, timings=None):
+    blocks = [{"type": "text", "text": contents}] if isinstance(contents, str) else contents
+    if not isinstance(blocks, list):
+        return [], []
+    safe = []
+    paths = []
+    for block in blocks:
+        if not isinstance(block, dict):
+            continue
+        kind = block.get("type")
+        if kind == "text":
+            raw = block.get("text")
+            if is_bridge_text(raw):
+                stats["entrada de continuidade omitida"] += 1
+                continue
+            started = time.perf_counter_ns()
+            value = clean(raw, stats)
+            if timings is not None:
+                timings["Sensitive data filtering"] += time.perf_counter_ns() - started
+            if value.strip():
+                safe.append({"kind": "text", "text": value})
+        elif kind == "tool_use":
+            tool_id = identifier(block.get("id"))
+            inputs = block.get("input")
+            if isinstance(inputs, dict) and is_lookup_command(inputs.get("command")):
+                if tool_id:
+                    sensitive_tools[tool_id] = True
+                stats["consulta de continuidade omitida"] += 1
+                continue
+            started = time.perf_counter_ns()
+            details, files, sensitive = tool_details(block, stats)
+            if timings is not None:
+                timings["Sensitive data filtering"] += time.perf_counter_ns() - started
+            if tool_id:
+                sensitive_tools[tool_id] = sensitive
+            name = identifier(block.get("name")) or "ferramenta"
+            safe.append({"kind": kind, "id": tool_id, "tool": name, "text": details, "files": files})
+            paths.extend(files)
+        elif kind == "tool_result":
+            tool_id = identifier(block.get("tool_use_id"))
+            result = block.get("content")
+            if isinstance(result, list):
+                result = "\n".join(part["text"] for part in result if isinstance(part, dict)
+                                   and part.get("type") == "text" and isinstance(part.get("text"), str))
+            sensitivity = sensitive_tools.get(tool_id)
+            if sensitivity is None or sensitivity:
+                result = "[resultado omitido por origem sensível ou não verificada]"
+                stats["resultado de ferramenta sem origem segura"] += 1
+            started = time.perf_counter_ns()
+            text = clean(result, stats)
+            if timings is not None:
+                timings["Sensitive data filtering"] += time.perf_counter_ns() - started
+            safe.append({"kind": kind, "tool_use_id": tool_id, "error": block.get("is_error") is True,
+                         "text": text})
+        else:
+            stats["bloco privado, anexo ou tipo não elegível"] += 1
+    return safe, paths
+
+
+SCHEMA = """
+CREATE TABLE records (
+  seq INTEGER PRIMARY KEY, message_id TEXT, parent_id TEXT, logical_parent TEXT,
+  timestamp TEXT, role TEXT, branch TEXT, lane TEXT, cwd TEXT,
+  paths TEXT, body TEXT, digest TEXT, source_end INTEGER
+);
+CREATE INDEX record_id ON records(message_id);
+CREATE INDEX record_lane ON records(lane, seq);
+CREATE TABLE links (
+  id TEXT PRIMARY KEY, parent TEXT, logical_parent TEXT, kind TEXT,
+  first_offset INTEGER, last_offset INTEGER
+) WITHOUT ROWID;
+CREATE INDEX link_updates ON links(last_offset);
+CREATE TABLE tool_safety (id TEXT PRIMARY KEY, sensitive INTEGER NOT NULL) WITHOUT ROWID;
+CREATE TABLE metadata (data TEXT NOT NULL);
+"""
+
+
+def content_text(blocks):
+    return "\n\n".join(block["text"] for block in blocks if block["text"])
+
+
+def lineage(db, leaf, old_leaf=None):
+    """Walk only relationships. A verified append can stop at the old leaf."""
+    visited = set()
+    rows = []
+    before_compaction = False
+    while leaf and leaf not in visited:
+        if leaf == old_leaf:
+            return rows, "before_compaction" if before_compaction else "active", True
+        node = db.execute("SELECT parent, logical_parent, kind FROM links WHERE id=?", (leaf,)).fetchone()
+        if node is None:
+            return rows, None, False
+        visited.add(leaf)
+        parent, logical_parent, kind = node
+        if kind == "compact":
+            before_compaction = True
+        rows.append(("before_compaction" if before_compaction else "active", leaf))
+        leaf = (logical_parent or parent) if kind == "compact" else parent
+    return rows, None, not bool(leaf)
+
+
+LANE_UPDATE = "UPDATE records INDEXED BY record_id SET lane=? WHERE message_id=? AND lane='other'"
+
+
+def mark_lanes(db, leaf, graph_linked, prior):
+    if not graph_linked:
+        db.execute("UPDATE records SET lane='unlinked' WHERE lane!='unlinked'")
+        return True
+    old_leaf = None
+    if prior and prior.get("graph_linked") and prior.get("graph_complete"):
+        changed = db.execute("SELECT 1 FROM links WHERE last_offset>? AND first_offset<=? LIMIT 1",
+                             (prior["checkpoint"], prior["checkpoint"])).fetchone()
+        if changed is None:
+            old_leaf = prior.get("leaf")
+    updates, prefix, complete = lineage(db, leaf, old_leaf)
+    if prefix == "before_compaction":
+        # The new compact boundary changes only the previously active suffix.
+        db.execute("UPDATE records SET lane='before_compaction' WHERE lane='active'")
+    elif not prefix:
+        db.execute("UPDATE records SET lane='other' WHERE lane IN ('active', 'before_compaction')")
+        if prior and not prior.get("graph_linked"):
+            db.execute("UPDATE records SET lane='other' WHERE lane='unlinked' AND message_id IS NOT NULL")
+    # SQLite otherwise prefers record_lane, rescanning most of the remaining
+    # inactive records for every message instead of looking up that UUID.
+    db.executemany(LANE_UPDATE, updates)
+    return complete
+
+
+def metadata(db):
+    return json.loads(db.execute("SELECT data FROM metadata").fetchone()[0])
+
+
+@contextlib.contextmanager
+def read_archive(path):
+    private(path)
+    with contextlib.closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+        db.row_factory = sqlite3.Row
+        db.create_function("fold", 1, str.casefold, deterministic=True)
+        db.create_function("fold_body", 1, folded_body, deterministic=True)
+        yield db
+
+
+def archive_report(archive, sid, *, recover=False):
+    if not archive.exists() and not archive.is_symlink():
+        return None
+    try:
+        with read_archive(archive) as db:
+            report = metadata(db)
+    except sqlite3.OperationalError as exc:
+        # A terminated writer can leave a hot rollback journal. Only the
+        # writable ingest path may let SQLite recover its own committed state.
+        code = getattr(exc, "sqlite_errorcode", None)
+        rollback_error = getattr(sqlite3, "SQLITE_READONLY_ROLLBACK", 776)
+        is_hot = code == rollback_error or (code is None and str(exc) == "attempt to write a readonly database")
+        if not recover or not is_hot:
+            raise
+        journal = archive.with_name(archive.name + "-journal")
+        private(journal)
+        with contextlib.closing(sqlite3.connect(archive.as_uri() + "?mode=rw", uri=True, timeout=5)) as db:
+            report = metadata(db)
+    if report.get("uuid") != sid:
+        raise TransferError("Private archive UUID does not match the selected session.")
+    return report
+
+
+SCAN_VERSION = 1
+CHUNK_BYTES = 4 * 1024 * 1024
+LINK_SQL = """INSERT INTO links VALUES (?,?,?,?,?,?)
+ON CONFLICT(id) DO UPDATE SET parent=excluded.parent, logical_parent=excluded.logical_parent,
+kind=excluded.kind, last_offset=excluded.last_offset"""
+
+
+def hash_prefix(file, limit, progress, label):
+    hasher = hashlib.sha256()
+    try:
+        fd = file.fileno()
+    except (AttributeError, io.UnsupportedOperation):
+        fd = None
+        file.seek(0)
+    done = 0
+    if progress:
+        progress.stage(label, total=limit)
+        start = time.perf_counter_ns()
+    while done < limit:
+        amount = min(CHUNK_BYTES, limit - done)
+        # A buffered seek can replay stale bytes after another writer modifies
+        # the file in place. Verify the descriptor, not BufferedReader's cache.
+        chunk = os.pread(fd, amount, done) if fd is not None else file.read(amount)
+        if not chunk:
+            raise TransferError("The transcript shrank while its prefix was being verified.")
+        hasher.update(chunk)
+        done += len(chunk)
+        if progress:
+            progress.counts["verified_bytes"] += len(chunk)
+            progress.update(bytes=done)
+    if progress:
+        progress.add_time("Source integrity checks", time.perf_counter_ns() - start)
+    if fd is not None:
+        file.seek(0, os.SEEK_END)
+        file.seek(limit)
+    return hasher
+
+
+def stable_source(file, source, inode, checkpoint, expected, progress):
+    after = os.fstat(file.fileno())
+    path_stat = source.stat(follow_symlinks=False)
+    if ((path_stat.st_dev, path_stat.st_ino) != (inode.st_dev, inode.st_ino)
+            or not stat.S_ISREG(path_stat.st_mode)
+            or after.st_size < inode.st_size
+            or (after.st_size == inode.st_size and
+                (after.st_mtime_ns, after.st_ctime_ns) != (inode.st_mtime_ns, inode.st_ctime_ns))):
+        raise TransferError("The transcript was replaced or rewritten while reading. The prior archive is preserved.")
+    if after.st_size > inode.st_size:
+        # Appends are normal in a still-open Claude tab. Verify the consumed range
+        # again so concurrent rewrites mixed with appends cannot commit old data.
+        rechecked = hash_prefix(file, checkpoint, progress, "Verifying the growing transcript")
+        if progress:
+            progress.counts["full_reads" if checkpoint == inode.st_size else "partial_reads"] += 1
+        if rechecked.hexdigest() != expected:
+            raise TransferError("The transcript changed while growing. The prior archive is preserved.")
+        final = os.fstat(file.fileno())
+        final_path = source.stat(follow_symlinks=False)
+        if ((final_path.st_dev, final_path.st_ino) != (inode.st_dev, inode.st_ino)
+                or final.st_size < after.st_size or (final.st_size == after.st_size and
+                   (final.st_mtime_ns, final.st_ctime_ns) != (after.st_mtime_ns, after.st_ctime_ns))):
+            raise TransferError("The transcript changed during prefix verification. The prior archive is preserved.")
+
+
+def confirm_prefix(old_path, new_db, progress):
+    if progress:
+        progress.stage("Comparing the preserved history")
+        started = time.perf_counter_ns()
+    with read_archive(old_path) as old:
+        current = new_db.execute("SELECT digest FROM records ORDER BY seq")
+        for (fingerprint,) in old.execute("SELECT digest FROM records ORDER BY seq"):
+            following = current.fetchone()
+            if following is None or following[0] != fingerprint:
+                raise TransferError("The source no longer matches preserved history. The prior archive is preserved.")
+    if progress:
+        progress.add_time("Archive consistency", time.perf_counter_ns() - started)
+
+
+def save_report(db, report, progress, exists):
+    if progress:
+        progress.stage("Committing the private archive")
+        started = time.perf_counter_ns()
+    data = json.dumps(report, ensure_ascii=False)
+    if exists:
+        db.execute("UPDATE metadata SET data=?", (data,))
+    else:
+        db.execute("INSERT INTO metadata VALUES (?)", (data,))
+    db.commit()
+    if progress:
+        progress.add_time("Archive persistence", time.perf_counter_ns() - started)
+
+
+def ingest(source, archive, sid, profile=None, progress=None):
+    prior = archive_report(archive, sid, recover=True)
+    if source is None:
+        if prior:
+            return prior
+        raise TransferError("No transcript or private archive is available for this UUID.")
+    with source_file(source, sid, profile) as (file, inode):
+        if progress:
+            progress.counts["archive_exists"] = int(prior is not None)
+        checkpoint = prior.get("checkpoint") if prior else None
+        current_identity = [inode.st_dev, inode.st_ino]
+        if (prior and prior.get("classification") == 2 and prior.get("scan_version") is None
+                and prior.get("source_bytes") == inode.st_size):
+            legacy = hash_prefix(file, inode.st_size, progress, "Verifying the existing archive")
+            if progress:
+                progress.counts["full_reads"] += 1
+            if legacy.hexdigest() == prior["sha256"]:
+                stable_source(file, source, inode, inode.st_size, prior["sha256"], progress)
+                if progress:
+                    progress.counts["reused_bytes"] = inode.st_size
+                return prior
+        if (prior and prior.get("classification") == 2 and prior.get("scan_version") == SCAN_VERSION
+                and isinstance(checkpoint, int)
+                and 0 <= checkpoint <= inode.st_size and prior.get("source_identity") == current_identity):
+            raw = hash_prefix(file, checkpoint, progress, "Verifying the archived prefix")
+            if raw.hexdigest() == prior["sha256"]:
+                if progress:
+                    progress.counts["reused_bytes"] = checkpoint
+                if checkpoint == inode.st_size:
+                    if progress:
+                        progress.counts["full_reads"] += 1
+                    stable_source(file, source, inode, checkpoint, prior["sha256"], progress)
+                    return prior
+                with contextlib.closing(sqlite3.connect(archive, timeout=5)) as db, db:
+                    db.execute("BEGIN IMMEDIATE")
+                    report = convert(file, inode.st_size, db, sid, progress=progress, prior=prior, raw=raw)
+                    if progress:
+                        progress.counts["full_reads"] += 1
+                    stable_source(file, source, inode, report["checkpoint"], report["sha256"], progress)
+                    report["source_identity"] = current_identity
+                    save_report(db, report, progress, exists=True)
+                return report
+            if progress:
+                progress.counts["full_reads" if checkpoint == inode.st_size else "partial_reads"] += 1
+                progress.counts["full_fallback"] += 1
+        elif prior and progress:
+            progress.counts["full_fallback"] += 1
+        file.seek(0)
+        fd, name = tempfile.mkstemp(dir=archive.parent, prefix=".archive-")
+        os.close(fd)
+        temporary = Path(name)
+        try:
+            with contextlib.closing(sqlite3.connect(temporary)) as db:
+                db.executescript(SCHEMA)
+                report = convert(file, inode.st_size, db, sid, progress=progress)
+                if progress:
+                    progress.counts["full_reads"] += 1
+                stable_source(file, source, inode, report["checkpoint"], report["sha256"], progress)
+                report["source_identity"] = current_identity
+                if prior:
+                    confirm_prefix(archive, db, progress)
+                save_report(db, report, progress, exists=False)
+            started = time.perf_counter_ns()
+            if archive.exists() or archive.is_symlink():
+                private(archive)
+            os.replace(temporary, archive)
+            sync_dir(archive.parent)
+            if progress:
+                progress.add_time("Archive persistence", time.perf_counter_ns() - started)
+            return report
+        finally:
+            temporary.unlink(missing_ok=True)
+            Path(name + "-journal").unlink(missing_ok=True)
+
+
+class Scan:
+    """One bounded JSONL pass. Prefix verification never parses JSON."""
+
+    def __init__(self, db, sid, prior):
+        self.db = db
+        self.sid = sid
+        old = prior or {}
+        self.stats = collections.Counter(old.get("omissions", {}))
+        self.stats.pop("última linha ainda não confirmada", None)
+        self.records = old.get("records", 0)
+        self.identified = old.get("identified", 0)
+        self.preserved = old.get("preserved", 0)
+        self.leaf = old.get("leaf")
+        self.graph_linked = old.get("graph_linked", False)
+        self.opening = old.get("opening")
+        self.buffer = []
+        self.edges = []
+        self.buffer_bytes = 0
+        self.timings = collections.Counter()
+        self.pending_tools = {}
+
+    def record(self, entry, offset, tools):
+        role = entry.get("type")
+        if not isinstance(role, str):
+            self.stats["registro não elegível"] += 1
+            return
+        compact = role == "system" and entry.get("subtype") in ("compact_boundary", "microcompact_boundary")
+        message_record = role in ("user", "assistant")
+        if message_record:
+            self.identified += 1
+        if entry.get("sessionId") not in (self.sid, None):
+            self.stats["registro de outro UUID"] += 1
+            return
+        if entry.get("isSidechain") or entry.get("teamName"):
+            self.stats["subagente ou cadeia lateral"] += 1
+            return
+        mid = identifier(entry.get("uuid"))
+        parent = identifier(entry.get("parentUuid"))
+        logical = identifier(entry.get("logicalParentUuid"))
+        if mid:
+            self.edges.append((mid, parent, logical, "compact" if compact else role, offset, offset))
+            if message_record or compact:
+                self.graph_linked = self.graph_linked or bool(parent or logical)
+        if not message_record and not compact:
+            self.stats["metadado fora da conversa"] += 1
+            return
+        cwd = disk_path(entry.get("cwd"))
+        self.opening = self.opening or cwd
+        if entry.get("isMeta") and not entry.get("isCompactSummary") and not compact:
+            self.stats["mensagem interna"] += 1
+            return
+        if compact:
+            blocks = [{"kind": "compact", "text": "Marco de compactação registrado na origem."}]
+            paths = []
+            role = "compact"
+        else:
+            message = entry.get("message")
+            contents = message.get("content") if isinstance(message, dict) else None
+            blocks, paths = safe_blocks(contents, self.stats, tools, self.timings)
+        if not blocks:
+            self.stats["mensagem sem conteúdo elegível"] += 1
+            return
+        if mid:
+            self.leaf = mid
+        timestamp = entry.get("timestamp")
+        if not isinstance(timestamp, str) or not re.fullmatch(r"[\dT:+.Z -]{1,40}", timestamp):
+            timestamp = None
+        body = {"summary": entry.get("isCompactSummary") is True, "blocks": blocks}
+        kind = role
+        if role == "user" and not any(b["kind"] == "text" for b in blocks):
+            kind = "tool"
+        if body["summary"]:
+            kind = "summary"
+        self.preserved += 1
+        branch = identifier(entry.get("gitBranch"))
+        serialized = json.dumps(body, ensure_ascii=True, sort_keys=True)
+        prefix = json.dumps([mid, parent, logical, timestamp, kind, branch, cwd, paths], ensure_ascii=True)
+        identity = hashlib.sha256((prefix[:-1] + ", ").encode())
+        identity.update(serialized.encode())
+        identity.update(b"]")
+        self.buffer.append((self.preserved, mid, parent, logical, timestamp, kind, branch,
+                            "other" if mid else "unlinked", cwd, json.dumps(paths, ensure_ascii=False),
+                            serialized, identity.hexdigest(), offset))
+        self.buffer_bytes += len(serialized)
+
+    def flush(self):
+        started = time.perf_counter_ns()
+        self.db.executemany("INSERT INTO records VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", self.buffer)
+        self.db.executemany(LINK_SQL, self.edges)
+        self.db.executemany("INSERT OR REPLACE INTO tool_safety VALUES (?,?)", self.pending_tools.items())
+        self.buffer.clear()
+        self.edges.clear()
+        self.pending_tools.clear()
+        self.buffer_bytes = 0
+        self.timings["Conversation indexing"] += time.perf_counter_ns() - started
+
+
+class ToolSafety:
+    """Keep earlier tool classifications available across batches and revisions."""
+
+    def __init__(self, db, pending):
+        self.db = db
+        self.pending = pending
+
+    def __setitem__(self, key, value):
+        self.pending[key] = value
+
+    def get(self, key):
+        if key in self.pending:
+            return self.pending[key]
+        row = self.db.execute("SELECT sensitive FROM tool_safety WHERE id=?", (key,)).fetchone()
+        return row[0] if row is not None else None
+
+
+def convert(file, snapshot_bytes, db, sid, *, progress=None, prior=None, raw=None):
+    clock = time.perf_counter_ns
+    scan = Scan(db, sid, prior)
+    tools = ToolSafety(db, scan.pending_tools)
+    offset = prior["checkpoint"] if prior else 0
+    initial = offset
+    prior_records = scan.records
+    source_hash = raw if raw is not None else hashlib.sha256()
+    if progress:
+        progress.stage("Processing new records" if prior else "Processing history",
+                       total=snapshot_bytes - offset,
+                       pending=("Reconstructing conversation", "Committing the private archive",
+                                "Preparing Codex context"))
+    started = clock()
+    last_reported = offset
+    read_end = offset
+    try:
+        while offset < snapshot_bytes:
+            step = clock()
+            line = file.readline(snapshot_bytes - offset)
+            scan.timings["JSONL reading"] += clock() - step
+            if not line:
+                raise TransferError("The transcript shrank during processing.")
+            read_end = offset + len(line)
+            if not line.endswith(b"\n"):
+                scan.stats["última linha ainda não confirmada"] += 1
+                break
+            offset = read_end
+            step = clock()
+            source_hash.update(line)
+            scan.timings["Source integrity checks"] += clock() - step
+            scan.records += 1
+            step = clock()
+            try:
+                entry = json.loads(line)
+            except (ValueError, UnicodeError):
+                entry = None
+                scan.stats["linha JSON inválida"] += 1
+            else:
+                if not isinstance(entry, dict):
+                    scan.stats["registro não elegível"] += 1
+            finally:
+                scan.timings["JSON parsing"] += clock() - step
+            if isinstance(entry, dict):
+                scan.record(entry, offset, tools)
+            if (len(scan.buffer) >= 512 or len(scan.edges) >= 1_024 or scan.buffer_bytes >= CHUNK_BYTES):
+                scan.flush()
+            if progress and (offset - last_reported >= 1_048_576 or scan.records % 128 == 0):
+                progress.update(bytes=offset - initial, records=scan.records - prior_records,
+                                identified=scan.identified, preserved=scan.preserved,
+                                discarded=scan.records - scan.preserved)
+                last_reported = offset
+        scan.flush()
+    finally:
+        if progress:
+            scan.timings["Message normalization"] += max(0, clock() - started - sum(scan.timings.values()))
+            progress.timers.update(scan.timings)
+            progress.counts["scanned_bytes"] += read_end - initial
+            progress.counts["scanned_records"] += scan.records - prior_records
+            progress.update(bytes=read_end - initial, records=scan.records - prior_records,
+                            identified=scan.identified, preserved=scan.preserved,
+                            discarded=scan.records - scan.preserved)
+    if not scan.preserved:
+        raise TransferError("No eligible messages were found in the selected transcript.")
+    if progress:
+        progress.stage("Reconstructing conversation", pending=("Committing the private archive",))
+    step = clock()
+    complete = mark_lanes(db, scan.leaf, scan.graph_linked, prior)
+    if progress:
+        progress.add_time("Conversation reconstruction", clock() - step)
+    return {"schema": 1, "classification": 2, "scan_version": SCAN_VERSION, "uuid": sid,
+            "source_bytes": snapshot_bytes, "checkpoint": offset,
+            "records": scan.records, "identified": scan.identified, "preserved": scan.preserved,
+            "sha256": source_hash.hexdigest(), "opening": scan.opening, "leaf": scan.leaf,
+            "graph_linked": scan.graph_linked, "graph_complete": complete,
+            "omissions": {key: value for key, value in scan.stats.items() if value}}
+
+def select(db, *, start=1, end=None, mid=None, query=None, file=None, limit=20,
+           side=False, reverse=False):
+    where = []
+    params = []
+    if not side and mid is None:
+        where.append("lane != 'other'")
+    if mid:
+        where.append("message_id = ?")
+        params.append(mid)
+    else:
+        where.append("seq >= ?")
+        params.append(start)
+    if end is not None:
+        where.append("seq <= ?")
+        params.append(end)
+    if query:
+        where.append("instr(fold_body(body), ?) > 0")
+        params.append(query.casefold())
+    if file:
+        where.append("(instr(fold(paths), ?) > 0 OR instr(fold_body(body), ?) > 0)")
+        params.extend([file.casefold(), file.casefold()])
+    order = "DESC" if reverse else "ASC"
+    return db.execute(f"SELECT * FROM records WHERE {' AND '.join(where)} ORDER BY seq {order} LIMIT ?",
+                      (*params, limit)).fetchall()
+
+
+def row_text(row):
+    blocks = json.loads(row["body"])["blocks"]
+    pieces = []
+    for block in blocks:
+        if block["kind"] == "tool_use":
+            pieces.append(f"[ferramenta histórica {block['tool']}; arquivos: {', '.join(block['files'])}] {block['text']}")
+        elif block["kind"] == "tool_result":
+            label = "erro anterior" if block["error"] else "resultado anterior"
+            pieces.append(f"[{label}] {block['text']}")
+        else:
+            pieces.append(block["text"])
+    return "\n\n".join(pieces)
+
+
+def format_row(row, offset=0, size=6_000, *, tail=False, value=None):
+    if value is None:
+        value = row_text(row)
+    header = f"[{row['seq']} · {row['role']} · {row['lane']} · {row['message_id'] or '-'}]"
+    if tail and not offset and size >= 200 and size < len(value):
+        begin = size * 3 // 4
+        finish = size - begin
+        return f"{header}\n{value[:begin]}\n[trecho intermediário disponível no histórico]\n{value[-finish:]}"
+    prefix = f"[a partir do caractere {offset}]\n" if offset else ""
+    suffix = f"\n[continua no caractere {offset+size}]" if offset + size < len(value) else ""
+    return f"{header}\n{prefix}{value[offset:offset+size]}{suffix}"
+
+
+def first_visible(db):
+    row = db.execute("SELECT seq FROM records WHERE lane != 'other' ORDER BY seq LIMIT 1").fetchone()
+    return row[0] if row else None
+
+
+def history_rows(db, *, start, end=None, mid=None, scope="verified", reverse=False):
+    """Stream ordered rows from the existing archive, with no index changes."""
+    where, params = ["seq >= ?"], [start]
+    if end is not None:
+        where.append("seq <= ?")
+        params.append(end)
+    if mid is not None:
+        where.append("message_id = ?")
+        params.append(mid)
+    if scope == "verified" and mid is None:
+        where.append("lane != 'other'")
+    if scope == "prior":
+        where.append("lane = 'other'")
+    order = "DESC" if reverse else "ASC"
+    return db.execute(f"SELECT * FROM records WHERE {' AND '.join(where)} ORDER BY seq {order}", params)
+
+
+def markers(db, sequences=None):
+    if sequences is None:
+        return dict(db.execute("SELECT seq,digest FROM records WHERE lane != 'other'"))
+    keys = list(sequences)
+    result = {}
+    for offset in range(0, len(keys), 500):
+        batch = keys[offset:offset + 500]
+        placeholders = ",".join("?" for _ in batch)
+        result.update(db.execute(
+            f"SELECT seq,digest FROM records WHERE lane != 'other' AND seq IN ({placeholders})", batch))
+    return result
+
+
+def folded_body(value):
+    return content_text(json.loads(value)["blocks"]).casefold()

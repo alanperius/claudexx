@@ -1,0 +1,14 @@
+{
+  "name": "claudexx-marketplace",
+  "description": "Marketplace for the independent Claudexx continuity project.",
+  "owner": {
+    "name": "alanperius"
+  },
+  "plugins": [
+    {
+      "name": "claudexx",
+      "description": "Transfer an explicitly chosen session between Claude Code and Codex.",
+      "source": "./plugins/claudexx"
+    }
+  ]
+}

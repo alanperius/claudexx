@@ -1,0 +1,20 @@
+{
+  "name": "claudexx-local",
+  "interface": {
+    "displayName": "Claudexx"
+  },
+  "plugins": [
+    {
+      "name": "claudexx",
+      "source": {
+        "source": "local",
+        "path": "./plugins/claudexx"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

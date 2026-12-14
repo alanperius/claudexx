@@ -1,0 +1,65 @@
+# Changelog
+
+## 0.3.0-beta.1
+
+- Package both plugins from a dedicated distribution directory and verify an exact file inventory.
+- Add a first-transfer privacy notice and local storage details with confirmed cleanup for eligible orphaned archives.
+- Preserve native session IDs and earlier settings. New standalone installs retain the minimum hook undo information.
+- Adopt MIT for this candidate and document its privacy and installation boundaries.
+
+## 0.3.0-dev
+
+- Added the native Codex marketplace package. Submit `$to-claude` to prepare a return from the linked thread while the Codex tab stays open.
+- Added resume-time context in Claude Code and explicit receipt delivery for a Claude tab that is already open.
+- Added `codexp sessions` and `codexp status`. Enhanced the picker with verified metadata and archived sessions whose source transcript is unavailable.
+- A linked beta.6 thread refreshes its continuity instructions on the next transfer with the 0.3 Mod. It retains the UUID and the previously delivered records.
+- Recorded automated acceptance with the native Codex 0.177.4 CLI and disposable environments. Authenticated Claude model acceptance remains pending.
+
+## 0.1.0-beta.1
+
+- Package the forward transfer, private archive and local history queries.
+- Add a profile-specific hook installer and verified settings backup.
+- Include synthetic regression tests, terminal simulation and benchmarks.
+
+## 0.2.0-dev (local development)
+
+- Add a metadata-only terminal picker for isolated Claude profiles.
+- Add an incremental Codex return packet, receipt and optional Claude submission hook.
+- Add explicit context refresh with a read-only preview and versioned retrieval instructions.
+- Distinguish model tokens, local budget, UTF-8 bytes and estimated input tokens in terminal output.
+
+## 0.2.0-beta.1
+
+- Validate native Codex ingestion, TUI exit, continued history and return preparation against a local provider fixture.
+- Run the managed TUI in foreground mode when available to release its native writer at exit.
+- Recover a lost injection acknowledgement without replay, and restart an interrupted SQLite transaction safely.
+- Keep the verified compacted prefix during append and preserve recoverable historical evidence.
+- Add a no-ID return picker, optional return clipboard copy and managed package update and rollback.
+
+## 0.2.0-beta.2
+
+- Default the marketplace skill to maximum context, clipboard copy and a return offer after Codex exits.
+- Preserve the selected Claude alias and Codex executable per linked session pair.
+- Prepare a return receipt for the open Claude tab even when the alias for resuming a closed tab is not configured.
+
+## 0.2.0-beta.3
+
+- Verify the marketplace clipboard copy and tell the user how to run the generated command in another terminal tab.
+
+## 0.2.0-beta.4
+
+- Add a Claude Code Mod that renders a local, display-only transfer command from the current session ID.
+- Use the terminal's clipboard through the Mods API. Keep the command visible if clipboard access is refused.
+- Reuse the Python argument parser, isolated profile checks, return configuration and session bindings.
+
+## 0.2.0-beta.5
+
+- Prepare and verify the Codex destination before displaying and copying its native resume command.
+- Store forward and return shell names per link and separate them from the App Server executable and store.
+- Stream real preparation progress to Claude Code and keep history lookup available across marketplace cache updates.
+- Prepare the Claude return on demand from the original profile when Codex runs outside the standalone wrapper.
+- Reuse a verified local Codex daemon to read or extend the same session after native resume, with explicit errors for invalid endpoints or active turns.
+
+## 0.2.0-beta.6
+
+- Show the resolved Codex and Claude aliases with the source of each choice in the Mod result. The clipboard still contains only the native Codex resume command.

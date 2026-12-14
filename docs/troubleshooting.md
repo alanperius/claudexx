@@ -1,0 +1,43 @@
+# Troubleshooting
+
+## Codex asks which working directory to use
+
+When the terminal directory differs from the directory recorded in the session, Codex may ask which directory to use. Choose **Use session directory** or press Esc to use the recorded directory on Codex 0.177.4. The short `codex resume <UUID>` command leaves that choice with Codex. Users who want to make a standing choice can set the native `resume_cwd` preference. [Codex configuration sample](https://learn.chatgpt.com/docs/config-file/config-sample)
+
+## Codex shows Hook stopped after preparing the return
+
+Codex 0.177.4 uses this native heading when the trusted hook stops the shortcut before inference. **Claudexx — Transfer ready** and the receipt identify a successful return. If the result reports a missing link, use `/to-codex` once from the original Claude conversation with the matching 0.3 plugin to register the profile. For an active or incomplete earlier turn, let it finish and submit the shortcut again.
+
+## The Claude shortcut is missing
+
+The skill and hooks must be available to the isolated Claude profile. Check version compatibility and open a fresh Claude tab if it still has the old definitions. The terminal picker can select an existing transcript without calling Claude.
+
+## Return waits or the receipt remains pending
+
+Finish the turn and close the Codex TUI that owns the binding. If Claude is already open, use the same tab for the receipt. The original conversation remains identified by UUID. A quota error, interruption or omitted confirmation marker leaves the receipt pending. Reuse the printed sentence when the session can respond again. Fallback retrieval and explicit acknowledgement are available with `codexp return-history --help`.
+
+## The App Server lost an injection acknowledgement
+
+Preview recovery using `--recover-injection --preview` with the original Claude UUID or linked Codex UUID. Run again without `--preview` to unblock future transfers. The patch preserves the batch as unconfirmed and excludes it from later automatic injection. Its complete evidence remains accessible through `codexp history`. The installed App Server's item list does not expose raw injected context as an independently verifiable delivery receipt. The local recovery sends no request to Codex. Bindings created by pre-recovery code may lack the saved excerpt manifest and remain blocked for inspection.
+
+## SQLite recovery or a replaced source
+
+If a writer stops abruptly, rerun the writable transfer to let SQLite recover its own committed revision before ingesting. A history-only query keeps its read-only behavior. An unexpected transcript replacement, a changed prefix or a divergent native turn is checked against the prior binding. Where the source cannot be verified, the prior valid state remains available.
+
+## Model window and token estimates
+
+The CLI distinguishes known model window, local token budget, conservative UTF-8 input limit, actual prepared text bytes and estimated input tokens. JSON transport escapes are separate from prompt text. A resume with unknown occupied context uses a smaller additional ceiling. A provider may apply its own tokenizer and compaction policy.
+
+## Codex says the thread has an active writer
+
+Codex holds an exclusive native writer for a loaded thread. In CLI 0.177.4, the shared background server can retain this writer after a TUI exits. Marketplace transfers reuse the verified daemon of the selected Codex home. Finish any active turn before preparing new context or returning. When the CLI advertises `--no-daemon`, the standalone wrapper uses it for the TUI it starts so a normal exit releases its writer. Both paths use the CLI's usual sandbox and approvals. [Codex developer commands](https://learn.chatgpt.com/docs/developer-commands)
+
+If Claudexx reports an invalid control socket or handshake, confirm which local `CODEX_HOME` the terminal command uses and check the matching Codex daemon status. Claudexx leaves the existing link and daemon in place so you can retry in the correct local environment.
+
+## Cleanup stopped or a recovery archive was reported
+
+Use `codexp storage --details` to see the selected profile and the preserved
+recovery files. A cleanup confirmation is valid only for the archive versions
+shown in its preview. A live source, active reader or changed state requires a
+new preview. A recovery item marked as an extra link already refers to the
+active archive. Review the paths before handling a retained item manually.

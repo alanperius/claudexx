@@ -1,0 +1,35 @@
+{
+  "name": "claudexx",
+  "version": "0.3.0-beta.1",
+  "description": "Transfer an explicitly chosen session between Claude Code and Codex.",
+  "author": {
+    "name": "Alan Perius"
+  },
+  "repository": "https://github.com/alanperius/claudexx",
+  "engines": {
+    "claude-code": ">=2.1.346"
+  },
+  "userConfig": {
+    "codex_alias": {
+      "type": "string",
+      "title": "Codex alias for resume",
+      "description": "Existing terminal command or alias for the prepared Codex session. Defaults to codex."
+    },
+    "claude_alias": {
+      "type": "string",
+      "title": "Claude alias for return",
+      "description": "Existing terminal alias that opens this isolated Claude profile."
+    },
+    "codex_home": {
+      "type": "string",
+      "title": "Codex home for the selected alias",
+      "description": "Optional absolute Codex storage path when the terminal alias uses a separate CODEX_HOME."
+    },
+    "claude_command": {
+      "type": "string",
+      "title": "Claude command for return",
+      "description": "Existing shell alias or command to print when resuming the original Claude tab from the terminal."
+    }
+  },
+  "license": "MIT"
+}

@@ -1,0 +1,136 @@
+"""Exercise the local daemon checks without touching installed agents or their data."""
+
+import base64
+from contextlib import contextmanager
+import hashlib
+import json
+import os
+from pathlib import Path
+import socket
+import struct
+import tempfile
+import threading
+import unittest
+from unittest.mock import patch
+
+from codexp_cli import codexp, history, transport
+
+
+@contextmanager
+def unix_fixture(path, respond):
+    errors = []
+    with socket.socket(socket.AF_UNIX) as listener:
+        try:
+            listener.bind(str(path))
+        except PermissionError as exc:
+            raise unittest.SkipTest("The test sandbox denied a disposable Unix socket") from exc
+        listener.listen(1)
+        listener.settimeout(3)
+
+        def serve():
+            try:
+                client, _ = listener.accept()
+                with client:
+                    client.settimeout(3)
+                    respond(client)
+            except Exception as exc:
+                errors.append(exc)
+
+        thread = threading.Thread(target=serve)
+        thread.start()
+        try:
+            yield
+        finally:
+            thread.join(4)
+            if thread.is_alive() or errors:
+                raise AssertionError("Test-only Unix socket failed") from (errors[0] if errors else None)
+
+
+def upgrade(client, stream):
+    keys = [line.partition(b":")[2].strip() for line in iter(stream.readline, b"\r\n")
+            if line.lower().startswith(b"sec-websocket-key:")]
+    accept = base64.b64encode(hashlib.sha1(keys[0] + transport.WEBSOCKET_GUID).digest())
+    client.sendall(b"HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\n"
+                   b"Upgrade: websocket\r\nSec-WebSocket-Accept: " + accept + b"\r\n\r\n")
+
+
+def frame(payload, opcode=1, final=True):
+    assert len(payload) < 126
+    return bytes(((0x80 if final else 0) | opcode, len(payload))) + payload
+
+
+def read_client_frame(stream):
+    opcode, length = stream.read(2)
+    assert length & 0x80, "Client frames must be masked"
+    length &= 0x7F
+    if length == 126:
+        length = struct.unpack("!H", stream.read(2))[0]
+    mask = stream.read(4)
+    payload = bytes(byte ^ mask[index & 3] for index, byte in enumerate(stream.read(length)))
+    return opcode & 0x0F, payload
+
+
+@unittest.skipUnless(hasattr(os, "geteuid"), "Unix socket checks")
+class DaemonTransport(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix="clx-ws-", dir="/tmp")
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+
+    def test_existing_untrusted_endpoint_does_not_spawn_a_writer(self):
+        control = self.root / "app-server-control"
+        control.mkdir(mode=0o700)
+        endpoint = control / transport.CONTROL_SOCKET
+        self.assertIsNone(transport.daemon_socket(self.root))
+        endpoint.symlink_to(self.root / "unrelated.sock")
+        with patch.object(codexp.subprocess, "Popen") as launch:
+            with self.assertRaisesRegex(history.TransferError, "unexpected path"):
+                with codexp.AppServer("unused", self.root, {"CODEX_HOME": str(self.root)}, use_daemon=True):
+                    self.fail("Connected to an untrusted endpoint")
+            launch.assert_not_called()
+
+    def test_existing_daemon_link_keeps_native_writer_in_standalone_resume(self):
+        thread = "478474e3-1c25-499f-88ba-929cc5072485"
+        with patch.object(codexp.subprocess, "check_output") as help_text:
+            args = codexp.interactive_command("codex", thread, self.root, {}, use_daemon=True)
+            self.assertEqual(args, ["codex", "resume", thread, "-C", str(self.root)])
+            help_text.assert_not_called()
+
+    def test_bad_upgrade_does_not_fall_back_to_stdio(self):
+        endpoint = self.root / "invalid.sock"
+
+        def deny(client):
+            with client.makefile("rb") as stream:
+                while stream.readline().strip():
+                    pass
+            client.sendall(b"HTTP/1.1 403 Forbidden\r\n\r\n")
+
+        with (unix_fixture(endpoint, deny), patch.object(transport, "daemon_socket", return_value=endpoint),
+              patch.object(codexp.subprocess, "Popen") as launch):
+            with self.assertRaisesRegex(history.TransferError, "WebSocket handshake"):
+                with codexp.AppServer("unused", self.root, {"CODEX_HOME": str(self.root)}, use_daemon=True):
+                    self.fail("Accepted a rejected handshake")
+            launch.assert_not_called()
+
+    def test_wrong_service_identity_receives_only_initialize(self):
+        endpoint = self.root / "wrong-home.sock"
+        requests = []
+
+        def report(client):
+            with client.makefile("rb") as stream:
+                upgrade(client, stream)
+                opcode, payload = read_client_frame(stream)
+                assert opcode == 1
+                requests.append(json.loads(payload)["method"])
+                reply = json.dumps({"id": 1, "result": {"userAgent": "codex-tui/0.177.4",
+                                   "platformFamily": "unix", "codexHome": "/tmp/unrelated"}}).encode()
+                client.sendall(frame(reply[:64], final=False) + frame(reply[64:], opcode=0))
+                assert stream.read() == b""
+
+        with (unix_fixture(endpoint, report), patch.object(transport, "daemon_socket", return_value=endpoint),
+              patch.object(codexp.subprocess, "Popen") as launch):
+            with self.assertRaisesRegex(history.TransferError, "service identity"):
+                with codexp.AppServer("unused", self.root, {"CODEX_HOME": str(self.root)}, use_daemon=True):
+                    self.fail("Accepted a daemon for another Codex home")
+            launch.assert_not_called()
+        self.assertEqual(requests, ["initialize"])

@@ -1,0 +1,13 @@
+#!/bin/sh
+exec python3 -I -B -c '
+import os
+from pathlib import Path
+import sys
+
+launcher = Path(sys.argv.pop(1)).resolve()
+sys.path.insert(0, str(launcher.parent.parent))
+os.environ["PATH"] = os.pathsep.join((str(launcher.parent), os.environ.get("PATH") or os.defpath))
+from codexp_cli.codexp import entry
+
+raise SystemExit(entry(plugin_launcher=launcher))
+' "$0" "$@"

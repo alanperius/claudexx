@@ -1,0 +1,120 @@
+"""Integration tests of the production archive and recovery with disposable databases."""
+
+import contextlib
+import io
+import json
+import os
+from pathlib import Path
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
+import uuid
+
+from bench_memory import append_fixture, SID
+from codexp_cli import codexp, delivery, history
+from test_overnight import row, line
+
+
+class SQLiteTest(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix="codexp-sqlite-accept-")
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        self.profile = self.root / "isolated"
+        project = self.profile / "projects" / "-parent"
+        project.mkdir(parents=True)
+        self.uuid = SID
+        self.source = project / f"{self.uuid}.jsonl"
+        self.state = self.root / "state"
+        self.state.mkdir(mode=0o700)
+        self.session = history.private_dir(history.private_dir(self.state / "sessions") / self.uuid)
+        self.archive = self.session / "history.sqlite3"
+        self.receipt = self.session / "binding.json"
+        self.thread = str(uuid.uuid4())
+
+    def archive_rows(self):
+        with history.read_archive(self.archive) as db:
+            return [(row["message_id"], row["lane"], row["digest"])
+                    for row in db.execute("SELECT message_id,lane,digest FROM records ORDER BY seq")]
+
+    def ingest(self):
+        return history.ingest(self.source, self.archive, self.uuid, self.profile)
+
+    def test_append_across_two_compaction_boundaries_matches_full_archive(self):
+        events = [row(self.uuid, "one", "user", "Origin before both compact boundaries"),
+                  row(self.uuid, "two", "assistant", "Discard the unstable variant", "one")]
+        self.source.write_bytes(b"".join(map(line, events)))
+        before = self.ingest()
+        with self.source.open("ab") as out:
+            out.write(line(row(self.uuid, "c1", "system", None, subtype="compact_boundary", logicalParentUuid="two")))
+            out.write(line(row(self.uuid, "three", "user", "Keep ordered fixture.", "c1")))
+        self.assertGreater(self.ingest()["preserved"], before["preserved"])
+        with self.source.open("ab") as out:
+            out.write(line(row(self.uuid, "c2", "system", None, subtype="compact_boundary", logicalParentUuid="three")))
+            out.write(line(row(self.uuid, "four", "assistant", "Final fixture confirmation.", "c2")))
+        self.ingest()
+        rows = self.archive_rows()
+        fresh = self.session / "full.sqlite3"
+        history.ingest(self.source, fresh, self.uuid, self.profile)
+        with history.read_archive(fresh) as db:
+            fresh_rows = [tuple(record) for record in db.execute(
+                "SELECT message_id,lane,digest FROM records ORDER BY seq")]
+        self.assertEqual(rows, fresh_rows)
+        self.assertEqual([entry[1] for entry in rows],
+                         ["before_compaction"] * 5 + ["active"])
+
+    def test_recover_uncertain_without_claiming_delivery_or_reinjecting(self):
+        self.source.write_bytes(line(row(self.uuid, "first", "user", "Record for an uncertain fixture")))
+        report = self.ingest()
+        with history.read_archive(self.archive) as db:
+            markers = history.markers(db, [1])
+        plan = delivery.make_plan(report, self.thread, markers, 2, None, "synthetic-payload")
+        history.atomic_json(self.receipt, {"uuid": self.uuid, "thread_id": self.thread,
+                                          "pending_injection": plan, "injected": [], "delivered": {}})
+        args = SimpleNamespace(resume_codex=self.thread, from_claude=None, preview=True, lock_wait=0)
+        with (patch.object(history, "ROOT", self.state), patch.object(codexp, "AppServer") as native,
+              contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO())):
+            self.assertEqual(codexp.recover_injection(args), 0)
+            self.assertIn("pending_injection", json.loads(self.receipt.read_text()))
+            args.preview = False
+            self.assertEqual(codexp.recover_injection(args), 0)
+            self.assertEqual(codexp.recover_injection(args), 0)
+            actual = codexp.load_binding(self.receipt, self.uuid, self.thread)
+            native.assert_not_called()
+        self.assertEqual(actual["delivered"], {})
+        self.assertEqual(actual["uncertain_markers"], {"1": markers[1]})
+        self.assertEqual(self.ingest()["preserved"], 1)
+
+    def test_process_crash_during_real_increment_preserves_previous_revision(self):
+        size, leaf = append_fixture(self.source, 1_000_000)
+        original = self.ingest()
+        append_fixture(self.source, 13_000_000, size, leaf)
+        code = """
+import os, sys
+from pathlib import Path
+from codexp_cli import history
+source, archive, profile = map(Path, sys.argv[1:])
+def under_test(*_args, **_kwargs):
+    os._exit(79)
+history.save_report = under_test
+history.ingest(source, archive, source.stem, profile)
+"""
+        result = subprocess.run([sys.executable, "-B", "-c", code, self.source, self.archive, self.profile],
+                                timeout=12, capture_output=True)
+        self.assertEqual(result.returncode, 79, result.stderr.decode())
+        # SQLite may have left a hot journal. The writable ingest entry point
+        # can recover the committed state, then apply the append exactly once.
+        newest = self.ingest()
+        self.assertGreater(newest["preserved"], original["preserved"])
+        self.assertEqual(self.ingest(), newest)
+        with history.read_archive(self.archive) as db:
+            self.assertEqual(db.execute("PRAGMA quick_check").fetchone()[0], "ok")
+            self.assertEqual(db.execute("SELECT count(*) FROM records").fetchone()[0], newest["preserved"])
+
+
+if __name__ == "__main__":
+    unittest.main()

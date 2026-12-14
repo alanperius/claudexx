@@ -1,0 +1,37 @@
+# Claude Code marketplace
+
+Install Claudexx from its marketplace on the main branch once that branch contains the candidate. A private candidate requires read access to its repository. You need Python 3.10+, a supported Claude Code terminal, an isolated profile and Codex CLI.
+
+While in your isolated Claude Code profile, enter:
+
+```text
+/plugin install claudexx --marketplace alanperius/claudexx#main
+```
+
+In an interactive Claude Code terminal, use `/to-codex`. Claudexx processes the active Claude transcript, prepares the linked session in the local Codex App Server, and verifies that the destination exists. It then displays a single command of the form `codex resume <Codex UUID>` and asks the terminal to copy that line. Paste it in another terminal tab and press Enter. If Codex asks which working directory to use, choose **Use session directory**. If the terminal cannot copy the line, copy it from the result. The marketplace workflow requires only the native Codex command in that terminal.
+
+The registered command requires Mods and runs when the current Claude turn finishes. The terminal status shows the current phase and real byte progress when available. Preparation uses the largest available context budget and performs no inference. Use `--deep`, `--standard` or `--light` for a smaller budget, `--no-copy` to keep the clipboard, and `--timings` or `--verbose` for additional output. The original namespaced skill and its guarded fallback remain available. The [standalone installer](install.md) retains its own wrapper and optional synthesis.
+
+## Choose your commands
+
+Use `/to-codex --codex-alias team-codex --claude-alias my-claude-profile` to select the shell names for this linked pair. The generated forward command is `team-codex resume <Codex UUID>`. Claudexx uses the explicit name first, then the saved link, the plugin option, and finally `codex` for the forward command. An isolated Claude profile needs an existing alias to generate a shell command for a closed tab. Set **Codex alias for resume** and **Claude alias for return** in the plugin options to supply defaults.
+
+The result shows each resolved alias with its source. `specified` means it was supplied in this invocation, even if it matches the saved alias. `saved` comes from this conversation's link, `configured` comes from plugin or local settings, and `default` is the application fallback. On a new link, `/to-codex --claude-alias my-claude-profile` can show `Codex: codex (default)` and `Claude: my-claude-profile (specified)`. The next bare `/to-codex` reports both as `saved`. The Claude Code input line may show only the slash command name. The Mod receives the arguments separately and renders the resolved settings in its own display-only result. [Claude Code Mods API](https://code.claude.com/docs/en/plugins/mods/api#add-a-command)
+
+Your terminal resolves the names in the printed commands, including shell-only aliases. `--codex-command` selects the internal executable on `PATH` that supports App Server. `--claude-command` also accepts the existing Claude shell name. If your Codex alias selects another `CODEX_HOME`, set **Codex home for the selected alias** or pass `--codex-home` when creating the link. Claudexx prepares and verifies the thread in that store. An existing Codex thread remains attached to its original store when you change an alias. Claudexx cannot inspect a shell alias's implementation, so the existing alias must use the declared local store and configuration. Aliases that connect to remote Codex are outside this local flow.
+
+## Return from Codex
+
+After the Codex turn, submit `$to-claude` in the linked Codex tab with the [Codex plugin](codex-plugin.md) installed and its hook trusted. With only the Claude plugin, use `/to-claude` in the original Claude tab after the Codex turn. The standalone wrapper still offers return after a normal exit. See the [command reference](commands.md).
+
+## Local data
+
+The GitHub repository holds the plugin code and manifests. The bridge keeps its per-profile state outside the plugin cache. Codex receives a scoped command for the private lookup helper so retrieval works without a `codexp` command on `PATH`. The marketplace manages a small verified copy of that helper with the archive, so a cache update does not break history instructions already delivered to Codex. The plugin leaves existing archives and bindings in place, including the alias choices.
+
+The [Codex plugin](codex-plugin.md) can prepare the same pending return from the linked Codex tab while it remains open.
+
+## Compatibility and rollback
+
+The package requires Claude Code 2.1.346 or newer. Check `/plugin` for the active Mods list if `/to-codex` is missing. Claude Code policy can disable Mods. Use the external selector to choose a saved session if you cannot use the Mod.
+
+For a session-only rollback, open Claude Code with `--plugin-dir` pointing to a verified copy of the previous release. Claude Code uses that copy in place of the installed plugin of the same name for that session. The private archive and bindings stay in the same location.
