@@ -16,7 +16,9 @@ Claudexx is an independent project. Anthropic and OpenAI do not maintain, sponso
 
 1. Open a terminal using your isolated Claude profile. Install the plugin from the [Claude marketplace](docs/marketplace.md).
 2. In the Claude conversation you want to move, use `/to-codex --claude-alias claude-work`. Substitute your existing shell alias when you want a ready-to-run return command. Paste the printed `codex resume <CODEX_UUID>` line into another terminal. If Codex asks, select **Use session directory** to retain that workspace.
-3. For the reverse command, install the [Codex plugin](docs/codex-plugin.md). After the Codex turn, submit `$to-claude`. Paste the receipt into the original Claude tab or run the generated resume command if that tab is closed.
+3. For the reverse command, install the [Codex plugin](docs/codex-plugin.md). After the Codex turn, submit `$to-claude`. If the original Claude tab is open, switch to it, run `/to-claude`, then send your next message there. If it is closed, run the generated Claude resume command and send your next message.
+
+When you transfer from Claude again, use the existing linked Codex tab if it is still connected to the same local server. Otherwise, use the resume command. The new evidence is available on the next Codex turn. The earlier messages in the interface may look the same.
 
 An optional `--codex-alias codex-work` changes the emitted command for the link. Future transfers reuse the saved aliases and matching native session IDs. Pick from previously saved sessions with the CLI selector. See the [command and alias reference](docs/commands.md).
 

@@ -31,7 +31,8 @@ def main():
     signal.alarm(20)
     try:
         from codexp_cli.codex_plugin import hook_result
-        result = hook_result(event, copy=CODEX_RETURN_COMMANDS[prompt.strip()])
+        copy, show_receipt = CODEX_RETURN_COMMANDS[prompt.strip()]
+        result = hook_result(event, copy=copy, show_receipt=show_receipt)
     except HookDeadline:
         result = {"continue": False,
                   "systemMessage": "Claudexx — Preparation timed out. The last confirmed state is preserved."}

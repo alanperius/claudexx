@@ -23,6 +23,7 @@ RETURN_PATTERN = re.compile(
 )
 PAGE_LIMIT = 40
 OVERVIEW_BYTES = 8_000
+UNVERIFIED_THREAD = "Could not verify the linked Codex session. Check the session and local Codex server, then retry."
 
 
 def stable_digest(value):
@@ -37,11 +38,13 @@ def read_native_thread(server, thread_id, *, allow_active=False):
     response = server.request("thread/read", {"threadId": thread_id})
     thread = response.get("thread") or {}
     if thread.get("id") != thread_id:
-        raise h.TransferError("The App Server did not confirm the linked thread.")
+        raise h.TransferError(UNVERIFIED_THREAD)
     status = thread.get("status")
     allowed = {"idle", "notLoaded", "active"} if allow_active else {"idle", "notLoaded"}
     if not isinstance(status, dict) or status.get("type") not in allowed:
-        raise h.TransferError("Close the linked Codex session after its turn finishes, then retry.")
+        if isinstance(status, dict) and status.get("type") == "active":
+            raise h.TransferError("The linked Codex session is busy. Retry after its turn finishes.")
+        raise h.TransferError("The linked Codex session is unavailable. Reopen it in Codex and retry.")
     return thread
 
 
@@ -188,7 +191,7 @@ def collect(server, thread_id, receipt, *, omit_turn=None):
     head, records = newest[0]
     fingerprint = stable_digest(records)
     if not latest or latest["id"] != head or stable_digest(normalized(latest, set())) != fingerprint:
-        raise h.TransferError("The native thread changed while collecting evidence. Retry after closing it.")
+        raise h.TransferError("The Codex history changed while collecting evidence. Wait for its current turn to finish and retry.")
     next_anchor = {"id": head, "digest": fingerprint}
     seen = set(receipt.get("text_fingerprints", []))
     evidence = []
@@ -222,8 +225,15 @@ def prepare(directory, state, state_path, evidence, checkpoint, projects):
     thread = state["thread_id"]
     evidence_digest = stable_digest(evidence)
     old = state.get("return_pending")
-    if old and old["digest"] == evidence_digest and old["anchor"] == checkpoint[0]:
-        return packet(directory, source, old["receipt"])
+    if old and old["digest"] == evidence_digest:
+        existing = packet(directory, source, old["receipt"])
+        if existing["thread"] != thread:
+            raise h.TransferError("The pending return does not match the linked Codex session.")
+        anchor, fingerprints = checkpoint
+        if old["anchor"] != anchor or old["text_fingerprints"] != fingerprints:
+            old.update(anchor=anchor, text_fingerprints=fingerprints)
+            h.atomic_json(state_path, state)
+        return existing
     receipt = str(uuid.uuid4())
     value = {"receipt": receipt, "source": source, "thread": thread,
              "task": state.get("task_id") or source, "records": evidence, "verified_projects": projects}
@@ -247,6 +257,7 @@ def acknowledge(state, state_path, value):
     state.pop("return_pending")
     state.pop("return_served", None)
     state.pop("resume_receipt", None)
+    state.pop("next_prompt_receipt", None)
     delivery.note_sync(state, "codex-to-claude")
     h.atomic_json(state_path, state)
 

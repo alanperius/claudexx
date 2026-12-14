@@ -100,16 +100,23 @@ class CodexPluginTest(unittest.TestCase):
         event = {"session_id": self.thread, "turn_id": str(uuid.uuid4())}
         command = f"fixture-claude --resume {uuid.uuid4()}"
         packet = {"command": command, "available": True, "receipt": "synthetic receipt", "claude_alias": "fixture-claude",
-                  "claude_alias_source": "saved", "codex_alias": "codex", "codex_alias_source": "saved"}
+                  "claude_alias_source": "saved", "codex_alias": "codex", "codex_alias_source": "saved",
+                  "record_count": 3, "reused": False}
         with (patch.object(plugin.codexp, "codex_home", return_value=self.home),
               patch.object(plugin.codexp, "configure") as configure,
               patch.object(plugin.codexp, "prepare_return", return_value=packet) as prepare,
               patch.object(plugin.codexp, "copy_launch_command", return_value=False) as clipboard):
             result = plugin.hook_result(event, copy=True)
-        configure.assert_called_once_with(profile=profile)
+            recovery = plugin.hook_result(event, copy=False, show_receipt=True)
+        self.assertEqual(configure.call_count, 2)
+        configure.assert_called_with(profile=profile)
         self.assertEqual(prepare.call_args.kwargs["hook_turn"], event["turn_id"])
         clipboard.assert_called_once_with(command)
         self.assertFalse(result["continue"])
+        self.assertIn("Pending evidence records: 3", result["systemMessage"])
+        self.assertIn("Run /to-claude in the linked Claude tab", result["systemMessage"])
+        self.assertNotIn("synthetic receipt", result["systemMessage"])
+        self.assertIn("synthetic receipt", recovery["systemMessage"])
         self.assertIn("Clipboard: Manual copy needed", result["systemMessage"])
         self.assertIn(command, result["systemMessage"].splitlines())
 

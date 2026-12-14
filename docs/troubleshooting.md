@@ -6,7 +6,7 @@ When the terminal directory differs from the directory recorded in the session, 
 
 ## Codex shows Hook stopped after preparing the return
 
-Codex 0.177.4 uses this native heading when the trusted hook stops the shortcut before inference. **Claudexx — Transfer ready** and the receipt identify a successful return. If the result reports a missing link, use `/to-codex` once from the original Claude conversation with the matching 0.3 plugin to register the profile. For an active or incomplete earlier turn, let it finish and submit the shortcut again.
+Codex 0.177.4 uses this native heading when the trusted hook stops the shortcut before inference. **Claudexx — Transfer ready** confirms local preparation. The return remains pending until Claude acknowledges it. If the result reports a missing link, use `/to-codex` once from the original Claude conversation with the matching 0.3 plugin to register the profile. For an active or incomplete earlier turn, let it finish and submit the shortcut again.
 
 ## The Claude shortcut is missing
 
@@ -14,7 +14,7 @@ The skill and hooks must be available to the isolated Claude profile. Check vers
 
 ## Return waits or the receipt remains pending
 
-Finish the turn and close the Codex TUI that owns the binding. If Claude is already open, use the same tab for the receipt. The original conversation remains identified by UUID. A quota error, interruption or omitted confirmation marker leaves the receipt pending. Reuse the printed sentence when the session can respond again. Fallback retrieval and explicit acknowledgement are available with `codexp return-history --help`.
+Wait for the Codex turn to finish. In the linked Claude tab, use `/to-claude` and submit your next message. An interrupted or unacknowledged return remains pending. If a newer update replaced the selected one, run `/to-claude` again before retrying. Use `--show-receipt` for the older paste-based flow, or `codexp return-history --help` for local recovery. Closing Codex is only needed if a legacy standalone wrapper is holding the binding.
 
 ## The App Server lost an injection acknowledgement
 

@@ -10,7 +10,7 @@ def bound_origin(thread, home):
     base = platform_paths.private_state()
     profiles = base / "profiles"
     if not profiles.exists() and not profiles.is_symlink():
-        raise h.TransferError("No linked Claude sessions are available in the private archive.")
+        raise h.TransferError("No Claude link is available. Run /to-codex in the original Claude conversation first.")
     profiles = h.private(profiles, directory=True)
     matches = []
     for folder in profiles.iterdir():
@@ -38,7 +38,7 @@ def bound_origin(thread, home):
                 continue
             matches.append((folder, state.get("origin_profile"), directory.name))
     if len(matches) != 1:
-        raise h.TransferError("No unique Claude link for this Codex session and home.")
+        raise h.TransferError("No unique Claude link for this Codex session. Run /to-codex from the original Claude tab.")
     folder, origin, source = matches[0]
     if not origin:
         raise h.TransferError("Run /to-codex once from the original Claude tab with the current Claudexx plugin.")
@@ -48,7 +48,7 @@ def bound_origin(thread, home):
     return profile, h.session_id(source)
 
 
-def outcome(event, *, copy):
+def outcome(event, *, copy, show_receipt=False):
     deadline = time.monotonic() + 16
     thread = h.session_id(event.get("session_id"))
     turn = h.identifier(event.get("turn_id"))
@@ -60,24 +60,31 @@ def outcome(event, *, copy):
     packet = codexp.prepare_return(thread, None, hook_turn=turn, expected_home=home, deadline=deadline,
                                    source_id=source)
     if packet.get("empty"):
-        return "Claudexx — No new finalized Codex evidence."
+        return "Claudexx — No new Codex evidence to send. Only finalized turns are eligible."
     if not packet["available"]:
-        return "Claudexx — The Claude transcript is unavailable. The prepared receipt remains in the private archive."
+        return ("Claudexx — The linked Claude transcript is unavailable. The update remains in the private archive."
+                + ("\n\nRecovery receipt:\n" + packet["receipt"] if show_receipt else ""))
     command = packet.get("command")
     copied = bool(command and copy and codexp.copy_launch_command(command))
     clipboard = "Copied" if copied else "Manual copy needed" if command and copy else "Skipped"
-    lines = ["✓ Claudexx — Transfer ready", "", "Context: Incremental",
+    status = "Already prepared; awaiting Claude" if packet["reused"] else "Prepared; awaiting Claude"
+    lines = ["✓ Claudexx — Transfer ready", "", "Direction: Codex → Claude", "Transfer: Incremental",
+             f"Pending evidence records: {packet['record_count']}", f"Status: {status}",
              f"Claude: {packet['claude_alias'] or 'No resume alias'} ({packet['claude_alias_source']})",
-             f"Codex: {packet['codex_alias']} ({packet['codex_alias_source']})", f"Clipboard: {clipboard}"]
+             f"Codex: {packet['codex_alias']} ({packet['codex_alias_source']})", f"Clipboard: {clipboard}", "",
+             "Already open? Run /to-claude in the linked Claude tab, then continue there."]
     if command:
-        lines += ["", command, "", "Paste the command in another terminal tab and press Enter."]
-    lines += ["", "If the original Claude tab is open, submit this receipt there:", "", packet["receipt"]]
+        lines += ["", "Session closed? Run this command in a terminal:", "", command]
+    else:
+        lines += ["", "Session closed? Set a Claude resume alias on your next /to-codex transfer."]
+    if show_receipt:
+        lines += ["", "Recovery receipt:", packet["receipt"]]
     return "\n".join(lines)
 
 
-def hook_result(event, *, copy):
+def hook_result(event, *, copy, show_receipt=False):
     try:
-        message = outcome(event, copy=copy)
+        message = outcome(event, copy=copy, show_receipt=show_receipt)
     except h.TransferError as exc:
         message = f"Claudexx — {exc}"
     except TimeoutError:

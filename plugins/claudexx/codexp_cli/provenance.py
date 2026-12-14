@@ -5,8 +5,12 @@ RETURN_MARKER = "Codexp return receipt "
 RETURN_OUTPUT = "[codexp:codex-evidence:v2]"
 RETURN_REVIEW = "[codexp:return-review]"
 CODEX_RETURN_COMMANDS = {
-    "$to-claude": True, "$claudexx:to-claude": True,
-    "$to-claude --no-copy": False, "$claudexx:to-claude --no-copy": False,
+    name + options: (copy, show_receipt)
+    for name in ("$to-claude", "$claudexx:to-claude")
+    for options, copy, show_receipt in (
+        ("", True, False), (" --no-copy", False, False), (" --show-receipt", True, True),
+        (" --no-copy --show-receipt", False, True), (" --show-receipt --no-copy", False, True),
+    )
 }
 
 

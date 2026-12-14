@@ -115,7 +115,9 @@ def round_trip(root, env, cwd, binary, provider, baseline):
     directory.mkdir(parents=True)
     source = str(uuid.uuid4())
     transcript = directory / (source + ".jsonl")
-    transcript.write_bytes(line(row(source, "start", "user", "Keep original YAML order.", cwd=str(cwd))))
+    origin_marker = "project-" + uuid.uuid4().hex[:12]
+    delta_marker = "city-" + uuid.uuid4().hex[:12]
+    transcript.write_bytes(line(row(source, "start", "user", f"Project code: {origin_marker}.", cwd=str(cwd))))
     bin_dir = root / "bin"
     bin_dir.mkdir()
     clipboard = bin_dir / "pbcopy"
@@ -147,12 +149,16 @@ def round_trip(root, env, cwd, binary, provider, baseline):
     if baseline:
         before = json.loads(binding.read_bytes())
         archive_hash = digest(archive)
-        assert before["instructions_version"] == 2 and not before.get("origin_profile")
-        subprocess.run([launcher, "--profile-dir", profile, "--resume-codex", thread, "--refresh-context"],
-                       env=claude_env, cwd=cwd, timeout=15, check=True, capture_output=True)
-        refreshed = json.loads(binding.read_bytes())
-        assert refreshed["instructions_version"] == codexp.INSTRUCTIONS_VERSION
-        assert refreshed["delivered"] == before["delivered"]
+        if before["instructions_version"] == 2:
+            assert not before.get("origin_profile")
+            subprocess.run([launcher, "--profile-dir", profile, "--resume-codex", thread, "--refresh-context"],
+                           env=claude_env, cwd=cwd, timeout=15, check=True, capture_output=True)
+            refreshed = json.loads(binding.read_bytes())
+            assert refreshed["instructions_version"] == codexp.INSTRUCTIONS_VERSION
+            assert refreshed["delivered"] == before["delivered"]
+        else:
+            assert before["instructions_version"] == codexp.INSTRUCTIONS_VERSION
+            assert before["origin_profile"] == str(profile)
         upgraded = claude_hook("_mod-command", command_args="--no-copy")[-1]
         after = json.loads(binding.read_bytes())
         assert upgraded["thread_id"] == thread and after["instructions_version"] == codexp.INSTRUCTIONS_VERSION
@@ -163,18 +169,26 @@ def round_trip(root, env, cwd, binary, provider, baseline):
     # Keep optional background title generation out of the model-request counter.
     with codexp.AppServer(binary, cwd, env) as server:
         server.request("thread/name/set", {"threadId": thread, "name": "Claudexx synthetic fixture"})
-    marker = "fixture-codex-" + uuid.uuid4().hex[:8]
+    marker = "color-" + uuid.uuid4().hex[:12]
     with Terminal(binary, thread, cwd, env) as tui:
         tui.wait(b"1 hook is new or changed")
         tui.wait(b"id=startup/hooks")
         # Only the single known fixture hook exists in this new Codex home. Use native review controls.
         tui.send(b"\x1b[B\r")
         tui.wait(b"state=idle:app=codex")
-        tui.prompt(f"New test decision: {marker}.")
-        tui.wait(b"state=done:app=codex")
+        screen_offset = len(tui.output)
+        project_question = "What is the project code? Code only. No tools."
+        tui.prompt(project_question)
+        tui.wait(b"state=done:app=codex", after=screen_offset)
+        first_request = json.dumps(provider.received[-1])
+        assert origin_marker not in project_question and first_request.count(origin_marker) == 1
+        assert delta_marker not in first_request and marker not in first_request
+        screen_offset = len(tui.output)
+        tui.prompt(f"New color code: {marker}.")
+        tui.wait(b"state=done:app=codex", after=screen_offset)
         after_codex = len(provider.received)
         matching = [json.dumps(body) for body in provider.received
-                    if marker in json.dumps(body) and "Keep original YAML order." in json.dumps(body)]
+                    if marker in json.dumps(body) and origin_marker in json.dumps(body)]
         assert len(matching) == 1 and "--claude-alias" not in matching[0], after_codex
         if baseline:
             assert matching[0].count("$to-claude") == 1
@@ -188,30 +202,52 @@ def round_trip(root, env, cwd, binary, provider, baseline):
         command = f"fixture-claude --resume {source}"
         tui.wait(command.encode(), after=screen_offset)
         tui.wait(b"state=done:app=codex", after=screen_offset)
+        assert b"Hook stopped" in tui.output[screen_offset:]
+        assert b"Pending evidence records:" in tui.output[screen_offset:]
+        assert b"Codexp return receipt" not in tui.output[screen_offset:]
         assert copy_path.read_text() == command
         assert len(provider.received) == after_codex, [
             str(body.get("input", ""))[-750:] for body in provider.received[after_codex:]]
 
-        attached = claude_hook("_plugin-return-hook", hook_event_name="SessionStart", source="resume")[-1]
+        # Prompt submission on the open Claude side is inert before the user opts in.
+        assert not claude_hook("_plugin-return-hook", hook_event_name="UserPromptSubmit", prompt="Unrelated.")
+        ready = claude_hook("_mod-return", command_args="")[-1]
+        assert ready["current_session"] and ready["record_count"] and "receipt" not in ready
+        original_receipt = json.loads(binding.read_bytes())["return_pending"]["receipt"]
+        screen_offset = len(tui.output)
+        tui.prompt("$to-claude")
+        tui.wait(b"$claudexx:to-claude", after=screen_offset)
+        tui.send(b"\r")
+        tui.wait(b"Already prepared", after=screen_offset)
+        tui.wait(b"state=done:app=codex", after=screen_offset)
+        repeated = json.loads(binding.read_bytes())
+        assert repeated["return_pending"]["receipt"] == repeated["next_prompt_receipt"] == original_receipt
+        assert len(provider.received) == after_codex
+        # A resume before the next prompt still delivers once through UserPromptSubmit.
+        assert not claude_hook("_plugin-return-hook", hook_event_name="SessionStart", source="resume")
+        attached = claude_hook("_plugin-return-hook", hook_event_name="UserPromptSubmit", prompt="What changed?")[-1]
         evidence = attached["hookSpecificOutput"]["additionalContext"]
-        assert marker in evidence and "$claudexx:to-claude" not in evidence
+        assert evidence.count(marker) == 1 and "$claudexx:to-claude" not in evidence
+        assert origin_marker not in evidence and delta_marker not in evidence
         receipt, = re.findall(r"\[codexp:return-review\] ([0-9a-f-]{36})", evidence)
         # A retry remains available until this exact receipt is acknowledged.
-        assert claude_hook("_plugin-return-hook", hook_event_name="SessionStart", source="resume")[-1] == attached
+        assert claude_hook("_plugin-return-hook", hook_event_name="UserPromptSubmit", prompt="What changed?")[-1] == attached
         claude_hook("_plugin-return-stop", hook_event_name="Stop", last_assistant_message=f"[codexp:return-review] {receipt}")
         assert not claude_hook("_plugin-return-hook", hook_event_name="SessionStart", source="resume")
         assert len(provider.received) == after_codex
 
         with transcript.open("ab") as out:
-            out.write(line(row(source, "only-new", "user", "Synthetic Claude-only follow-up Z9.", "start")))
+            out.write(line(row(source, "only-new", "user", f"City code: {delta_marker}.", "start")))
         assert claude_hook("_mod-command", command_args="--no-copy")[-1]["thread_id"] == thread
         assert len(provider.received) == after_codex
         screen_offset = len(tui.output)
-        tui.prompt("Read the synthetic follow-up.")
+        recovery_question = "What is the new city code? Code only. No tools."
+        tui.prompt(recovery_question)
         tui.wait(b"state=done:app=codex", after=screen_offset)
         model_input = json.dumps(provider.received[-1])
-        assert len(provider.received) == after_codex + 1 and model_input.count("Synthetic Claude-only follow-up Z9.") == 1
-        assert marker in model_input and model_input.count("Keep original YAML order.") == 1
+        assert len(provider.received) == after_codex + 1 and model_input.count(delta_marker) == 1
+        assert delta_marker not in json.dumps(provider.received[-2]) and delta_marker not in recovery_question
+        assert model_input.count(marker) == 1 and model_input.count(origin_marker) == 1
 
         # A corrupt fixture binding must still stop this exact request, leaving normal requests alone.
         good_binding = json.loads(binding.read_bytes())
@@ -259,18 +295,21 @@ def round_trip(root, env, cwd, binary, provider, baseline):
     return {"native_codex": True, "plugin_installed_and_trusted": True, "model_requests_for_transfer": 0,
             "exact_clipboard": True, "return_through_claude_hooks": "simulated", "same_thread_increment": True,
             "corrupt_link_stops_before_provider": True, "ordinary_prompt_remains_usable": True,
-            "beta6_roundtrip_and_reinstall": bool(baseline)}
+            "older_plugin_roundtrip_and_reinstall": bool(baseline)}
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--beta6", type=Path, help="Local disposable snapshot of the reviewed beta.6")
+    previous = parser.add_mutually_exclusive_group()
+    previous.add_argument("--beta6", type=Path, help="Disposable snapshot of the reviewed 0.2.0-beta.6 plugin")
+    previous.add_argument("--beta1", type=Path, help="Disposable snapshot of the reviewed 0.3.0-beta.1 plugin")
     args = parser.parse_args()
     baseline = None
-    if args.beta6:
-        root = args.beta6.resolve(strict=True)
-        if (root / "codexp_cli" / "VERSION").read_text().strip() != "0.2.0-beta.6":
-            parser.error("--beta6 requires a disposable 0.2.0-beta.6 snapshot")
+    if args.beta6 or args.beta1:
+        root = (args.beta6 or args.beta1).resolve(strict=True)
+        expected = "0.2.0-beta.6" if args.beta6 else "0.3.0-beta.1"
+        if (root / "codexp_cli" / "VERSION").read_text().strip() != expected:
+            parser.error(f"The previous plugin must be a disposable {expected} snapshot")
         baseline = root / "bin" / "codexp"
     executable = shutil.which("codex")
     if not executable:

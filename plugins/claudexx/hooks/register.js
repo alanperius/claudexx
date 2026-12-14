@@ -1,5 +1,7 @@
 const PLUGIN_ID = "claudexx@claudexx-marketplace";
 const MODES = { light: "Light", standard: "Standard", deep: "Deep", max: "Maximum" };
+const TRANSFERS = { initial: "Initial", incremental: "Incremental", reuse: "Existing link",
+  "no-excerpts": "No new excerpts sent" };
 const ALIAS_SOURCES = ["specified", "saved", "configured", "default"];
 const COMMAND_NAME = /^[a-zA-Z_][a-zA-Z0-9_.-]*$/;
 const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
@@ -81,21 +83,33 @@ async function transfer($, event) {
         (details.claude_alias !== null && (typeof details.claude_alias !== "string" || !COMMAND_NAME.test(details.claude_alias))) ||
         !UUID.test(details.thread_id) || details.thread_id === sessionId || !Object.hasOwn(MODES, details.mode) ||
         typeof details.offer_return !== "boolean" || typeof details.copy !== "boolean" ||
+        !Object.hasOwn(TRANSFERS, details.transfer) || !Number.isSafeInteger(details.excerpt_count) ||
+        details.excerpt_count < 0 ||
         details.error) {
       return display(`Claudexx: ${typeof details.error === "string" ? details.error : "could not prepare the transfer."}`);
     }
     const command = `${details.alias} resume ${details.thread_id}`;
     const copied = await copyCommand($, command, details.copy);
     const clipboard = copied ? "Copied" : details.copy ? "Manual copy needed" : "Skipped";
-    const nextStep = copied ? "Paste the command in another terminal tab and press Enter."
-      : "Copy the command above, paste it in another terminal tab and press Enter.";
     return display([
       "✓ Claudexx — Transfer ready", "",
+      "Direction: Claude → Codex",
+      `Transfer: ${TRANSFERS[details.transfer]}`,
+      `${details.transfer === "initial" ? "Excerpts transferred" : "New excerpts"}: ${details.excerpt_count}`,
+      ...(details.prior_delivery_uncertain
+        ? ["Warning: a previous delivery is unconfirmed. Its excerpts were not resent."] : []),
+      ...(details.instructions_refreshed ? ["Continuity instructions refreshed."] : []),
+      ...(details.transfer === "no-excerpts" ? ["Available evidence remains in the private history for lookup."] : []),
       `Context: ${MODES[details.mode]}`,
       `Codex: ${details.alias} (${details.alias_source})`,
       `Claude: ${details.claude_alias ?? "No resume alias"} (${details.claude_alias_source})`,
       `Return: ${details.offer_return ? "On demand via /to-claude" : "Not offered"}`,
-      `Clipboard: ${clipboard}`, "", command, "", nextStep,
+      `Clipboard: ${clipboard}`,
+      ...(details.transfer === "initial" ? ["", "Open Codex in another terminal tab:"]
+        : ["", "Already open on the same local Codex server?",
+          "Continue in the linked Codex tab after its current turn finishes.",
+          "", "Session closed? Run this command in a terminal:"]),
+      "", command, "",
       "If Codex asks which working directory to use, choose Use session directory.",
       ...(details.summary ? ["", details.summary.trimEnd()] : []),
     ].join("\n"));
@@ -112,25 +126,35 @@ async function returnToClaude($, event) {
   }
   try {
     const sessionId = await $.session.id();
-    $.ui.status("Claudexx — Preparing return from Codex");
+    const info = await $.session.info();
+    if (info.isHosted || info.isWorkspaceRemote || !info.transcriptPath) {
+      return display("Claudexx: this command needs a saved transcript on this machine.");
+    }
+    $.ui.status("Claudexx — Checking linked Codex updates");
     const result = await $.process.run([`${$.plugin.root}/bin/codexp`, "_mod-return"], {
       cwd: $.plugin.root,
-      stdin: JSON.stringify({ session_id: sessionId, command_args: event.args }),
+      stdin: JSON.stringify({ session_id: sessionId, transcript_path: info.transcriptPath, command_args: event.args }),
       timeoutMs: 120000,
     });
     const details = JSON.parse(result.stdout);
     if (result.exitCode !== 0 || details.error) return display(`Claudexx: ${details.error || "could not prepare the return."}`);
     if (details.empty) return display("Claudexx — No new eligible Codex evidence.");
-    if (!details.available) return display(`Claudexx — The Claude transcript is unavailable. The return remains available locally.\n\n${details.lookup}`);
     const copied = details.command && await copyCommand($, details.command, details.copy_return);
     return display([
-      "✓ Claudexx — Return ready",
-      ...(details.command ? ["", ...(copied ? ["Resume command copied."] : []), details.command]
-        : ["", "Set the Claude alias to generate a shell command for a closed tab."]),
-      "", "If the original Claude tab is open, submit this line there instead:", "", details.receipt,
+      details.current_session ? "✓ Claudexx — Updates ready for your next message" : "✓ Claudexx — Updates prepared for the linked conversation",
+      "",
+      `Codex evidence records: ${details.record_count}`,
+      details.current_session ? "Continue in this Claude conversation. Delivery is confirmed after Claude acknowledges the update."
+        : "Run /to-claude in the linked Claude tab.",
+      ...(details.command && (details.copy_return || !details.current_session)
+        ? ["", ...(details.copy_return
+          ? [copied ? "Resume command copied." : "Clipboard unavailable. Copy the resume command manually."] : []),
+        details.command]
+        : []),
+      ...(details.receipt ? ["", "Recovery receipt:", details.receipt] : []),
     ].join("\n"));
   } catch {
-    return display("Claudexx: could not prepare the linked return. Close the Codex session and retry.");
+    return display("Claudexx: could not check the linked return. Wait for the Codex turn to finish and retry.");
   } finally {
     $.ui.status(undefined);
   }
@@ -150,7 +174,7 @@ async function startSession($, event, next) {
   try {
     await $.command.register({
       name: "to-codex",
-      description: "Prepare this Claude Code session to open in Codex",
+      description: "Transfer this conversation to a linked Codex tab or open it in a new terminal.",
       argumentHint: "[--codex-alias alias] [--claude-alias alias] [--deep | --standard | --light | --max]",
       isTerminalOnly: true,
     });
@@ -158,8 +182,8 @@ async function startSession($, event, next) {
     $.ui.log("Claudexx could not register /to-codex. Check whether another component owns the name.");
   }
   try {
-    await $.command.register({ name: "to-claude", description: "Prepare new evidence from a linked Codex session",
-      argumentHint: "[Codex UUID] [--copy-return]", isTerminalOnly: true });
+    await $.command.register({ name: "to-claude", description: "Receive the latest updates from your linked Codex session.",
+      argumentHint: "[Codex UUID] [--copy-return] [--show-receipt]", isTerminalOnly: true });
   } catch {
     $.ui.log("Claudexx could not register /to-claude. Check whether another component owns the name.");
   }

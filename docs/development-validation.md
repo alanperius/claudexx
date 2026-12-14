@@ -1,5 +1,25 @@
 # Development validation
 
+## 0.3.0-beta.2
+
+The native Codex 0.177.4 harness kept the original TUI open across a reverse
+transfer and a second forward transfer. It checked the loopback provider's
+actual input: a newly randomized Claude marker was absent before transfer and
+present once in the next request, alongside the prior Codex and Claude markers.
+The recovery question did not include that marker. This checks next-turn
+context; live rendering of earlier injected messages was outside the test.
+
+The Codex plugin kept the same receipt when a return was repeated before
+acknowledgement. Claude hooks were simulated for open and resumed tabs, with
+no default exposure of the receipt. The native harness used a clipboard
+substitute and no hosted inference for transfer preparation.
+
+The ten-cycle fixture alternates Claude open-tab selection and resume, confirms
+the exact pending receipt, then verifies that its evidence is excluded from
+the next forward transfer. Separate tests cover lost acknowledgements and
+temporary SQLite archives. Hosted model recovery and the system clipboard are
+separate acceptance checks.
+
 ## 0.3.0-dev
 
 On Apple Silicon, the native Codex CLI 0.177.4 installed the local marketplace plugin and reviewed it through the native hook trust screen. An isolated PTY and deterministic loopback provider verified submit-time return with the Codex tab open, fail-closed behavior on a corrupt link, exact command bytes in a clipboard substitute and a normal request after a failed transfer. Returning and preparing context made zero provider requests. Claude hook input and acknowledgement were simulated.

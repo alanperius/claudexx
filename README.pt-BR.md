@@ -16,7 +16,9 @@ O Claudexx é independente, sem afiliação, patrocínio ou manutenção pela An
 
 1. Abra seu perfil isolado do Claude. Instale o plugin seguindo o [guia do marketplace](docs/marketplace.md).
 2. Na conversa que deseja transferir, execute `/to-codex --claude-alias claude-work`. Substitua o exemplo pelo alias que você já usa. Cole `codex resume <CODEX_UUID>` em outra aba. Se aparecer a escolha de diretório, use **Use session directory** para manter o projeto da conversa.
-3. Com o [plugin complementar](docs/codex-plugin.md), use `$to-claude` depois do turno do Codex. Envie o recibo na aba original do Claude ou execute o comando de retomada exibido caso a aba esteja fechada.
+3. Com o [plugin complementar](docs/codex-plugin.md), use `$to-claude` depois do turno do Codex. Se a aba original do Claude estiver aberta, volte a ela, rode `/to-claude` e envie a próxima mensagem. Se estiver fechada, execute o comando de retomada exibido e envie a próxima mensagem.
+
+Quando transferir do Claude novamente, volte à aba vinculada do Codex se ela estiver aberta no mesmo servidor local. Caso contrário, use o comando de retomada. As novidades ficam disponíveis no próximo turno do Codex. As mensagens antigas exibidas na tela podem continuar iguais.
 
 Os aliases ficam associados ao vínculo. É possível escolher outro com `--claude-alias` ou `--codex-alias`. Nas próximas trocas, o Claudexx mantém os IDs e adiciona as novidades elegíveis. O [guia de comandos](docs/commands.md) cobre o seletor e a consulta de histórico.
 

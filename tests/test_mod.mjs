@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -232,6 +232,32 @@ test("keeps Codex default when only the Claude alias is supplied in a new bindin
   assert.equal(taps.copies[0].text, `codex resume ${destination}`);
   const reopened = await run("to-codex");
   assert.match(reopened.text, /Codex: codex \(saved\)\nClaude: fixture-claude \(saved\)/);
+});
+
+test("reports the transferred excerpts and labels an existing tab only conditionally", async (t) => {
+  const { run, taps, home } = harness(t);
+  const first = await run("to-codex", "--no-copy");
+  assert.match(first.text, /Direction: Claude → Codex\nTransfer: Initial\nExcerpts transferred: 1/);
+  assert.doesNotMatch(first.text, /Already open/);
+  const path = JSON.parse(taps.process[0].options.input).transcript_path;
+  appendFileSync(path, JSON.stringify({ sessionId: sid, type: "user", uuid: "delta", parentUuid: "start",
+    message: { role: "user", content: "Unique follow-up: write the export once." } }) + "\n");
+  const second = await run("to-codex", "");
+  assert.match(second.text, /Transfer: Incremental\nNew excerpts: 1/);
+  assert.match(second.text, /Already open on the same local Codex server\?/);
+  assert.match(second.text, /Session closed\?/);
+  const third = await run("to-codex", "");
+  assert.match(third.text, /Transfer: Existing link\nNew excerpts: 0/);
+  const clip = { text: `codex resume ${destination}`, surface: "terminal" };
+  assert.deepEqual(taps.copies, [clip, clip]);
+  const profiles = join(home, "state", "profiles");
+  const [profile] = readdirSync(profiles);
+  const binding = join(profiles, profile, "sessions", sid, "binding.json");
+  const state = JSON.parse(readFileSync(binding));
+  state.unverified_deliveries = [{ records: [], instructions_version: 3 }];
+  writeFileSync(binding, JSON.stringify(state));
+  const uncertain = await run("to-codex", "--no-copy");
+  assert.match(uncertain.text, /New excerpts: 0\nWarning: a previous delivery is unconfirmed/);
 });
 
 test("omitting the return offer does not save an unused Claude configuration", async (t) => {

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0-beta.2
+
+- Show initial and incremental transfers, confirmed excerpt counts and earlier unconfirmed deliveries. Explain when to switch tabs or use native resume.
+- Use `/to-claude` in the open Claude tab to select the pending return. A closed tab can queue the same update on native resume. The next ordinary Claude message receives the evidence.
+- Keep the receipt out of the default output and clipboard. Use `--show-receipt` for recovery or for a client running an older plugin.
+- Recheck the selected receipt under the session lock and confirm it only after Claude acknowledges it.
+
 ## 0.3.0-beta.1
 
 - Package both plugins from a dedicated distribution directory and verify an exact file inventory.

@@ -344,7 +344,7 @@ class Fixture(unittest.TestCase):
     def test_unconfirmed_injection_remains_blocked(self):
         path=self.root/"binding.json"
         h.atomic_json(path,{"uuid":self.sid,"pending_injection":"fixture"})
-        with self.assertRaisesRegex(h.TransferError,"no confirmation"):
+        with self.assertRaisesRegex(h.TransferError,"previous transfer is unconfirmed"):
             c.load_binding(path,self.sid,None)
         self.assertEqual(json.loads(path.read_text())["pending_injection"],"fixture")
 

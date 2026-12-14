@@ -132,6 +132,17 @@ class DevelopTest(unittest.TestCase):
         delivered = {}
         after = 0
         parent = None
+
+        def hook(handler, **fields):
+            payload = {"session_id": self.sid, "transcript_path": str(self.source), **fields}
+            output = io.StringIO()
+            with (patch.object(c, "configure"), patch.object(c, "plugin_profile", return_value=self.profile),
+                  patch.dict(c.os.environ, {}, clear=True), patch.object(c, "prepare_return", side_effect=AssertionError),
+                  patch.object(c.sys, "stdin", io.StringIO(json.dumps(payload))),
+                  contextlib.redirect_stdout(output)):
+                self.assertEqual(handler(self.profile), 0)
+            return json.loads(output.getvalue()) if output.getvalue() else None
+
         for index in range(10):
             decision = f"Independent Codex decision {index}."
             follow_up = f"Independent Claude decision {index}."
@@ -141,7 +152,23 @@ class DevelopTest(unittest.TestCase):
             evidence, position = bridge.collect(server, self.tid, self.state.get("return_checkpoint", {}))
             self.assertEqual([entry["text"] for entry in evidence], [decision])
             packet = bridge.prepare(self.directory, self.state, self.state_path, evidence, position, [])
-            bridge.acknowledge(self.state, self.state_path, packet)
+            receive = lambda profile: c.receive_return(profile, plugin_launcher="fixture")
+            if index % 2:
+                # Closed Claude tab, with the native resume selector for this exact receipt.
+                self.state["resume_receipt"] = packet["receipt"]
+                h.atomic_json(self.state_path, self.state)
+                self.assertIsNone(hook(receive, hook_event_name="SessionStart", source="resume"))
+            else:
+                self.assertEqual(hook(c.mod_return)["record_count"], 1)
+            result = hook(receive, hook_event_name="UserPromptSubmit", prompt="Continue this fixture.")
+            context = result["hookSpecificOutput"]["additionalContext"]
+            self.assertEqual(context.count(decision), 1)
+            if index > 0:
+                self.assertNotIn(f"Independent Codex decision {index - 1}.", context)
+            hook(lambda profile: c.confirm_return(profile, plugin=True), hook_event_name="Stop",
+                 last_assistant_message=bridge.review_marker(packet["receipt"]))
+            self.assertIsNone(hook(receive, hook_event_name="UserPromptSubmit", prompt="Continue this fixture."))
+            self.state = json.loads(self.state_path.read_bytes())
             self.assertEqual(bridge.collect(server, self.tid, self.state["return_checkpoint"]), ([], None))
             receipt = f"receipt-{index}"
             records.extend((row(self.sid, receipt, "assistant", bridge.review_marker(packet["receipt"]), parent),
@@ -211,6 +238,117 @@ class DevelopTest(unittest.TestCase):
         self.assertNotIn("Never list", output.getvalue())
         self.assertNotIn("\x1b", output.getvalue())
 
+    def test_return_command_arms_only_the_pending_receipt_for_the_current_claude_tab(self):
+        server = Native(self.tid, [native_turn("turn-1", message("item", "userMessage", "unique fixture update"))])
+        evidence, checkpoint = bridge.collect(server, self.tid, {})
+        packet = bridge.prepare(self.directory, self.state, self.state_path, evidence, checkpoint, [])
+        event = {"session_id": self.sid, "transcript_path": str(self.source), "command_args": "--claude-alias fixture-claude",
+                 "hook_event_name": "UserPromptSubmit", "prompt": "What changed?"}
+
+        def call(handler, **fields):
+            output = io.StringIO()
+            with (patch.object(c, "configure"), patch.object(c, "plugin_profile", return_value=self.profile),
+                  patch.dict(c.os.environ, {}, clear=True), patch.object(c, "prepare_return", side_effect=AssertionError),
+                  patch.object(c.sys, "stdin", io.StringIO(json.dumps(event | fields))),
+                  contextlib.redirect_stdout(output)):
+                handler()
+            return json.loads(output.getvalue()) if output.getvalue() else None
+
+        def submit():
+            return c.receive_return(self.profile, plugin_launcher="fixture")
+
+        self.assertIsNone(call(submit))
+        arm = call(lambda: c.mod_return(self.profile))
+        self.assertEqual(arm["record_count"], 1)
+        self.assertEqual(arm["command"], f"fixture-claude --resume {self.sid}")
+        self.assertNotIn("receipt", arm)
+        self.assertIsNone(call(submit, hook_event_name="SessionStart", source="resume"))
+        self.assertIsNone(call(submit, prompt="/model"))
+        self.assertIsNone(call(submit, session_id=str(uuid.uuid4())))
+        context = call(submit)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("unique fixture update", context)
+        self.assertIn(bridge.review_marker(packet["receipt"]), context)
+        with patch.object(h, "locked", side_effect=h.TransferError("fixture lock busy")):
+            self.assertEqual(call(submit)["decision"], "block")
+        previous = json.loads(self.state_path.read_bytes())
+
+        @contextlib.contextmanager
+        def rearm_during_wait(*_, **__):
+            newer = previous | {"next_prompt_receipt": str(uuid.uuid4())}
+            newer["return_pending"] = previous["return_pending"] | {"receipt": newer["next_prompt_receipt"]}
+            h.atomic_json(self.state_path, newer)
+            yield
+
+        with patch.object(h, "locked", rearm_during_wait):
+            self.assertEqual(call(submit)["decision"], "block")
+        stale = previous | {"return_pending": previous["return_pending"] | {"receipt": str(uuid.uuid4())}}
+        h.atomic_json(self.state_path, stale)
+        self.assertEqual(call(submit)["decision"], "block")
+        stale["return_checkpoint"] = {"last_receipt": packet["receipt"]}
+        h.atomic_json(self.state_path, stale)
+        self.assertIsNone(call(submit))
+        stale["return_checkpoint"] = {"last_receipt": str(uuid.uuid4())}
+        stale.pop("return_pending")
+        h.atomic_json(self.state_path, stale)
+        self.assertIsNone(call(submit))
+        h.atomic_json(self.state_path, previous)
+        stop = lambda: c.confirm_return(self.profile, plugin=True)
+        call(stop, hook_event_name="StopFailure", last_assistant_message="fixture quota error")
+        self.assertEqual(call(submit)["hookSpecificOutput"]["additionalContext"], context)
+        call(stop, hook_event_name="Stop", last_assistant_message=bridge.review_marker(str(uuid.uuid4())))
+        self.assertIn("return_pending", json.loads(self.state_path.read_text()))
+        call(stop, hook_event_name="Stop", last_assistant_message=bridge.review_marker(packet["receipt"]))
+        self.assertIsNone(call(submit))
+        self.assertNotIn("next_prompt_receipt", json.loads(self.state_path.read_text()))
+
+    def test_explicit_return_from_another_claude_tab_prepares_the_linked_tab(self):
+        other = str(uuid.uuid4())
+        transcript = self.group / f"{other}.jsonl"
+        transcript.touch()
+        server = Native(self.tid, [native_turn("turn-1", message("item", "userMessage", "linked update"))])
+        evidence, checkpoint = bridge.collect(server, self.tid, {})
+        packet = bridge.prepare(self.directory, self.state, self.state_path, evidence, checkpoint, [])
+        payload = {"session_id": other, "transcript_path": str(transcript),
+                   "command_args": f"{self.tid} --claude-alias fixture-claude"}
+        output = io.StringIO()
+        with (patch.object(c, "configure"), patch.object(c, "plugin_profile", return_value=self.profile),
+              patch.object(c, "prepare_return", side_effect=AssertionError),
+              patch.object(c.sys, "stdin", io.StringIO(json.dumps(payload))), contextlib.redirect_stdout(output)):
+            self.assertEqual(c.mod_return(self.profile), 0)
+        result = json.loads(output.getvalue())
+        self.assertFalse(result["current_session"])
+        self.assertEqual(result["command"], f"fixture-claude --resume {self.sid}")
+        state = json.loads(self.state_path.read_bytes())
+        self.assertEqual(state["resume_receipt"], packet["receipt"])
+        self.assertNotIn("next_prompt_receipt", state)
+        self.assertFalse((self.sessions / other).exists())
+
+    def test_return_does_not_arm_a_receipt_that_appears_after_preparation(self):
+        chosen = str(uuid.uuid4())
+        payload = {"session_id": self.sid, "transcript_path": str(self.source), "command_args": "--show-receipt"}
+        server = Native(self.tid, [native_turn("turn-1", message("item", "userMessage", "another update"))])
+        evidence, checkpoint = bridge.collect(server, self.tid, {})
+        for prepared in ({"receipt_id": chosen}, {"empty": True}):
+            with self.subTest(prepared=prepared):
+                initial = dict(self.state)
+                h.atomic_json(self.state_path, initial)
+
+                def prepare(*_, **__):
+                    bridge.prepare(self.directory, initial, self.state_path, evidence, checkpoint, [])
+                    return prepared
+
+                output = io.StringIO()
+                with (patch.object(c, "configure"), patch.object(c, "plugin_profile", return_value=self.profile),
+                      patch.object(c, "prepare_return", side_effect=prepare),
+                      patch.object(c.sys, "stdin", io.StringIO(json.dumps(payload))),
+                      contextlib.redirect_stdout(output)):
+                    self.assertEqual(c.mod_return(self.profile), 0 if prepared.get("empty") else 1)
+                result = json.loads(output.getvalue())
+                self.assertNotIn("receipt", result)
+                state = json.loads(self.state_path.read_text())
+                self.assertIn("return_pending", state)
+                self.assertNotIn("next_prompt_receipt", state)
+
     def test_claude_resume_without_a_pending_receipt_leaves_no_state(self):
         unknown = str(uuid.uuid4())
         transcript = self.group / f"{unknown}.jsonl"
@@ -245,6 +383,11 @@ class DevelopTest(unittest.TestCase):
         with patch.object(c, "AppServer", side_effect=AssertionError("App Server opened for mismatched origin")):
             with self.assertRaisesRegex(h.TransferError, "selected Claude session and profile"):
                 c.prepare_return(self.tid, None, source_id=self.sid, hook_turn="fixture")
+            self.state.pop("origin_profile")
+            h.atomic_json(self.state_path, self.state)
+            with self.assertRaisesRegex(h.TransferError, "Claude profile was not confirmed"):
+                c.prepare_return(self.tid, "fixture-claude", source_id=self.sid, hook_turn="fixture")
+            self.assertNotIn("return_pending", json.loads(self.state_path.read_bytes()))
 
     def test_refresh_updates_existing_thread_with_preview_and_no_repeat(self):
         db, report = converted(self.sid, [
@@ -443,13 +586,13 @@ class DevelopTest(unittest.TestCase):
                 apply(reusable)
         self.assertEqual(native.calls.count("thread/start"), 1)
         self.assertEqual(native.calls.count("thread/inject_items"), 1)
-        with self.assertRaisesRegex(h.TransferError, "no confirmation"):
+        with self.assertRaisesRegex(h.TransferError, "previous transfer is unconfirmed"):
             c.load_binding(self.state_path, self.sid, self.tid)
 
     def test_native_active_cannot_be_forwarded(self):
         server = Native(self.tid)
         server.status = "active"
-        with self.assertRaisesRegex(h.TransferError, "Close"):
+        with self.assertRaisesRegex(h.TransferError, "after its turn finishes"):
             bridge.collect(server, self.tid, {})
 
     def test_codex_hook_excludes_only_its_own_turn_and_preserves_acknowledged_evidence(self):

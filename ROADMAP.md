@@ -1,6 +1,6 @@
 # Roadmap
 
-The 0.3 candidate supports bidirectional Claude Code and Codex continuity, including return from a linked Codex tab, session metadata and confirmed cleanup of orphaned local archives.
+The 0.3 candidate supports bidirectional continuity, linked open tabs, session metadata and confirmed cleanup of orphaned local archives. The beta.2 flow keeps receipts private by default and lets the user explicitly select a pending Codex update in Claude before the next turn.
 
 Before public distribution, validate the hosted Claude round trip and the system clipboard with fictional data, then review the exact distribution and metadata. The [validation log](docs/development-validation.md) records the current boundaries.
 

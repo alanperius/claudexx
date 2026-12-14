@@ -1,6 +1,6 @@
 ---
 name: to-codex
-description: Prepare a local transfer of the current Claude Code session to Codex.
+description: Transfer this conversation to a linked Codex tab or open it in a new terminal.
 argument-hint: "[--deep | --standard | --light | --max] [--no-copy] [--no-offer-return] [--claude-command alias] [--codex-command executable]"
 disable-model-invocation: true
 ---

@@ -1,6 +1,6 @@
 # Claude Code marketplace
 
-Install Claudexx from its marketplace on the main branch once that branch contains the candidate. A private candidate requires read access to its repository. You need Python 3.10+, a supported Claude Code terminal, an isolated profile and Codex CLI.
+Install Claudexx from its marketplace on `main` for that channel's reviewed version. For a private 0.3.0-beta.2 validation on `develop`, use the same install command with `#develop` in a disposable profile first. A branch pin affects future updates. If switching an existing catalog to a different branch, review the listed plugins before removing the old catalog and adding the new one. A private candidate requires read access to its repository. You need Python 3.10+, a supported Claude Code terminal, an isolated profile and Codex CLI.
 
 While in your isolated Claude Code profile, enter:
 
@@ -8,7 +8,7 @@ While in your isolated Claude Code profile, enter:
 /plugin install claudexx --marketplace alanperius/claudexx#main
 ```
 
-In an interactive Claude Code terminal, use `/to-codex`. Claudexx processes the active Claude transcript, prepares the linked session in the local Codex App Server, and verifies that the destination exists. It then displays a single command of the form `codex resume <Codex UUID>` and asks the terminal to copy that line. Paste it in another terminal tab and press Enter. If Codex asks which working directory to use, choose **Use session directory**. If the terminal cannot copy the line, copy it from the result. The marketplace workflow requires only the native Codex command in that terminal.
+In an interactive Claude Code terminal, use `/to-codex`. Claudexx processes the active Claude transcript, prepares the linked session in the local Codex App Server, and verifies that the destination exists. It then displays a single command of the form `codex resume <Codex UUID>` and asks the terminal to copy that line. For a first transfer or a closed destination, paste the line in a terminal and press Enter. For an already open linked Codex tab on the same local server, switch to that tab and continue after its current turn finishes. New evidence is available to the next turn. The transfer cannot determine whether a terminal tab is open. If Codex asks which working directory to use, choose **Use session directory**. If the terminal cannot copy the line, copy it from the result. The marketplace workflow requires only the native Codex command in that terminal.
 
 The registered command requires Mods and runs when the current Claude turn finishes. The terminal status shows the current phase and real byte progress when available. Preparation uses the largest available context budget and performs no inference. Use `--deep`, `--standard` or `--light` for a smaller budget, `--no-copy` to keep the clipboard, and `--timings` or `--verbose` for additional output. The original namespaced skill and its guarded fallback remain available. The [standalone installer](install.md) retains its own wrapper and optional synthesis.
 
@@ -22,7 +22,7 @@ Your terminal resolves the names in the printed commands, including shell-only a
 
 ## Return from Codex
 
-After the Codex turn, submit `$to-claude` in the linked Codex tab with the [Codex plugin](codex-plugin.md) installed and its hook trusted. With only the Claude plugin, use `/to-claude` in the original Claude tab after the Codex turn. The standalone wrapper still offers return after a normal exit. See the [command reference](commands.md).
+After the Codex turn, submit `$to-claude` in the linked Codex tab with the [Codex plugin](codex-plugin.md) installed and its hook trusted. In the original Claude tab, run `/to-claude` and send a normal message. The same Claude-only command can prepare a return on demand after the Codex turn when no receipt is pending. The standalone wrapper still offers return after a normal exit. See the [command reference](commands.md).
 
 ## Local data
 

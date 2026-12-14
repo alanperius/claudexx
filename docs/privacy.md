@@ -39,6 +39,8 @@ requests, decisions, command status, paths and bounded eligible test output.
 The initial return page is limited to 8,000 UTF-8 bytes by default. The private
 JSON can hold the larger eligible delta, which is available in pages.
 
+The open Claude tab attaches return evidence only after the user runs `/to-claude` or submits the explicit legacy receipt. Resuming the linked Claude UUID can queue a prepared update for the next ordinary prompt. A prepared or displayed receipt does not mark its records delivered.
+
 Selected context, subsequent history consultations and the return context
 can reach your configured providers when the agents use them. The optional
 standalone summary starts a Codex model turn. Claudexx has no analytics or

@@ -738,8 +738,10 @@ def prepare_return(thread_id, command, *, codex_command=None, lock_wait=0, hook_
     directory = binding_directory(sid)
     path = directory / "binding.json"
     with h.locked(directory, wait=lock_wait,
-                  on_wait=lambda: print("Waiting for the Codex session to close…", file=sys.stderr)):
+                  on_wait=lambda: print("Waiting for another transfer to finish…", file=sys.stderr)):
         state = load_binding(path, sid, thread_id)
+        if hook_turn and state.get("origin_profile") != str(h.PROFILE):
+            raise h.TransferError("The Claude profile was not confirmed. Run /to-codex in the original Claude tab.")
         command, alias_source = resolve_return_alias(command, state)
         executable = codex_executable(codex_command or state.get("codex_command"))
         opening = actual_dir(state.get("cwd")) or directory
@@ -755,6 +757,7 @@ def prepare_return(thread_id, command, *, codex_command=None, lock_wait=0, hook_
             if state.pop("return_pending", None):
                 state.pop("return_served", None)
                 state.pop("resume_receipt", None)
+                state.pop("next_prompt_receipt", None)
                 h.atomic_json(path, state)
             return {"empty": True}
         projects = []
@@ -766,8 +769,9 @@ def prepare_return(thread_id, command, *, codex_command=None, lock_wait=0, hook_
                     rows.append({"cwd": record.get("cwd") or str(opening),
                                  "paths": json.dumps(record.get("paths", [])), "appearances": 1})
             _, projects = project_state(str(opening), rows)
+        previous = (state.get("return_pending") or {}).get("receipt")
         value = bridge.prepare(directory, state, path, evidence, checkpoint, projects)
-        startup_receipt = bool(hook_turn and state.get("origin_profile") == str(h.PROFILE))
+        startup_receipt = bool(hook_turn)
         if startup_receipt and state.get("resume_receipt") != value["receipt"]:
             state["resume_receipt"] = value["receipt"]
             h.atomic_json(path, state)
@@ -777,7 +781,9 @@ def prepare_return(thread_id, command, *, codex_command=None, lock_wait=0, hook_
     available = h.find_source(sid) is not None
     result = {"available": available, "copy_return": saved_copy, "claude_alias": command,
               "claude_alias_source": alias_source, "codex_alias": codex_alias,
-              "codex_alias_source": codex_alias_source, "receipt": bridge.prompt(sid, value["receipt"])}
+              "codex_alias_source": codex_alias_source, "receipt": bridge.prompt(sid, value["receipt"]),
+              "receipt_id": value["receipt"], "record_count": len(value["records"]),
+              "reused": value["receipt"] == previous}
     if available:
         result["command"] = (shlex.join([command, "--resume", sid]) if startup_receipt else
                              bridge.shell_line(command, sid, value["receipt"])) if command else None
@@ -823,29 +829,65 @@ def mod_return(profile):
         parser.add_argument("thread", nargs="?")
         parser.add_argument("--claude-alias", "--claude-command", dest="alias")
         parser.add_argument("--copy-return", action="store_true")
+        parser.add_argument("--show-receipt", action="store_true")
         args, remaining = parser.parse_known_args(shlex.split(payload.get("command_args") or ""))
         if remaining:
-            raise h.TransferError("Use /to-claude [Codex UUID] [--claude-alias ALIAS] [--copy-return].")
+            raise h.TransferError("Use /to-claude [Codex UUID] [--claude-alias ALIAS] [--copy-return] [--show-receipt].")
         if args.alias:
             bridge.validate_command(args.alias)
-        if args.thread:
-            thread = h.session_id(args.thread)
-        else:
-            sid = h.session_id(payload.get("session_id"))
-            path = binding_directory(sid) / "binding.json"
-            with h.locked(path.parent, wait=8):
-                thread = load_binding(path, sid, None).get("thread_id")
+        current = h.session_id(payload.get("session_id"))
+        h.validate_source(Path(payload["transcript_path"]), current, h.profile_projects())
+        requested = h.session_id(args.thread) if args.thread else None
+        sid = source_for_thread(requested) if requested else current
+        if sid != current and h.find_source(sid) is None:
+            raise h.TransferError("The linked Claude transcript is unavailable. Use the private return archive.")
+        path = h.ROOT / "sessions" / sid / "binding.json"
+        if not path.exists() and not path.is_symlink():
+            raise h.TransferError("This Claude conversation has no linked Codex session. Run /to-codex first.")
+        path = binding_directory(sid) / "binding.json"
+        with h.locked(path.parent, wait=8):
+            thread = load_binding(path, sid, requested).get("thread_id")
             if not thread:
                 raise h.TransferError("This Claude conversation has no linked Codex session.")
-        value = prepare_return(thread, args.alias, lock_wait=8)
-        if args.copy_return:
-            value["copy_return"] = True
+            value = arm_return(path, sid, thread, args, current=(sid == current))
+        if value is None:
+            prepared = prepare_return(thread, args.alias, lock_wait=8, source_id=sid)
+            if prepared.get("empty"):
+                value = {"empty": True}
+            else:
+                with h.locked(path.parent, wait=8):
+                    value = arm_return(path, sid, thread, args, current=(sid == current),
+                                       expected_receipt=h.session_id(prepared["receipt_id"]))
     except h.TransferError as exc:
         value = {"error": str(exc)}
     except (OSError, ValueError, TypeError, KeyError, AttributeError, argparse.ArgumentError):
-        value = {"error": "Could not prepare the linked return. Close the Codex session and retry."}
+        value = {"error": "Could not check the linked return. Wait for the Codex turn to finish and retry."}
     print(json.dumps(value, ensure_ascii=False))
     return 1 if "error" in value else 0
+
+
+def arm_return(path, sid, thread, args, *, current, expected_receipt=None):
+    state = load_binding(path, sid, thread)
+    pending = state.get("return_pending")
+    if expected_receipt and (pending or {}).get("receipt") != expected_receipt:
+        raise h.TransferError("The pending return changed during preparation. Run /to-claude again.")
+    if not pending:
+        return None
+    receipt = h.session_id(pending["receipt"])
+    packet = bridge.packet(path.parent, sid, receipt)
+    if packet.get("thread") != thread:
+        raise h.TransferError("The pending return does not match the linked Codex session.")
+    alias, _ = resolve_return_alias(args.alias, state)
+    if alias:
+        state["claude_command"] = alias
+    if current:
+        state["next_prompt_receipt"] = receipt
+    state["resume_receipt"] = receipt
+    h.atomic_json(path, state)
+    return {"record_count": len(packet["records"]), "current_session": current,
+            "command": shlex.join([alias, "--resume", sid]) if alias else None,
+            "copy_return": args.copy_return or state.get("copy_return", False),
+            **({"receipt": bridge.prompt(sid, receipt)} if args.show_receipt else {})}
 
 
 def current_hook_binding(payload, profile, *, plugin=False):
@@ -865,40 +907,49 @@ def current_hook_binding(payload, profile, *, plugin=False):
     return sid, directory
 
 
-def pending_resume_receipt(path, sid):
-    state = load_binding(path, sid, None)
-    receipt = state.get("resume_receipt")
-    pending = state.get("return_pending")
-    return receipt if isinstance(pending, dict) and pending.get("receipt") == receipt else None
-
-
 def receive_return(profile, *, plugin_launcher=None):
-    resume = False
+    selection = None
+    selected_receipt = None
     try:
         payload = json.load(sys.stdin)
         event = payload.get("hook_event_name")
-        resume = event == "SessionStart"
-        if resume:
+        if event == "SessionStart":
             if not plugin_launcher or payload.get("source") != "resume":
                 return 0
+            selection = "resume_receipt"
         elif event == "UserPromptSubmit":
-            selected = bridge.checked_prompt(payload.get("prompt"))
+            prompt = payload.get("prompt")
+            selected = bridge.checked_prompt(prompt)
             if selected is None:
-                return 0
-            sid, receipt = selected
-            if payload.get("session_id") != sid:
-                raise h.TransferError("This return belongs to a different Claude session.")
+                if (not plugin_launcher or not isinstance(prompt, str) or not prompt.strip()
+                        or prompt.lstrip().startswith(("/", "!"))):
+                    return 0
+                selection = "next_prompt_receipt"
+            else:
+                sid, receipt = selected
+                if payload.get("session_id") != sid:
+                    raise h.TransferError("This return belongs to a different Claude session.")
         else:
             return 0
         sid, directory = current_hook_binding(payload, profile, plugin=plugin_launcher is not None)
         path = directory / "binding.json"
-        if resume and not pending_resume_receipt(path, sid):
-            return 0
+        if selection:
+            snapshot = load_binding(path, sid, None)
+            selected_receipt = snapshot.get(selection)
+            if (not selected_receipt or not snapshot.get("return_pending")
+                    or snapshot.get("return_checkpoint", {}).get("last_receipt") == selected_receipt):
+                return 0
+            receipt = h.session_id(selected_receipt)
         with h.locked(directory, wait=1):
-            if resume:
-                receipt = pending_resume_receipt(path, sid)
-                if not receipt:
+            if selection:
+                state = load_binding(path, sid, None)
+                if state.get("return_checkpoint", {}).get("last_receipt") == receipt:
                     return 0
+                pending = state.get("return_pending") or {}
+                if not pending:
+                    return 0
+                if state.get(selection) != receipt or pending.get("receipt") != receipt:
+                    raise h.TransferError("The pending return changed before it could be attached.")
             value = bridge.packet(directory, sid, receipt)
             state = load_binding(path, sid, value["thread"])
             if state.get("return_checkpoint", {}).get("last_receipt") == receipt:
@@ -906,8 +957,13 @@ def receive_return(profile, *, plugin_launcher=None):
             elif state.get("return_pending", {}).get("receipt") != receipt:
                 raise h.TransferError("An updated return receipt is available. Prepare the return again.")
             else:
+                if event == "SessionStart":
+                    if state.get("next_prompt_receipt") != receipt:
+                        state["next_prompt_receipt"] = receipt
+                        h.atomic_json(path, state)
+                    return 0
                 context = bridge.render(value, initial=True, launcher=state.get("history_launcher") or plugin_launcher)
-                if resume:
+                if selection:
                     context += ("\nWhen the user next requests work, confirm reading this evidence only if you "
                                 f"can use it. Begin a brief confirmation with {bridge.review_marker(receipt)}.")
                 title = picker.safe_title(payload.get("session_title"))
@@ -918,9 +974,11 @@ def receive_return(profile, *, plugin_launcher=None):
             print(json.dumps({"hookSpecificOutput": {"hookEventName": event,
                                                     "additionalContext": context}}))
     except (OSError, ValueError, KeyError, AttributeError, h.TransferError):
-        if not resume:
+        if not selection or (selection == "next_prompt_receipt" and selected_receipt):
             print(json.dumps({"decision": "block", "reason":
-                              "The return receipt could not be verified and attached to this session."}))
+                              "Claudexx could not attach the selected update. Run /to-claude and retry."}))
+        elif selected_receipt:
+            print(json.dumps({"systemMessage": "Claudexx could not queue the pending update. Run /to-claude to retry."}))
     return 0
 
 
@@ -996,7 +1054,7 @@ def refresh_context(args, progress):
     archive = directory / "history.sqlite3"
     state_path = directory / "binding.json"
     with h.locked(directory, wait=args.lock_wait,
-                  on_wait=lambda: progress.stage("Waiting for the linked Codex session to close")):
+                  on_wait=lambda: progress.stage("Waiting for the linked transfer lock")):
         state = load_binding(state_path, sid, expected)
         h.session_id(state.get("thread_id"))
         binary = codex_executable(getattr(args, "codex_command", None) or state.get("codex_command"))
@@ -1123,6 +1181,7 @@ def prepare_and_launch(args, progress):
         if opening:
             state["opening"] = str(opening)
         thread_id = state.get("thread_id")
+        had_context = bool(thread_id and state.get("revision"))
         destination = {}
         if state.get("restore_permissions"):
             progress.stage("Restoring native permissions")
@@ -1177,9 +1236,15 @@ def prepare_and_launch(args, progress):
             h.atomic_json(state_path, state)
             progress.finish(report, archived=archive.stat().st_size, context=context, bound=bound, known=known,
                             launching=False)
+            uncertain = bool(state.get("unverified_deliveries") or state.get("uncertain_markers"))
+            transfer_type = "initial"
+            if had_context:
+                transfer_type = "incremental" if selected else "no-excerpts" if changed else "reuse"
             return {"alias": codex_alias, "alias_source": codex_alias_source, "claude_alias": claude_command,
                     "claude_alias_source": claude_alias_source, "thread_id": thread_id, "mode": args.mode,
-                    "copy": args.copy, "offer_return": offer_return}
+                    "copy": args.copy, "offer_return": offer_return,
+                    "transfer": transfer_type, "excerpt_count": len(selected), "prior_delivery_uncertain": uncertain,
+                    "instructions_refreshed": bool(had_context and progress.counts["instruction_refresh"])}
         save_commands(state_path, state, claude=claude_command, codex=requested_codex)
         if args.summarize and (selected or state.get("synthesis") != "completed"):
             if state.get("native_reference"):
@@ -1247,8 +1312,8 @@ def load_binding(path, sid, retry, *, allow_pending=False):
                 or state.get("origin_profile", str(h.PROFILE)) != str(h.PROFILE)):
             raise h.TransferError("The binding does not match the selected Claude session and profile.")
         if state.get("pending_injection") and not allow_pending:
-            raise h.TransferError("A previous injection has no confirmation. Use --recover-injection --preview "
-                                  "for safe recovery without resending the batch.")
+            raise h.TransferError("A previous transfer is unconfirmed. Its context was not sent again. "
+                                  "Use --recover-injection --preview to review recovery.")
     if retry and state.get("thread_id") != retry:
         raise h.TransferError("The linked Codex session changed during selection.")
     return state
@@ -1394,7 +1459,7 @@ def inject(args, progress, binary, env, archive, report, state, state_path,
                     bridge.read_native_thread(server, thread_id)
                 opened = server.request("thread/resume", {"threadId": thread_id, "excludeTurns": True})
                 if opened.get("thread", {}).get("id") != thread_id:
-                    raise h.TransferError("The App Server did not confirm the linked Codex session ID.")
+                    raise h.TransferError(bridge.UNVERIFIED_THREAD)
                 state["native_permissions"] = active_permissions(opened)
         working_dir = state.get("cwd") if refresh and primary == state_path.parent else str(primary)
         state.update(uuid=sid, thread_id=thread_id, projects=projects, cwd=working_dir,

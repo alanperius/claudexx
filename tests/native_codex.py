@@ -362,12 +362,15 @@ def direct_mod_round_trips(root, env, cwd, endpoint):
     assert first.count("Fixture branch decision 1.") == 1 and "Fixture branch decision 9." not in first
     assert bound["history_launcher"] in first
     assert (Path(env["CODEX_HOME"]) / "app-server-control" / "app-server-control.sock").is_symlink()
-    packet = invoke("_mod-return", command_args="--copy-return")[-1]
-    assert packet["command"].startswith(f"claude-work --resume {source_id} ")
-    assert packet["copy_return"] and packet["available"]
+    packet = invoke("_mod-return", command_args="--copy-return --show-receipt")[-1]
+    assert packet["command"] == f"claude-work --resume {source_id}"
+    assert packet["copy_return"] and packet["record_count"] > 0
     receipt, = re.findall(r"Codexp return receipt ([a-f0-9-]+)", packet["receipt"])
     value = json.loads((binding_dir / (receipt + ".return.json")).read_text())
     assert any("Synthetic native Codex decision 41." in item.get("text", "") for item in value["records"])
+    context = invoke("_plugin-return-hook", hook_event_name="UserPromptSubmit", prompt="What changed?")[-1]
+    assert "Synthetic native Codex decision 41." in context["hookSpecificOutput"]["additionalContext"]
+    invoke("_plugin-return-stop", hook_event_name="Stop", last_assistant_message=bridge.review_marker(receipt))
 
     assert invoke("_mod-command", command_args="--codex-alias codexp")[-1]["alias"] == "codexp"
     unchanged = invoke("_mod-command")[-1]
