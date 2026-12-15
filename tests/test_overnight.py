@@ -90,13 +90,14 @@ class Fixture(unittest.TestCase):
         with (patch.object(h,"PROFILE",self.profile),patch.object(h,"profile_projects",return_value=self.group.parent),
               patch.dict(os.environ,{"CLAUDE_CONFIG_DIR":str(self.profile)}),
               patch.object(sys,"stdin",io.StringIO(json.dumps(event))),
+              patch.object(c.platform_paths,"clipboard_command",return_value="fixture-copy"),
               patch.object(c.subprocess,"run",return_value=SimpleNamespace(returncode=0)) as run,
               contextlib.redirect_stdout(output)):
             c.hook()
         command=f"codexp --from-claude {self.sid} --profile-dir {self.profile} --max --timings"
         self.assertEqual(json.loads(output.getvalue()),{"decision":"block","reason":command})
         self.assertEqual(run.call_args.kwargs["input"],command)
-        self.assertEqual(run.call_args.args[0],[c.platform_paths.clipboard_command()])
+        self.assertEqual(run.call_args.args[0],["fixture-copy"])
 
     def test_cli_modes_and_rejects_duplicate_flags(self):
         self.assertEqual(c.parse_hook_args("--light --quiet"),("light",False,False,["--quiet"]))

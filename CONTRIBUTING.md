@@ -23,5 +23,9 @@ use the installed CLI, isolated stores and a loopback provider. They do not
 validate a hosted model. Keep real-provider tests separate from routine checks,
 use only fictional inputs and report exactly which runtime was exercised.
 
+CI uses the same POSIX suite, with explicit platform skips, and separate
+Windows packaging checks. The [platform matrix](docs/platform-support.md)
+describes the scope of PR, push, and manual runs.
+
 The [privacy guide](docs/privacy.md) describes the product's handling of local
 data. Review provenance and attribution for materials you contribute.

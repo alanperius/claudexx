@@ -2,6 +2,12 @@ name: Tests
 
 on:
   pull_request:
+  workflow_dispatch:
+    inputs:
+      benchmarks:
+        description: Run the synthetic benchmark alongside the matrix
+        type: boolean
+        default: false
   push:
     branches: [main]
 
@@ -14,9 +20,13 @@ concurrency:
 
 jobs:
   regression:
-    name: Synthetic regression suite
-    runs-on: macos-15
+    name: POSIX regression on ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: ${{ fromJSON(github.event_name == 'pull_request' && '["macos-15-intel","ubuntu-24.04"]' || '["macos-15","macos-15-intel","ubuntu-22.04","ubuntu-24.04","ubuntu-24.04-arm"]') }}
     env:
       PYTHONPATH: plugins/claudexx:.
     steps:
@@ -43,7 +53,86 @@ jobs:
           mkdir "$fixture_root/home" "$fixture_root/tmp"
           env -i PATH="$PATH" HOME="$fixture_root/home" TMPDIR="$fixture_root/tmp" \
             PYTHONPATH="$PYTHONPATH" bash --noprofile --norc -e <<'TESTS'
-          python3 -B -m unittest discover -s tests
+          python3 -B tests/run_regression.py
           node --experimental-default-type=module --test tests/test_mod.mjs
           python3 -B tests/test_pty_flow.py
+          python3 -B tools/check_distribution.py
           TESTS
+
+  repository:
+    name: Documentation, distribution and secret scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: '3.12'
+      - name: Validate relative links and build the package twice
+        run: |
+          python3 -B tools/check_doc_links.py
+          python3 -B tools/check_distribution.py
+      - name: Scan tracked history for secrets
+        shell: bash
+        run: |
+          scan_dir="$(mktemp -d "${RUNNER_TEMP}/claudexx-scan.XXXXXXXX")"
+          curl --fail --silent --show-error --location --retry 2 \
+            https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz \
+            --output "$scan_dir/gitleaks.tar.gz"
+          printf '%s  %s\n' 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb \
+            "$scan_dir/gitleaks.tar.gz" | sha256sum --check
+          tar -xzf "$scan_dir/gitleaks.tar.gz" -C "$scan_dir" gitleaks
+          "$scan_dir/gitleaks" git --redact=100 --no-banner .
+
+  windows-package:
+    if: github.event_name != 'pull_request'
+    name: Windows package contract on ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2022
+            python: '3.12'
+          - runner: windows-2025
+            python: '3.12'
+          - runner: windows-11-arm
+            python: '3.13'
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Check both marketplace manifests and ZIPs
+        shell: pwsh
+        run: python -B tools/check_distribution.py
+      - name: Check the package contract from Git Bash
+        if: matrix.runner == 'windows-2025'
+        shell: bash
+        run: python -B tools/check_distribution.py
+
+  benchmark:
+    if: github.event_name == 'workflow_dispatch' && inputs.benchmarks
+    name: Synthetic archive benchmark
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: '3.12'
+      - name: Measure import, reuse, append, selection and lookup
+        shell: bash
+        run: |
+          fixture_root="$(mktemp -d "${RUNNER_TEMP}/claudexx-bench.XXXXXXXX")"
+          mkdir "$fixture_root/home" "$fixture_root/tmp"
+          env -i PATH="$PATH" HOME="$fixture_root/home" TMPDIR="$fixture_root/tmp" \
+            PYTHONPATH=plugins/claudexx:. python3 -B tests/bench_sqlite.py 1 10 100
