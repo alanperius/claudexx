@@ -50,7 +50,7 @@ class NativeWindowsStorage(unittest.TestCase):
         subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
                         "New-Item -ItemType Junction -Path $env:CLAUDEXX_JUNCTION "
                         "-Target $env:CLAUDEXX_JUNCTION_TARGET -ErrorAction Stop | Out-Null"],
-                       check=True, env=fixture_env, timeout=10)
+                       check=True, env=fixture_env, timeout=30)
 
     def test_rejects_junction_to_another_owned_directory(self):
         with win.private_root(self.private, create=True):

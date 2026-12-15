@@ -23,7 +23,7 @@ import pyte
 
 from codexp_cli import codexp
 from native_codex import native_environment
-from native_console_fixture import ClaudeConsole, exercise_rounds, fixture_transcript
+from native_console_fixture import ClaudeConsole, assert_request_budget, exercise_rounds, fixture_transcript
 from native_codex_plugin import Terminal
 from native_fixture_providers import loopback_pair
 
@@ -109,6 +109,7 @@ def start_clis(claude, codex, root, providers, rounds):
         if (native / "app-server-control/app-server-control.sock").is_socket():
             subprocess.run([codex, "app-server", "daemon", "stop"], env=env, cwd=workspace,
                            capture_output=True, timeout=15, check=True)
+    assert_request_budget(anthropic, openai, rounds)
 
 
 def main():

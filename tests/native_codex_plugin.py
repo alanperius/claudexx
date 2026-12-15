@@ -84,6 +84,15 @@ class Terminal:
     def submit_draft(self, _text):
         self.send(b"\r")
 
+    def return_view(self):
+        return len(self.output)
+
+    def wait_return(self, marker, baseline):
+        self.wait(marker, after=baseline)
+
+    def shows_return_receipt(self, *, after):
+        return b"Codexp return receipt" in self.output[after:]
+
 
 def digest(path):
     content = sha256()

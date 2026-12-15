@@ -6,7 +6,7 @@ from pathlib import Path
 
 from codexp_cli import windows_clipboard as clipboard
 from native_console_fixture import exercise_rounds, fixture_transcript
-from windows_native_console import WindowsClaude, WindowsTerminal
+from windows_native_console import ReturnCommandNotDisplayed, WindowsClaude, WindowsTerminal
 
 
 def isolated_clipboard():
@@ -50,5 +50,9 @@ def start_round_trips(claude, codex, work, workspace, env, server, anthropic, op
             codex_terminal.wait(b"id=startup/hooks")
             codex_terminal.send(b"\x1b[B\r")
             codex_terminal.wait(b"state=idle:app=codex")
-            exercise_rounds(claude_terminal, codex_terminal, anthropic, openai, binding, isolated_clipboard,
-                            sid, thread, rounds, progress=progress)
+            try:
+                exercise_rounds(claude_terminal, codex_terminal, anthropic, openai, binding, isolated_clipboard,
+                                sid, thread, rounds, progress=progress)
+            except ReturnCommandNotDisplayed as exc:
+                progress("Return indicators: " + (", ".join(exc.indicators) or "none"))
+                raise

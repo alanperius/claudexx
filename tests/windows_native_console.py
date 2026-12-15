@@ -15,6 +15,19 @@ MODAL_HEADINGS = (
     "this conversation is open in another app",
     "use session directory",
 )
+RETURN_MESSAGES = {
+    "hook stopped": "hook-stopped",
+    "hook failed": "hook-failed",
+    "userpromptsubmit": "submit-hook-shown",
+    "no claude link is available": "missing-link",
+    "no unique claude link": "no-unique-link",
+    "its private return state could not be verified": "unverified-return",
+    "could not verify the linked codex session": "unverified-thread",
+    "preparation timed out": "timeout",
+    "linked claude transcript is unavailable": "missing-transcript",
+    "no new codex evidence": "empty-return",
+    "transfer ready": "return-ui-visible",
+}
 
 
 class DraftNotDisplayed(AssertionError):
@@ -26,7 +39,8 @@ class TurnCompletionNotDisplayed(AssertionError):
 
 
 class ReturnCommandNotDisplayed(AssertionError):
-    pass
+    def __init__(self, indicators):
+        self.indicators = indicators
 
 
 class WindowsTerminal:
@@ -52,9 +66,28 @@ class WindowsTerminal:
                 return
         if marker == b"state=done:app=codex":
             raise TurnCompletionNotDisplayed
-        if marker.startswith(b"claude --resume "):
-            raise ReturnCommandNotDisplayed
         raise AssertionError("The native Windows Codex terminal did not reach a verified state.")
+
+    def return_view(self):
+        self.drain()
+        return "\n".join(self.screen.display)
+
+    def wait_return(self, marker, before, *, timeout=16):
+        expected = marker.decode("ascii")
+        previous_count = before.count(expected)
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            self.drain()
+            display = "\n".join(self.screen.display)
+            if display.count(expected) > previous_count:
+                return
+        visible = "\n".join(self.screen.display).lower()
+        raise ReturnCommandNotDisplayed([label for text, label in RETURN_MESSAGES.items() if text in visible])
+
+    def shows_return_receipt(self, *, after):
+        notice = "Codexp return receipt"
+        display = " ".join(" ".join(self.screen.display).split())
+        return notice.encode() in self.output[after:] or notice in display
 
     def send(self, value):
         self.terminal.send(value)

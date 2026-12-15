@@ -90,6 +90,25 @@ def codex_turn(terminal, provider, prompt, marker):
     raise AssertionError("Codex did not send the submitted fixture update")
 
 
+def new_return(terminal, binding, previous, providers, counts):
+    deadline = time.monotonic() + 16
+    while time.monotonic() < deadline:
+        terminal.drain()
+        assert counts == (len(providers[0].received), len(providers[1].captured)), "Local transfer started inference"
+        state = json.loads(binding.read_bytes())
+        receipt = (state.get("return_pending") or {}).get("receipt")
+        if receipt and receipt != previous and receipt == state.get("next_prompt_receipt") == state.get("resume_receipt"):
+            return receipt
+    raise AssertionError("The fixture did not arm a new matching return receipt")
+
+
+def assert_request_budget(anthropic, openai, rounds):
+    # Each round sends one Codex update and three ordinary Claude messages.
+    # The final Codex request verifies the last forward transfer.
+    assert len(openai.received) == rounds + 1, "Unexpected Codex loopback model request count"
+    assert len(anthropic.captured) == rounds * 3, "Unexpected Claude loopback model request count"
+
+
 def exercise_rounds(claude, codex_tui, anthropic, openai, binding, read_clipboard, sid, thread, rounds, *, progress=print):
     earlier_markers = []
     forward = None
@@ -100,25 +119,36 @@ def exercise_rounds(claude, codex_tui, anthropic, openai, binding, read_clipboar
         forwarded = json.dumps(request)
         assert forwarded.count(forward or SEED) == 1
 
+        before_return = (json.loads(binding.read_bytes()).get("return_pending") or {}).get("receipt")
         counts = len(openai.received), len(anthropic.captured)
         if number % 2:
             offset = len(codex_tui.output)
             codex_tui.prompt("$to-claude")
             codex_tui.wait(b"$claudexx:to-claude", after=offset)
+            if number == 1:
+                # Sample the UI before any earlier return could be scrolled into view.
+                assert before_return is None
+                before_ui = codex_tui.return_view()
             codex_tui.send(b"\r")
             command = f"claude --resume {sid}".encode()
-            codex_tui.wait(command, after=offset)
-            codex_tui.wait(b"Claude already open?", after=offset)
-            result = codex_tui.output[offset:]
-            assert b"Codexp return receipt" not in result
-            assert read_clipboard() == command
+            if number == 1:
+                try:
+                    codex_tui.wait_return(command, before_ui)
+                    codex_tui.wait_return(b"Claude already open?", before_ui)
+                except AssertionError:
+                    state = json.loads(binding.read_bytes())
+                    progress(f"Push diagnostics: pending={bool(state.get('return_pending'))}, "
+                             f"armed={bool(state.get('next_prompt_receipt'))}, "
+                             f"extra_provider_requests={len(openai.received) - counts[0]}")
+                    raise
+                assert not codex_tui.shows_return_receipt(after=offset)
+            receipt = new_return(codex_tui, binding, before_return, (openai, anthropic), counts)
+            if number == 1:
+                assert read_clipboard() == command
         else:
             claude.submit("/to-claude")
             claude.wait_screen(lambda view: "Updates ready for your next message" in view, "Pull")
-        assert counts == (len(openai.received), len(anthropic.captured))
-        state = json.loads(binding.read_bytes())
-        receipt = state["return_pending"]["receipt"]
-        assert receipt == state["next_prompt_receipt"] == state["resume_receipt"]
+            receipt = new_return(claude, binding, before_return, (openai, anthropic), counts)
 
         question = f"Native Claude fixture question {number}. What changed?"
         claude.submit(question)

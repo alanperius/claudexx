@@ -51,6 +51,30 @@ class DraftProbe(unittest.TestCase):
                 terminal.prompt(command)
         console.send.assert_called_once_with(command.encode())
 
+    def test_return_command_can_span_control_sequences(self):
+        terminal, _ = self.terminal(b"", b"claude --resume \x1b[34m", b"fixture-session\x1b[0m")
+        terminal.wait_return(b"claude --resume fixture-session", terminal.return_view())
+        self.assertNotIn(b"claude --resume fixture-session", terminal.output)
+
+    def test_redraw_does_not_make_an_existing_return_command_fresh(self):
+        command = b"claude --resume fixture-session"
+        line = b"Previous: " + command
+        for update in (b"\x1b]0;Spinner\a", b"\r" + line):
+            with self.subTest(update=update):
+                terminal, _ = self.terminal(line, update)
+                baseline = terminal.return_view()
+                with patch.object(fixture.time, "monotonic", side_effect=[0, 0, 17]):
+                    with self.assertRaises(fixture.ReturnCommandNotDisplayed):
+                        terminal.wait_return(command, baseline)
+
+    def test_return_receipt_can_be_visible_when_raw_bytes_are_fragmented(self):
+        for line in (b"Codexp \x1b[34mreturn receipt", b"Codexp return\x1b[2;1Hreceipt"):
+            with self.subTest(line=line):
+                terminal, _ = self.terminal(line)
+                terminal.drain()
+                self.assertNotIn(b"Codexp return receipt", terminal.output)
+                self.assertTrue(terminal.shows_return_receipt(after=0))
+
 
 if __name__ == "__main__":
     unittest.main()
