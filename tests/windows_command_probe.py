@@ -34,6 +34,8 @@ class WindowsCommand(unittest.TestCase):
             config = json.loads((package / "hooks" / "codex.json").read_text(encoding="utf-8"))
             command = config["hooks"]["UserPromptSubmit"][0]["hooks"][0]["commandWindows"]
             env = {**os.environ, "PLUGIN_ROOT": str(package)}
+            env.pop("PATHEXT", None)
+            self.assertTrue(command.startswith("python.exe "))
             event = json.dumps({"hook_event_name": "UserPromptSubmit", "prompt": "$claudexx:to-claude"})
             commands = {"PowerShell": ["pwsh", "-NoProfile", "-NonInteractive", "-Command", command],
                         "cmd": f'cmd.exe /D /S /C "{command}"'}
