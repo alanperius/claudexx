@@ -7,6 +7,27 @@ import pyte
 from native_console_fixture import ClaudeConsole
 from windows_conpty import PseudoTerminal
 
+MODAL_HEADINGS = (
+    "1 hook is new or changed",
+    "approve this request",
+    "confirm $to-claude",
+    "do you trust this",
+    "this conversation is open in another app",
+    "use session directory",
+)
+
+
+class DraftNotDisplayed(AssertionError):
+    pass
+
+
+class TurnCompletionNotDisplayed(AssertionError):
+    pass
+
+
+class ReturnCommandNotDisplayed(AssertionError):
+    pass
+
 
 class WindowsTerminal:
     def __init__(self, arguments, cwd, env):
@@ -29,15 +50,45 @@ class WindowsTerminal:
             self.drain()
             if marker in self.output[after:]:
                 return
+        if marker == b"state=done:app=codex":
+            raise TurnCompletionNotDisplayed
+        if marker.startswith(b"claude --resume "):
+            raise ReturnCommandNotDisplayed
         raise AssertionError("The native Windows Codex terminal did not reach a verified state.")
 
     def send(self, value):
         self.terminal.send(value)
 
+    def composer_contains(self, text):
+        cursor = self.screen.cursor
+        display = self.screen.display
+        line = display[cursor.y].rstrip()
+        overlay = any(heading in row.lower() for row in display for heading in MODAL_HEADINGS)
+        return not overlay and line.lstrip() == f"› {text}" and cursor.x >= len(line)
+
+    def draft(self, text, _marker):
+        # ConPTY can represent the same screen contents with different VT
+        # fragments. Verify the complete, newly rendered composer contents.
+        self.drain()
+        if self.composer_contains(text):
+            raise DraftNotDisplayed("The expected draft was already in the composer.")
+        self.send(text.encode())
+        deadline = time.monotonic() + 16
+        while time.monotonic() < deadline:
+            offset = len(self.output)
+            self.drain()
+            if len(self.output) != offset and self.composer_contains(text):
+                return
+        raise DraftNotDisplayed
+
     def prompt(self, text):
-        offset = len(self.output)
-        self.send(b"\x1b[200~" + text.encode() + b"\x1b[201~")
-        self.wait(text.encode(), after=offset)
+        self.draft(text, text)
+        self.submit_draft(text)
+
+    def submit_draft(self, text):
+        self.drain()
+        if not self.composer_contains(text):
+            raise DraftNotDisplayed("The composer changed before submission.")
         self.send(b"\r")
 
     def __enter__(self):

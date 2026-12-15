@@ -76,6 +76,14 @@ class Terminal:
     def prompt(self, text):
         self.send(b"\x1b[200~" + text.encode() + b"\x1b[201~\r")
 
+    def draft(self, text, marker):
+        offset = len(self.output)
+        self.send(b"\x1b[200~" + text.encode() + b"\x1b[201~")
+        self.wait(marker.encode(), after=offset)
+
+    def submit_draft(self, _text):
+        self.send(b"\r")
+
 
 def digest(path):
     content = sha256()

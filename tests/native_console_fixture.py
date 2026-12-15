@@ -77,9 +77,8 @@ def text_blocks(request):
 
 def codex_turn(terminal, provider, prompt, marker):
     offset, before = len(terminal.output), len(provider.received)
-    terminal.send(b"\x1b[200~" + prompt.encode() + b"\x1b[201~")
-    terminal.wait(marker.encode(), after=offset)
-    terminal.send(b"\r")
+    terminal.draft(prompt, marker)
+    terminal.submit_draft(prompt)
     deadline = time.monotonic() + 16
     while time.monotonic() < deadline:
         terminal.drain()
