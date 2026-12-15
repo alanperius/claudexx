@@ -1,23 +1,20 @@
-# Claudexx
+# ![Claudexx — Troque de agente. Mantenha o contexto.](docs/assets/github-banner.png)
 
-**Troque de agente. Mantenha o contexto.**
+**Alterne entre o Claude Code e o OpenAI Codex sem explicar a tarefa duas vezes.** O Claudexx vincula as duas conversas que você escolher. Envie o contexto selecionado nos dois sentidos e continue nas mesmas abas.
 
-Leve decisões técnicas e o progresso recente do Claude Code para o OpenAI Codex e vice-versa. Se a cota interromper uma conversa, você pode continuar no outro agente e trazer as novidades de volta à sessão original.
+[![Licença MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-blue.svg)](LICENSE) · [Instalação](#instalação) · [Primeira transferência](#primeira-transferência) · [English](README.md)
 
-[![Licença MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-blue.svg)](LICENSE) · [English](README.md)
+![Demonstração ilustrativa em duas abas vinculadas. A conversa no Claude Code começa com PostgreSQL. O Codex recupera a escolha e acrescenta Prisma. O Claude recebe o plano atualizado.](docs/assets/claudexx-demo.gif)
 
-```text
-Claude Code   /to-codex  →  Codex
-Codex         $to-claude →  conversa vinculada no Claude Code
-```
+*Demonstração ilustrativa com abas vinculadas.* [Vídeo vertical (14 s)](docs/assets/claudexx-vertical.mp4) · [Vídeo horizontal (9,6 s)](docs/assets/claudexx-demo.mp4)
 
 ## Quando usar
 
-- Chegou ao limite de uso do Claude Code? Continue no Codex com as decisões já tomadas e o próximo passo.
-- Vai trocar de agente durante um projeto longo? Envie os trechos relevantes e depois traga as novidades.
-- Trabalha em vários repositórios? Cada transferência parte da conversa selecionada e mantém o identificador da sessão vinculada.
+- **Várias sessões na mesma pasta?** Inicie a transferência na aba desejada. O Claudexx identifica a conversa pelo ID da sessão.
+- **Precisa trocar de agente no meio da tarefa?** Leve a decisão e o próximo passo. Na volta, envie as novidades à conversa original.
+- **A conversa ficou longa?** O Claudexx seleciona trechos que cabem no limite de contexto. Você pode buscar detalhes anteriores no histórico local filtrado.
 
-O Claudexx guarda um histórico local filtrado para consultar trechos anteriores e reaproveita o vínculo nas próximas transferências.
+Você escolhe quando transferir. Cada nova transferência acrescenta as mudanças elegíveis à mesma sessão vinculada.
 
 ## Instalação
 

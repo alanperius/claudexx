@@ -1,23 +1,20 @@
-# Claudexx
+# ![Claudexx — Switch agents. Keep your context.](docs/assets/github-banner.png)
 
-**Switch agents. Keep your context.**
+**Move a coding task between Claude Code and OpenAI Codex without explaining it twice.** Claudexx links the two conversations you choose. Send selected context in either direction and keep working in the same tabs.
 
-Carry coding decisions and recent progress between Claude Code and OpenAI Codex. When a usage limit interrupts a session, continue in the other agent and bring the changes back to the original conversation.
+[![MIT license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE) · [Install both plugins](#installation) · [Quick start](#quick-start) · [Português do Brasil](README.pt-BR.md)
 
-[![MIT license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE) · [Português do Brasil](README.pt-BR.md)
+![Illustrated demo in two linked tabs. Claude Code chooses PostgreSQL. Codex recalls the choice and adds Prisma. Claude Code receives the updated plan.](docs/assets/claudexx-demo.gif)
 
-```text
-Claude Code   /to-codex  →  Codex
-Codex         $to-claude →  linked Claude Code conversation
-```
+*Illustrated demo with linked tabs.* [Vertical video (14s)](docs/assets/claudexx-vertical.mp4) · [Landscape video (9.6s)](docs/assets/claudexx-demo.mp4)
 
 ## Why Claudexx?
 
-- Reach a Claude Code usage limit during a migration? Carry the schema decision and the next step into Codex.
-- Switch agents mid-project and bring back the new decisions when you return to your original conversation.
-- Keep work in different repositories separate. Transfers use the conversation you select and its linked session ID.
+- **Several sessions in the same directory?** Start the transfer in the conversation you want. Its session ID determines which conversation to use.
+- **Switching mid-task?** Take the decision and the next step with you. When you return, send the new work back to the original conversation.
+- **Working with a long thread?** Claudexx selects excerpts within a context budget. You can search the filtered local history for earlier details.
 
-The plugins keep links and a filtered local history. Later transfers add eligible changes to the same linked session. You can look up earlier excerpts on demand.
+You decide when to transfer. Later transfers add eligible changes to the same linked session.
 
 ## Installation
 
