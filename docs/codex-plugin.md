@@ -1,6 +1,6 @@
 # Codex plugin development
 
-Claudexx uses the same local bridge for the Claude Code marketplace and the Codex plugin. The Codex package adds a skill and one `UserPromptSubmit` hook. It needs Codex CLI 0.177.4 and access to the same private Claudexx state as the Claude plugin. Use matching 0.3.0-beta.4 plugins to Push to an open Claude tab or queue the update on resume. See the [installation guide](install.md#install-the-plugins) for the official Git source.
+Claudexx uses the same local bridge for the Claude Code marketplace and the Codex plugin. The Codex package adds a skill and one `UserPromptSubmit` hook. It needs Codex CLI 0.177.4 and access to the same private Claudexx state as the Claude plugin. Use matching 0.3.0-beta.5 plugins to Push to an open Claude tab or queue the update on resume. See the [installation guide](install.md#install-the-plugins) for the official Git source.
 
 From a reviewed local checkout, register the private local marketplace and install the Codex component:
 
@@ -56,7 +56,7 @@ codex plugin marketplace upgrade claudexx-local
 codex plugin list --marketplace claudexx-local
 ```
 
-Codex CLI 0.177.4 replaces an installed beta.3 with beta.4 during the upgrade.
+Codex CLI 0.177.4 updates the installed plugin and its marketplace cache together.
 Use `codex plugin add claudexx@claudexx-local` if the plugin is absent.
 To uninstall it, run `codex plugin remove claudexx@claudexx-local`. The bridge
 archives and links stay on disk. See [local data and retention](privacy.md).

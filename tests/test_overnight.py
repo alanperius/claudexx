@@ -87,17 +87,34 @@ class Fixture(unittest.TestCase):
                    command_name="to-codex",command_source="userSettings",
                    command_args="--max --timings --copy",session_id=self.sid,transcript_path=str(self.source))
         output=io.StringIO()
+        command=f"codexp --from-claude {self.sid} --profile-dir {self.profile} --max --timings"
         with (patch.object(h,"PROFILE",self.profile),patch.object(h,"profile_projects",return_value=self.group.parent),
               patch.dict(os.environ,{"CLAUDE_CONFIG_DIR":str(self.profile)}),
               patch.object(sys,"stdin",io.StringIO(json.dumps(event))),
-              patch.object(c.platform_paths,"clipboard_command",return_value="fixture-copy"),
+              patch.object(c.platform_paths,"clipboard_commands",
+                           return_value=(("fixture-copy",), ("fixture-read",))),
+              patch.object(c,"clipboard_matches",return_value=True),
               patch.object(c.subprocess,"run",return_value=SimpleNamespace(returncode=0)) as run,
               contextlib.redirect_stdout(output)):
             c.hook()
-        command=f"codexp --from-claude {self.sid} --profile-dir {self.profile} --max --timings"
         self.assertEqual(json.loads(output.getvalue()),{"decision":"block","reason":command})
-        self.assertEqual(run.call_args.kwargs["input"],command)
-        self.assertEqual(run.call_args.args[0],["fixture-copy"])
+        self.assertEqual(run.call_args_list[0].kwargs["input"],command.encode())
+        self.assertEqual(run.call_args_list[0].args[0],("fixture-copy",))
+
+    def test_rejects_a_fifo_replacing_the_validated_transcript(self):
+        real_open = os.open
+
+        def swap_before_open(name, flags, *args, **kwargs):
+            if name == self.source.name:
+                self.assertTrue(flags & os.O_NONBLOCK)
+                self.source.unlink()
+                os.mkfifo(self.source, 0o600)
+            return real_open(name, flags, *args, **kwargs)
+
+        with (patch.object(h.os, "open", side_effect=swap_before_open),
+              self.assertRaises(h.TransferError)):
+            with h.source_file(self.source, self.sid, self.profile):
+                self.fail("A FIFO must not be opened as transcript evidence")
 
     def test_cli_modes_and_rejects_duplicate_flags(self):
         self.assertEqual(c.parse_hook_args("--light --quiet"),("light",False,False,["--quiet"]))

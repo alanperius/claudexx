@@ -11,7 +11,9 @@ secrets or sensitive plain text. Review what you choose to transfer.
 ## What stays on disk
 
 The default state directory on macOS is
-`~/Library/Application Support/codexp`. The bridge
+`~/Library/Application Support/codexp`. Linux uses `$XDG_STATE_HOME/codexp`
+for an absolute state directory or defaults to `~/.local/state/codexp`. Set
+`CODEXP_HOME` explicitly to reuse another private state location. The bridge
 uses per-profile directories for its filtered SQLite archive, bindings,
 checkpoints and JSON return receipts. It restricts access using local
 filesystem ownership and permissions. Claudexx does not encrypt this data

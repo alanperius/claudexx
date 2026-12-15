@@ -1,15 +1,15 @@
 # Platform support
 
-The platform status describes the published plugin, with CI coverage listed
-separately. A package check validates the catalogs and ZIP on its runner.
-It does not run either agent or exercise Windows session handling.
+The table describes the beta.5 Linux candidate and its CI scope. A package
+check validates the catalogs and ZIP on its runner. It does not run either
+agent or exercise Windows session handling.
 
-| Platform | Published beta.4 status | CI scope |
+| Platform | Status | CI scope |
 | --- | --- | --- |
 | macOS Apple Silicon | Tested with both official CLIs and simulated providers | POSIX regressions, package |
 | macOS Intel | Not yet verified end to end | POSIX regressions, package |
-| Ubuntu 22.04 and 24.04 x64 | Experimental | POSIX regressions, package |
-| Ubuntu 24.04 ARM64 | Experimental | POSIX regressions, package |
+| Ubuntu 22.04 and 24.04 x64 | Experimental until native validation | POSIX regressions, package, native integration on Ubuntu 24.04 |
+| Linux ARM64 | Tested with both official CLIs and simulated providers in a virtualized Debian container | Ubuntu 24.04 ARM64 POSIX regressions and package |
 | Windows Server 2022 and 2025 x64 | Runtime unsupported | Package in PowerShell, plus Git Bash on 2025 |
 | Windows 11 ARM64 | Runtime unsupported | Package in PowerShell |
 | Windows 11 x64 desktop and WSL2 Ubuntu | Not yet verified | No end-to-end job |
@@ -24,7 +24,7 @@ for executed jobs and their results. CI uses standard GitHub-hosted runners
 and fixture data. The macOS pasteboard tests are reported as skipped on Linux
 because they exercise the macOS clipboard interface.
 
-A Linux container does not establish WSL2 behavior. A Windows Server runner
+Linux native integration runs the official binaries with loopback providers in a Debian container on the Ubuntu runner. A Linux container does not establish WSL2 behavior. A Windows Server runner
 does not cover Windows 11 desktop or interactive-session behavior. The
 [development validation log](development-validation.md) records provider and
 platform evidence for releases.
