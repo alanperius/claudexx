@@ -4,9 +4,9 @@
 
 [![MIT license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE) · [Install both plugins](#installation) · [Quick start](#quick-start) · [Português do Brasil](README.pt-BR.md)
 
-![Illustrated demo in two linked tabs. Claude Code chooses PostgreSQL. Codex recalls the choice and adds Prisma. Claude Code receives the updated plan.](docs/assets/claudexx-demo.gif)
+![Illustrated demo in two linked tabs. Claude Code chooses PostgreSQL. Codex recalls the choice and adds Prisma. In the original Claude tab, the user runs /to-claude, waits for the update notice, then asks what changed. Claude replies with the updated plan.](docs/assets/claudexx-demo.gif)
 
-*Illustrated demo with linked tabs.* [Vertical video (14s)](docs/assets/claudexx-vertical.mp4) · [Landscape video (9.6s)](docs/assets/claudexx-demo.mp4)
+*Illustrated demo with linked tabs.* [Vertical video (20s)](docs/assets/claudexx-vertical.mp4) · [Landscape video (17.2s)](docs/assets/claudexx-demo.mp4)
 
 ## Why Claudexx?
 

@@ -4,9 +4,9 @@
 
 [![Licença MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-blue.svg)](LICENSE) · [Instalação](#instalação) · [Primeira transferência](#primeira-transferência) · [English](README.md)
 
-![Demonstração ilustrativa em duas abas vinculadas. A conversa no Claude Code começa com PostgreSQL. O Codex recupera a escolha e acrescenta Prisma. O Claude recebe o plano atualizado.](docs/assets/claudexx-demo.gif)
+![Demonstração ilustrativa em duas abas vinculadas. A conversa no Claude Code começa com PostgreSQL. O Codex recupera a escolha e acrescenta Prisma. Na aba original do Claude, o usuário executa /to-claude, aguarda o aviso e pergunta o que mudou. O Claude responde com o plano atualizado.](docs/assets/claudexx-demo.gif)
 
-*Demonstração ilustrativa com abas vinculadas.* [Vídeo vertical (14 s)](docs/assets/claudexx-vertical.mp4) · [Vídeo horizontal (9,6 s)](docs/assets/claudexx-demo.mp4)
+*Demonstração ilustrativa com abas vinculadas.* [Vídeo vertical (20 s)](docs/assets/claudexx-vertical.mp4) · [Vídeo horizontal (17,2 s)](docs/assets/claudexx-demo.mp4)
 
 ## Quando usar
 
