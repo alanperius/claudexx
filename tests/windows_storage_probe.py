@@ -61,6 +61,13 @@ class NativeWindowsStorage(unittest.TestCase):
         finally:
             junction.rmdir()
 
+    def test_preserves_createfile_failure_when_releasing_descriptor(self):
+        with win.private_root(self.private, create=True):
+            with self.assertRaises(PermissionError) as raised:
+                with win.opened(self.private, create=True):
+                    self.fail("A directory cannot be opened as a lock file")
+        self.assertEqual(raised.exception.winerror, 5)
+
     def test_refuses_hardlinks_before_locking(self):
         with win.private_root(self.private, create=True):
             pass

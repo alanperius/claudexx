@@ -1,6 +1,6 @@
 """Private NTFS files, pinned directories and byte-range locks for Windows."""
 
-from contextlib import contextmanager, ExitStack
+from contextlib import contextmanager, ExitStack, nullcontext
 import ctypes
 from ctypes import wintypes
 import os
@@ -148,10 +148,12 @@ def native_path(path):
 def opened(path, *, directory=False, create=False):
     access = READ_CONTROL | FILE_READ_ATTRIBUTES | (FILE_LIST_DIRECTORY if directory else GENERIC_READ_WRITE)
     flags = FILE_FLAG_OPEN_REPARSE_POINT | (FILE_FLAG_BACKUP_SEMANTICS if directory else 0)
-    handle = open_handle(native_path(path), access, FILE_SHARE_READ_WRITE, None,
-                         OPEN_ALWAYS if create else OPEN_EXISTING, flags, None)
-    if handle in (None, INVALID_HANDLE):
-        raise ctypes.WinError(ctypes.get_last_error())
+    attributes = owner_attributes(directory=False) if create else nullcontext(None)
+    with attributes as security_attributes:
+        handle = open_handle(native_path(path), access, FILE_SHARE_READ_WRITE, security_attributes,
+                             OPEN_ALWAYS if create else OPEN_EXISTING, flags, None)
+        if handle in (None, INVALID_HANDLE):
+            raise ctypes.WinError(ctypes.get_last_error())
     try:
         info = FileInformation()
         require_ok(file_info(handle, ctypes.byref(info)))
@@ -220,29 +222,36 @@ def require_private(handle, *, protected=False):
 
 
 @contextmanager
+def owner_attributes(*, directory):
+    with current_user() as user:
+        sid_pointer, descriptor = PTR(), PTR()
+        require_ok(sid_as_string(user, ctypes.byref(sid_pointer)))
+        try:
+            sid = ctypes.wstring_at(sid_pointer)
+        finally:
+            local_free(sid_pointer)
+        inheritance = "OICI" if directory else ""
+        sddl = f"O:{sid}D:P(A;{inheritance};FA;;;{sid})"
+        require_ok(make_descriptor(sddl, 1, ctypes.byref(descriptor), None))
+        try:
+            attributes = SecurityAttributes(ctypes.sizeof(SecurityAttributes), descriptor, False)
+            yield ctypes.byref(attributes)
+        finally:
+            local_free(descriptor)
+
+
+@contextmanager
 def private_root(path, *, create=False):
     path = local_ntfs(path)
     if path == path.parent:
         raise ValueError("Select a dedicated state directory.")
     with pinned_directory(path.parent):
         if create:
-            with current_user() as user:
-                sid_pointer, descriptor = PTR(), PTR()
-                require_ok(sid_as_string(user, ctypes.byref(sid_pointer)))
-                try:
-                    sid = ctypes.wstring_at(sid_pointer)
-                finally:
-                    local_free(sid_pointer)
-                sddl = f"O:{sid}D:P(A;OICI;FA;;;{sid})"
-                require_ok(make_descriptor(sddl, 1, ctypes.byref(descriptor), None))
-                try:
-                    attributes = SecurityAttributes(ctypes.sizeof(SecurityAttributes), descriptor, False)
-                    if not create_directory(native_path(path), ctypes.byref(attributes)):
-                        error = ctypes.get_last_error()
-                        if error != ERROR_ALREADY_EXISTS:
-                            raise ctypes.WinError(error)
-                finally:
-                    local_free(descriptor)
+            with owner_attributes(directory=True) as attributes:
+                if not create_directory(native_path(path), attributes):
+                    error = ctypes.get_last_error()
+                    if error != ERROR_ALREADY_EXISTS:
+                        raise ctypes.WinError(error)
         with opened(path, directory=True) as (handle, identity):
             require_private(handle, protected=True)
             yield identity
