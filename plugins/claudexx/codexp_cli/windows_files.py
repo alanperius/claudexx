@@ -3,9 +3,11 @@
 from contextlib import contextmanager, ExitStack, nullcontext
 import ctypes
 from ctypes import wintypes
+import msvcrt
 import os
 from pathlib import Path
 import re
+import uuid
 from typing import NamedTuple
 
 kernel = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -16,11 +18,15 @@ FILE_ATTRIBUTE_DIRECTORY = 0x10
 FILE_ATTRIBUTE_REPARSE_POINT = 0x400
 FILE_FLAG_BACKUP_SEMANTICS = 0x02000000
 FILE_FLAG_OPEN_REPARSE_POINT = 0x00200000
+FILE_SHARE_READ = 1
 FILE_SHARE_READ_WRITE = 3
 FILE_LIST_DIRECTORY = 1
 FILE_READ_ATTRIBUTES = 0x80
+DELETE = 0x10000
 READ_CONTROL = 0x20000
-GENERIC_READ_WRITE = 0xC0000000
+GENERIC_READ = 0x80000000
+GENERIC_WRITE = 0x40000000
+CREATE_NEW = 1
 OPEN_EXISTING = 3
 OPEN_ALWAYS = 4
 FILE_TYPE_DISK = 1
@@ -36,6 +42,9 @@ DACL_AND_OWNER = 5
 DACL_PROTECTED = 0x1000
 FILE_ALL_ACCESS = 0x1F01FF
 ACL_SIZE_INFORMATION = 2
+DUPLICATE_SAME_ACCESS = 2
+FILE_RENAME_INFO = 3
+FILE_DISPOSITION_INFO = 4
 
 
 class FileInformation(ctypes.Structure):
@@ -63,6 +72,11 @@ class AclSize(ctypes.Structure):
 
 class AceHead(ctypes.Structure):
     _fields_ = [("kind", ctypes.c_ubyte), ("flags", ctypes.c_ubyte), ("size", wintypes.WORD)]
+
+
+class FileRename(ctypes.Structure):
+    _fields_ = [("replace", wintypes.DWORD), ("root", wintypes.HANDLE),
+                ("length", wintypes.DWORD), ("name", wintypes.WCHAR * 1)]
 
 
 class Overlapped(ctypes.Structure):
@@ -102,6 +116,9 @@ volume_information = api(kernel, "GetVolumeInformationW", BOOL, WIDE, wintypes.L
 lock_bytes = api(kernel, "LockFileEx", BOOL, HANDLE, DWORD, DWORD, DWORD, DWORD, ctypes.POINTER(Overlapped))
 unlock_bytes = api(kernel, "UnlockFileEx", BOOL, HANDLE, DWORD, DWORD, DWORD, ctypes.POINTER(Overlapped))
 current_process = api(kernel, "GetCurrentProcess", HANDLE)
+duplicate_handle = api(kernel, "DuplicateHandle", BOOL, HANDLE, HANDLE, HANDLE,
+                       ctypes.POINTER(HANDLE), DWORD, BOOL, DWORD)
+set_file_info = api(kernel, "SetFileInformationByHandle", BOOL, HANDLE, ctypes.c_int, PTR, DWORD)
 local_free = api(kernel, "LocalFree", PTR, PTR)
 open_token = api(security, "OpenProcessToken", BOOL, HANDLE, DWORD, ctypes.POINTER(HANDLE))
 token_info = api(security, "GetTokenInformation", BOOL, HANDLE, DWORD, PTR, DWORD, OUT_DWORD)
@@ -145,13 +162,19 @@ def native_path(path):
 
 
 @contextmanager
-def opened(path, *, directory=False, create=False):
-    access = READ_CONTROL | FILE_READ_ATTRIBUTES | (FILE_LIST_DIRECTORY if directory else GENERIC_READ_WRITE)
+def opened(path, *, directory=False, disposition=OPEN_EXISTING, writable=False, publish=False):
+    access = READ_CONTROL | FILE_READ_ATTRIBUTES | (FILE_LIST_DIRECTORY if directory else GENERIC_READ)
+    if writable:
+        access |= GENERIC_WRITE
+    share = FILE_SHARE_READ_WRITE
+    if publish:
+        access |= DELETE
+        share = FILE_SHARE_READ
     flags = FILE_FLAG_OPEN_REPARSE_POINT | (FILE_FLAG_BACKUP_SEMANTICS if directory else 0)
-    attributes = owner_attributes(directory=False) if create else nullcontext(None)
+    attributes = owner_attributes(directory=False) if disposition != OPEN_EXISTING else nullcontext(None)
     with attributes as security_attributes:
-        handle = open_handle(native_path(path), access, FILE_SHARE_READ_WRITE, security_attributes,
-                             OPEN_ALWAYS if create else OPEN_EXISTING, flags, None)
+        handle = open_handle(native_path(path), access, share, security_attributes,
+                             disposition, flags, None)
         if handle in (None, INVALID_HANDLE):
             raise ctypes.WinError(ctypes.get_last_error())
     try:
@@ -192,7 +215,7 @@ def current_user():
         close_handle(token)
 
 
-def require_private(handle, *, protected=False):
+def require_private(handle, *, protected=False, owner_only=False):
     owner, dacl, descriptor = PTR(), PTR(), PTR()
     result = get_security(handle, 1, DACL_AND_OWNER, ctypes.byref(owner), None,
                           ctypes.byref(dacl), None, ctypes.byref(descriptor))
@@ -200,8 +223,12 @@ def require_private(handle, *, protected=False):
         raise ctypes.WinError(result)
     try:
         with current_user() as user:
-            if not owner or not equal_sid(owner, user) or not dacl:
-                raise ValueError("Expected the current Windows user and a private access list.")
+            if not owner or not equal_sid(owner, user):
+                raise ValueError("The Windows file belongs to a different user.")
+            if owner_only:
+                return
+            if not dacl:
+                raise ValueError("Expected a private access list.")
             control, revision = wintypes.WORD(), DWORD()
             require_ok(descriptor_control(descriptor, ctypes.byref(control), ctypes.byref(revision)))
             if protected and not control.value & DACL_PROTECTED:
@@ -260,7 +287,7 @@ def private_root(path, *, create=False):
 @contextmanager
 def locked_file(path, *, shared=False):
     path = local_ntfs(path)
-    with private_root(path.parent), opened(path, create=True) as (handle, identity):
+    with private_root(path.parent), opened(path, disposition=OPEN_ALWAYS, writable=True) as (handle, identity):
         require_private(handle)
         address = Overlapped()
         flags = LOCKFILE_FAIL_IMMEDIATELY | (0 if shared else LOCKFILE_EXCLUSIVE_LOCK)
@@ -273,3 +300,82 @@ def locked_file(path, *, shared=False):
             yield identity
         finally:
             require_ok(unlock_bytes(handle, 0, 1, 0, ctypes.byref(address)))
+
+
+@contextmanager
+def binary_stream(handle, *, writable=False):
+    process, duplicate = current_process(), HANDLE()
+    require_ok(duplicate_handle(process, handle, process, ctypes.byref(duplicate), 0,
+                                False, DUPLICATE_SAME_ACCESS))
+    try:
+        descriptor = msvcrt.open_osfhandle(duplicate.value, os.O_BINARY | os.O_NOINHERIT
+                                           | (os.O_RDWR if writable else os.O_RDONLY))
+    except BaseException:
+        close_handle(duplicate)
+        raise
+    # Unbuffered reads observe current bytes when verifying a growing transcript.
+    with os.fdopen(descriptor, "r+b" if writable else "rb", buffering=0) as stream:
+        yield stream
+
+
+@contextmanager
+def source_stream(path):
+    path = local_ntfs(path)
+    with pinned_directory(path.parent), opened(path) as (handle, identity):
+        require_private(handle, owner_only=True)
+        with binary_stream(handle) as stream:
+            yield stream, identity
+
+
+@contextmanager
+def private_file(path):
+    path = local_ntfs(path)
+    with private_root(path.parent), opened(path) as (handle, identity):
+        require_private(handle)
+        yield identity
+
+
+def optional_private_identity(path):
+    try:
+        with opened(path) as (handle, identity):
+            require_private(handle)
+            return identity
+    except FileNotFoundError:
+        return None
+
+
+def rename_open_file(handle, destination, *, replace):
+    name = native_path(destination).encode("utf-16-le")
+    size = max(ctypes.sizeof(FileRename), FileRename.name.offset + len(name) + 2)
+    data = ctypes.create_string_buffer(size)
+    header = FileRename.from_buffer(data)
+    header.replace = replace
+    header.length = len(name)
+    ctypes.memmove(ctypes.addressof(data) + FileRename.name.offset, name, len(name))
+    require_ok(set_file_info(handle, FILE_RENAME_INFO, data, size))
+
+
+def atomic_write(path, data):
+    """Publish bytes in a pinned private directory while the caller owns its write lock."""
+    path = local_ntfs(path)
+    temporary = path.with_name(f".state-{uuid.uuid4().hex}")
+    with private_root(path.parent):
+        previous = optional_private_identity(path)
+        with opened(temporary, disposition=CREATE_NEW, writable=True, publish=True) as (handle, _):
+            try:
+                require_private(handle)
+                with binary_stream(handle, writable=True) as stream:
+                    remaining = memoryview(data)
+                    while remaining:
+                        written = stream.write(remaining)
+                        if not written:
+                            raise OSError("Could not finish writing the private state file.")
+                        remaining = remaining[written:]
+                    os.fsync(stream.fileno())
+                if optional_private_identity(path) != previous:
+                    raise ValueError("The private state file changed before publication.")
+                rename_open_file(handle, path, replace=previous is not None)
+            except BaseException:
+                delete = ctypes.c_ubyte(1)
+                require_ok(set_file_info(handle, FILE_DISPOSITION_INFO, ctypes.byref(delete), ctypes.sizeof(delete)))
+                raise

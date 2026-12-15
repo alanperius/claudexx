@@ -1,11 +1,13 @@
 """Opt-in NTFS checks for the native Windows isolation primitives."""
 
+import hashlib
 import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from codexp_cli import windows_files as win
 
@@ -64,9 +66,89 @@ class NativeWindowsStorage(unittest.TestCase):
     def test_preserves_createfile_failure_when_releasing_descriptor(self):
         with win.private_root(self.private, create=True):
             with self.assertRaises(PermissionError) as raised:
-                with win.opened(self.private, create=True):
+                with win.opened(self.private, disposition=win.OPEN_ALWAYS, writable=True):
                     self.fail("A directory cannot be opened as a lock file")
         self.assertEqual(raised.exception.winerror, 5)
+
+    def test_atomic_write_replaces_private_state_and_keeps_previous_bytes_on_error(self):
+        with win.private_root(self.private, create=True):
+            pass
+        path = self.private / "state ü.json"
+        with win.locked_file(self.private / "lock"):
+            win.atomic_write(path, b"prior")
+            with patch.object(win.os, "fsync", side_effect=OSError("synthetic disk failure")):
+                with self.assertRaisesRegex(OSError, "synthetic disk failure"):
+                    win.atomic_write(path, b"interrupted")
+            self.assertEqual(path.read_bytes(), b"prior")
+            self.assertFalse(list(self.private.glob(".state-*")))
+            with win.private_file(path):
+                # Native handle denies deletion while a reader is pinned.
+                with self.assertRaises(OSError):
+                    win.atomic_write(path, b"while pinned")
+                self.assertEqual(path.read_bytes(), b"prior")
+            win.atomic_write(path, b"committed")
+            with win.private_file(path):
+                self.assertEqual(path.read_bytes(), b"committed")
+
+    def test_destination_replaced_during_flush_fails_closed(self):
+        with win.private_root(self.private, create=True):
+            pass
+        destination = self.private / "state.json"
+        outside = self.directory / "unrelated fixture"
+        outside.write_bytes(b"outside")
+        fsync = os.fsync
+
+        def swap_destination(descriptor):
+            fsync(descriptor)
+            destination.rename(destination.with_suffix(".prior"))
+            os.link(outside, destination)
+
+        with win.locked_file(self.private / "lock"):
+            win.atomic_write(destination, b"prior")
+            with patch.object(win.os, "fsync", side_effect=swap_destination):
+                with self.assertRaisesRegex(ValueError, "hard link"):
+                    win.atomic_write(destination, b"unsafe")
+        self.assertEqual(outside.read_bytes(), b"outside")
+        self.assertEqual(destination.with_suffix(".prior").read_bytes(), b"prior")
+        self.assertFalse(list(self.private.glob(".state-*")))
+
+    def test_publication_holds_the_temporary_file_against_rename_and_write(self):
+        with win.private_root(self.private, create=True):
+            pass
+        destination = self.private / "state.json"
+        publish = win.rename_open_file
+
+        def try_swap(handle, path, *, replace):
+            paths = tuple(self.private.glob(".state-*"))
+            self.assertEqual(len(paths), 1)
+            with self.assertRaises(PermissionError):
+                paths[0].rename(self.private / "moved")
+            with self.assertRaises(PermissionError):
+                paths[0].write_bytes(b"outside")
+            publish(handle, path, replace=replace)
+
+        with win.locked_file(self.private / "lock"), patch.object(win, "rename_open_file", side_effect=try_swap):
+            win.atomic_write(destination, b"committed")
+        self.assertEqual(destination.read_bytes(), b"committed")
+        self.assertFalse(list(self.private.glob(".state-*")))
+
+    def test_stream_reads_current_bytes_without_any_write_access(self):
+        with win.private_root(self.private, create=True):
+            pass
+        source = self.private / "fixture.jsonl"
+        with win.locked_file(self.private / "lock"):
+            win.atomic_write(source, b"one\ntwo\n")
+        with win.source_stream(source) as (stream, identity):
+            self.assertEqual(stream.readline(), b"one\n")
+            with source.open("wb") as writer:
+                writer.write(b"one\nnew\n")
+            self.assertEqual(stream.readline(), b"new\n")
+            stream.seek(0)
+            self.assertEqual(hashlib.sha256(stream.read()).digest(), hashlib.sha256(b"one\nnew\n").digest())
+            with self.assertRaises(OSError):
+                stream.write(b"unsafe")
+            with win.private_file(source) as reopened:
+                self.assertEqual(identity, reopened)
 
     def test_refuses_hardlinks_before_locking(self):
         with win.private_root(self.private, create=True):
