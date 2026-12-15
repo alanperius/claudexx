@@ -3,8 +3,13 @@ set -eu
 umask 077
 
 payload=$1
+fixture_ref=$2
 case "$payload" in
     /mnt/[a-z]/*/ClaudexxFixture*/payload) ;;
+    *) exit 2 ;;
+esac
+case "$fixture_ref" in
+    refs/heads/ClaudexxFixture*) ;;
     *) exit 2 ;;
 esac
 test "$(id -u)" -eq 0
@@ -23,14 +28,21 @@ useradd --uid 1000 --gid 1000 --no-create-home --shell /bin/sh fixture
 stage=$(mktemp -d /var/tmp/claudexx-wsl.XXXXXXXX)
 test "$(findmnt -rn -o FSTYPE --target "$stage")" = ext4
 install -d "$stage/repo" "$stage/codex" "$stage/claude" "$stage/wheels" "$stage/home" "$stage/tmp"
-for artifact in SHA256SUMS product.tar codex.tar.gz claude.bin pyte.whl wcwidth.whl; do
+for artifact in SHA256SUMS product.bundle codex.tar.gz claude.bin pyte.whl wcwidth.whl; do
     install -m 0600 "$payload/$artifact" "$stage/$artifact"
 done
 (
     cd "$stage"
     sha256sum --check --strict --status SHA256SUMS
 )
-tar --extract --file "$stage/product.tar" --directory "$stage/repo"
+git init --bare --quiet "$stage/product.git"
+git -C "$stage/product.git" -c protocol.file.allow=always fetch --quiet --no-tags "$stage/product.bundle" "$fixture_ref"
+product=$(git -C "$stage/product.git" rev-parse --verify FETCH_HEAD)
+product_tree=$(git -C "$stage/product.git" rev-parse --verify 'FETCH_HEAD^{tree}')
+test "$product" = 3fa2aa51f30743c5108ca32a9bf93b0312c71300
+test "$product_tree" = 152c23cd1f3c3098be19693f7dde5728c33f6bcd
+git -C "$stage/product.git" -c tar.umask=0022 archive --format=tar --output="$stage/product.tar" "$product"
+tar --extract --same-permissions --file "$stage/product.tar" --directory "$stage/repo"
 git init --bare --quiet "$stage/tree-check.git"
 git --git-dir "$stage/tree-check.git" --work-tree "$stage/repo" \
     -c core.bare=false -c core.fileMode=true -c core.autocrlf=false add --all --force
