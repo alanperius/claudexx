@@ -38,16 +38,11 @@ For Push with the original Claude tab open, wait for **Ready for your next messa
 
 The command uses the recorded Claude alias. Set it with `/to-codex --claude-alias my-profile` when you need a terminal command for a closed tab. An open tab works without a resume alias. With the Codex beta.2 plugin or newer, `$claudexx:to-claude --show-receipt` displays the optional recovery receipt. The default result and clipboard use the short command. For Codex beta.1, request the full receipt from the original Claude tab using the beta.2 Claude plugin and `/to-claude --show-receipt`. When the Codex hook is disabled, use `/to-claude` in the original Claude tab after completing the Codex turn.
 
-## Push demo storyboard
+## Push demo
 
-The existing demos show Pull with both tabs open and resuming a closed Claude tab. The repository has the rendered media. Use this sequence for a separate beta.3 Push animation:
+[Watch the 16-second Push demo](assets/claudexx-demo-push.gif). Both tabs stay open. After the Codex turn finishes, submit `$claudexx:to-claude` in Codex and ask an ordinary question in the linked Claude tab.
 
-1. Label the two tabs **Previously linked**. In the Codex tab, show a completed fictional update such as “Use a 30-minute cache TTL.”
-2. Submit `$claudexx:to-claude` in Codex and hold **Ready for your next message** on screen.
-3. Highlight the original Claude tab. Type “What changed in Codex?” as an ordinary message and pause so viewers can read it.
-4. Show the illustrative reply “Use a 30-minute cache TTL.” Keep both tabs open throughout.
-
-Reuse the horizontal and vertical layouts, typography and colors of the existing demos. Save the new animation as `docs/assets/claudexx-demo-push.gif` and link to it from the open-session section of both READMEs when the media is ready.
+To render the demo locally, use Node.js with `@napi-rs/canvas@0.1.100`, FFmpeg, Space Grotesk Bold, DejaVu Sans Bold and DejaVu Sans Mono Bold. From the repository root, run `node scripts/render-push.cjs preview.gif` with an unused output filename.
 
 ## Update or roll back
 

@@ -38,6 +38,8 @@ Com os dois plugins na **0.3.0-beta.3**, o primeiro vínculo começa no Claude C
 
 ### Se as abas estiverem abertas
 
+[Veja o Push a partir do Codex (GIF de 16 segundos)](docs/assets/claudexx-demo-push.gif). Quando o Codex mostrar **Ready for your next message**, faça sua pergunta diretamente na aba vinculada do Claude. Pode pular o `/to-claude`.
+
 Para enviar novas decisões ao Codex, execute `/to-codex` no Claude e volte à mesma aba do Codex se ela continuar conectada ao mesmo servidor local. Envie a próxima pergunta ali. As mensagens antigas na tela podem continuar iguais.
 
 ### Se uma aba estiver fechada

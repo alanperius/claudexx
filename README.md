@@ -38,6 +38,8 @@ With both plugins on **0.3.0-beta.3**, create the first link from Claude Code.
 
 ### Switching between open sessions
 
+[Watch Push from Codex (16-second GIF)](docs/assets/claudexx-demo-push.gif). Once Codex shows **Ready for your next message**, ask your question directly in the linked Claude tab. You can skip `/to-claude`.
+
 To send new decisions to Codex, run `/to-codex` in Claude and switch back to the same Codex tab if it is still connected to the same local server. Ask your next question there. Earlier messages on screen may look unchanged.
 
 ### Resuming closed sessions
