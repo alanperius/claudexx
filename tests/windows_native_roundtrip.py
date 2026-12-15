@@ -54,6 +54,17 @@ CLAUDE_SCREEN_HINTS = {
     "esc to interrupt": "working",
     "API Error": "provider-error",
     "Update still pending": "delivery-note",
+    "Transfer: Incremental": "incremental-transfer-visible",
+    "Transfer: Existing link": "existing-link-visible",
+    "No new excerpts sent": "no-new-excerpts",
+    "Previous transfer unconfirmed": "unconfirmed-forward-transfer",
+    "could not run the local transfer launcher": "launcher-error",
+    "could not prepare the transfer": "prepare-error",
+    "Open the command in an isolated Claude Code profile": "profile-or-local-error",
+    "reports an active writer": "active-writer",
+    "The active conversation branch changed": "archive-branch-changed",
+    "The transcript": "transcript-message",
+    "App Server recusou": "app-server-refusal",
 }
 
 

@@ -187,8 +187,17 @@ def exercise_rounds(claude, codex_tui, anthropic, openai, binding, read_clipboar
                            "independent Claude decision")
         delivered = json.loads(binding.read_bytes())["delivered"]
         claude.submit("/to-codex --no-copy")
-        claude.wait_screen(lambda view: "Transfer: Incremental" in view
-                           and json.loads(binding.read_bytes())["delivered"] != delivered, "incremental transfer")
+        try:
+            claude.wait_screen(lambda view: "Transfer: Incremental" in view
+                               and json.loads(binding.read_bytes())["delivered"] != delivered,
+                               "incremental transfer")
+        except ClaudeScreenTimeout:
+            with suppress(Exception):
+                state = json.loads(binding.read_bytes())
+                progress(f"Incremental transfer timeout: delivery changed={state.get('delivered', delivered) != delivered}, "
+                         f"same thread={state.get('thread_id') == thread}, "
+                         f"injection pending={bool(state.get('pending_injection'))}")
+            raise
         assert json.loads(binding.read_bytes())["thread_id"] == thread
     final_marker = f"Final-check-{uuid.uuid4().hex[:24]}"
     request = codex_turn(codex_tui, openai, f"Verify the final fictional decision: {final_marker}", final_marker)
