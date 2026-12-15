@@ -53,6 +53,8 @@ jobs:
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             python -B tests/windows_command_probe.py
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            python -B tests/windows_standard_token_probe.py
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             python -B tests/windows_standard_token.py
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           } finally {
