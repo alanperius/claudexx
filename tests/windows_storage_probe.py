@@ -1,5 +1,6 @@
 """Opt-in NTFS checks for the native Windows isolation primitives."""
 
+import ctypes
 import hashlib
 import os
 from pathlib import Path
@@ -10,6 +11,10 @@ import unittest
 from unittest.mock import patch
 
 from codexp_cli import windows_files as win
+
+FILE_CASE_SENSITIVE_INFO = 23
+file_info_ex = win.api(win.kernel, "GetFileInformationByHandleEx", win.BOOL, win.HANDLE,
+                       ctypes.c_int, win.PTR, win.DWORD)
 
 
 class NativeWindowsStorage(unittest.TestCase):
@@ -28,6 +33,44 @@ class NativeWindowsStorage(unittest.TestCase):
                 self.assertEqual(lock_id.volume, identity.volume)
         with win.locked_file(self.private / "lock") as reopened:
             self.assertEqual(reopened, lock_id)
+
+    def test_records_ntfs_identity_for_unicode_case_pairs(self):
+        pairs = (("Project", "project"), ("İ", "i\u0307"), ("K", "k"))
+        with win.private_root(self.private, create=True):
+            pass
+        for index, (first, second) in enumerate(pairs):
+            with self.subTest(pair=index):
+                group = self.private / f"case-{index}"
+                with win.private_root(group, create=True):
+                    pass
+                with win.opened(group, directory=True) as (handle, _):
+                    flags = win.DWORD()
+                    win.require_ok(file_info_ex(handle, FILE_CASE_SENSITIVE_INFO, ctypes.byref(flags), ctypes.sizeof(flags)))
+                    self.assertEqual(flags.value, 0)
+                left, right = group / first, group / second
+                with win.private_root(left, create=True) as left_id:
+                    pass
+                with win.private_root(right, create=True) as right_id:
+                    pass
+                self.assertEqual(left_id == right_id, left.samefile(right))
+                print(f"NTFS directory identity for case pair {index}: "
+                      + ("same" if left_id == right_id else "distinct"), flush=True)
+
+    def test_publishes_and_reads_a_long_unicode_storage_path(self):
+        directory = self.private
+        with win.private_root(directory, create=True):
+            pass
+        for index in range(4):
+            directory /= f"segment-{index}-" + "é" * 60
+            with win.private_root(directory, create=True):
+                pass
+        destination = directory / "private state.json"
+        self.assertGreater(len(str(destination)), 260)
+        with win.locked_file(directory / "lock"):
+            win.atomic_write(destination, b"synthetic long path")
+        with win.private_file(destination):
+            with win.opened(destination) as (handle, _), win.binary_stream(handle) as stream:
+                self.assertEqual(stream.read(), b"synthetic long path")
 
     def test_rejects_directory_or_file_streams_and_device_names(self):
         for suffix in ("session:alternate", "CON.txt", "a. ", "foo\0bar"):
