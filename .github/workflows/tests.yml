@@ -1,0 +1,49 @@
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  regression:
+    name: Synthetic regression suite
+    runs-on: macos-15
+    timeout-minutes: 10
+    env:
+      PYTHONPATH: plugins/claudexx:.
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: '3.12'
+
+      - name: Set up Node.js
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: '22'
+          package-manager-cache: false
+
+      - name: Run synthetic fixtures
+        shell: bash
+        run: |
+          fixture_root="$(mktemp -d "${RUNNER_TEMP}/claudexx.XXXXXXXX")"
+          mkdir "$fixture_root/home" "$fixture_root/tmp"
+          env -i PATH="$PATH" HOME="$fixture_root/home" TMPDIR="$fixture_root/tmp" \
+            PYTHONPATH="$PYTHONPATH" bash --noprofile --norc -e <<'TESTS'
+          python3 -B -m unittest discover -s tests
+          node --experimental-default-type=module --test tests/test_mod.mjs
+          python3 -B tests/test_pty_flow.py
+          TESTS
