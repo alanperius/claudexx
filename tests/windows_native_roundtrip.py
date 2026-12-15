@@ -12,7 +12,7 @@ import time
 
 from codexp_cli import history, package_files
 from codexp_cli import windows_clipboard as clipboard
-from native_console_fixture import exercise_rounds, fixture_transcript
+from native_console_fixture import ClaudeScreenTimeout, exercise_rounds, fixture_transcript
 from windows_native_console import ReturnCommandNotDisplayed, WindowsClaude, WindowsTerminal
 
 HOOK_STDERR = "claudexx-fixture-hook.stderr"
@@ -38,6 +38,22 @@ HOOK_ERRORS = {
     "the syntax of the command is incorrect": "cmd-invalid-syntax",
     "can't open file": "cannot-open-python-file",
     "python was not found": "python-not-found",
+}
+CLAUDE_FIXTURE_STAGES = frozenset({
+    "ready composer", "visible draft", "workspace dialog", "selected fixture workspace",
+    "fixture workspace", "selected placeholder key", "Claude editor", "first transfer",
+    "Pull", "marker recovery", "ordinary follow-up", "independent Claude decision", "incremental transfer",
+})
+CLAUDE_SCREEN_HINTS = {
+    "Quick safety check": "workspace-dialog",
+    "Do you want to use this API key?": "key-dialog",
+    "/effort": "effort-hint",
+    "for shortcuts": "shortcuts-hint",
+    "for agents": "agents-hint",
+    "auto mode on": "auto-mode-hint",
+    "esc to interrupt": "working",
+    "API Error": "provider-error",
+    "Update still pending": "delivery-note",
 }
 
 
@@ -102,6 +118,15 @@ def launcher_verdict(output):
     if isinstance(value, dict) and value.get("continue") is False and "UUID" in str(value.get("systemMessage", "")):
         return "expected-rejection"
     return "unexpected-json"
+
+
+def describe_claude_timeout(claude, exc, anthropic, progress):
+    screen = claude.return_view()
+    stage = exc.stage if exc.stage in CLAUDE_FIXTURE_STAGES else "unclassified"
+    hints = [name for message, name in CLAUDE_SCREEN_HINTS.items() if message in screen]
+    composer = bool(re.search(r"^\s*❯\s*$", screen, re.M))
+    progress(f"Claude fixture timeout at {stage}: empty composer={composer}, "
+             f"hints={','.join(hints) or 'none'}, loopback_requests={len(anthropic.captured)}")
 
 
 def check_fixture_hook_launcher(hook, workspace, env, progress):
@@ -253,4 +278,8 @@ def start_round_trips(claude, codex, work, workspace, env, server, codex_cache, 
                                 sid, thread, rounds, progress=progress)
         except ReturnCommandNotDisplayed as exc:
             describe_failed_push(exc, server, thread, workspace, hook, progress, diagnose_hook=diagnose_hook)
+            raise
+        except ClaudeScreenTimeout as exc:
+            with suppress(Exception):
+                describe_claude_timeout(claude_terminal, exc, anthropic, progress)
             raise

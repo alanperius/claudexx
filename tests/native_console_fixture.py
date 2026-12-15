@@ -10,6 +10,12 @@ import uuid
 SEED = "The fictional project uses short module names."
 
 
+class ClaudeScreenTimeout(AssertionError):
+    def __init__(self, stage):
+        super().__init__(f"Claude fixture did not reach {stage}")
+        self.stage = stage
+
+
 class ClaudeConsole:
     def wait_screen(self, predicate, label, timeout=18, stable=0):
         deadline = time.monotonic() + timeout
@@ -23,7 +29,7 @@ class ClaudeConsole:
                     return
             else:
                 first_seen = None
-        raise AssertionError(f"Claude fixture did not reach {label}")
+        raise ClaudeScreenTimeout(label)
 
     @staticmethod
     def ready(screen):
@@ -147,6 +153,7 @@ def exercise_rounds(claude, codex_tui, anthropic, openai, binding, read_clipboar
             receipt = new_return(codex_tui, binding, before_return, (openai, anthropic), counts)
             if number == 1:
                 assert read_clipboard() == command
+                progress("First Push prepared a matching receipt and copied the short command without a model request.")
         else:
             claude.submit("/to-claude")
             claude.wait_screen(lambda view: "Updates ready for your next message" in view, "Pull")
