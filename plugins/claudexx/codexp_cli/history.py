@@ -591,9 +591,10 @@ def confirm_prefix(old_path, new_db, progress):
     if progress:
         progress.stage("Comparing the preserved history")
         started = time.perf_counter_ns()
-    with read_archive(old_path) as old:
-        current = new_db.execute("SELECT digest FROM records ORDER BY seq")
-        for (fingerprint,) in old.execute("SELECT digest FROM records ORDER BY seq"):
+    with (read_archive(old_path) as old,
+          contextlib.closing(old.execute("SELECT digest FROM records ORDER BY seq")) as previous,
+          contextlib.closing(new_db.execute("SELECT digest FROM records ORDER BY seq")) as current):
+        for (fingerprint,) in previous:
             following = current.fetchone()
             if following is None or following[0] != fingerprint:
                 raise TransferError("The source no longer matches preserved history. The prior archive is preserved.")

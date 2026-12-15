@@ -57,6 +57,7 @@ class NativeWindowsArchive(unittest.TestCase):
         with history.locked(self.directory), self.assertRaises(history.TransferError):
             history.ingest(self.source, self.archive, self.session, self.profile)
         self.assertEqual(self.read_rows(), ["fictional marker one", "fictional marker two"])
+        self.assertFalse(list(self.directory.glob(".archive-*")))
 
 
 if __name__ == "__main__":
