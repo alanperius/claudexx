@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0-beta.4
+
+- Offer new return evidence once by default. Keep uncertain receipts in the private archive and offer only subsequent records on later transfers.
+- Keep ordinary Claude responses free of receipt instructions. Explicit receipt recovery checks a fresh challenge and the originating prompt. `/to-claude --retry` requests a new local delivery attempt.
+- Show queued and unconfirmed return states separately. Keep forward App Server acknowledgements and uncertain-injection recovery.
+
 ## 0.3.0-beta.3
 
 - Push from the linked Codex session and continue chatting in the original Claude tab. The same update is ready after a normal resume if Claude was closed.

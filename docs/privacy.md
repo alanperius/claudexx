@@ -42,9 +42,12 @@ JSON can hold the larger eligible delta, which is available in pages.
 A Push from the linked Codex tab or a Pull with `/to-claude` in the original
 Claude tab queues return evidence for the next ordinary Claude message.
 Resuming the linked Claude session also queues a prepared update. The evidence
-is attached when you send that message and may reach the Claude provider.
-Manual recovery still supports an explicit receipt. A receipt is confirmed
-only after Claude acknowledges its evidence.
+is offered when you send that message and may reach the Claude provider.
+The binding stores receipt IDs, hashes and available prompt metadata to avoid
+offering the same preview again. An unconfirmed return and its newer records
+stay in the archive. Explicit retry or receipt review can offer that evidence
+again. Recovery does not inspect provider requests or write raw diagnostic
+transcripts.
 
 Selected context, subsequent history consultations and the return context
 can reach your configured providers when the agents use them. The optional

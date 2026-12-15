@@ -20,7 +20,11 @@ Open `/hooks` and review the Claudexx hook, then submit `$claudexx:to-claude` by
 
 Wait for the Codex turn to finish. For Push, confirm **Ready for your next message** in Codex and send an ordinary message in the original Claude tab. For Pull, run `/to-claude` in that tab and then send your message. Close and reopen the affected tab if it still has the old plugin loaded.
 
-An interruption, authentication error, quota error or response without an acknowledgement leaves the update pending. Retry in the same Claude conversation. If a concurrent update changed the selected receipt, retry your message after the transfer finishes or use `/to-claude` to select the pending update explicitly. Use `--show-receipt` or `codexp return-history --help` for local recovery. Closing Codex is only needed if a legacy standalone wrapper is holding the binding.
+### Recover an unconfirmed Claude update
+
+An interruption, authentication error, quota error or ordinary reply can leave an attempted return unconfirmed. New records can still be transferred. Claudexx keeps the full pending receipt and skips previously attempted records on ordinary prompts. If a concurrent update changed the selection, finish the transfer and try again.
+
+Run `/to-claude --retry` in the linked Claude tab to requeue the full pending preview for the next ordinary prompt. If you need to inspect or confirm it explicitly, use `/to-claude --show-receipt`, then submit the displayed recovery prompt in the linked Claude conversation. On hosts that report the same prompt ID at submission and completion, the recovery prompt can confirm the preview with a fresh challenge. To verify and acknowledge it locally, use the packaged CLI with `codexp return-history <Claude UUID> <receipt UUID> --ack` in the linked profile. Acknowledge only after verifying the evidence you want to confirm. Closing Codex is only needed if a legacy standalone wrapper is holding the binding.
 
 ## The App Server lost an injection acknowledgement
 

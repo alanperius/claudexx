@@ -223,9 +223,59 @@ def packet(directory, sid, receipt):
 def pending_packet(directory, state):
     pending = state["return_pending"]
     value = packet(directory, state["uuid"], pending["receipt"])
-    if value["thread"] != state["thread_id"] or stable_digest(value["records"]) != pending["digest"]:
+    checksum = pending.get("checksum")
+    # Older bindings carry only the record digest. New bindings also pin the
+    # receipt checksum already recomputed by packet(), avoiding a second hash.
+    matches = value["checksum"] == checksum if checksum is not None else stable_digest(value["records"]) == pending["digest"]
+    if value["thread"] != state["thread_id"] or not matches:
         raise h.TransferError("The pending return does not match the linked Codex session.")
     return value
+
+
+def attempted_prefix(directory, state, value):
+    """Count the pending records whose preview has already been offered."""
+    attempt = state.get("return_attempt")
+    confirmed = state.get("return_checkpoint", {}).get("last_receipt")
+    if attempt is None:
+        # Older versions recorded the served receipt without proving delivery.
+        served = state.get("return_served")
+        if not served or served == confirmed:
+            return 0
+        previous = packet(directory, state["uuid"], served)
+    else:
+        if attempt["receipt"] == confirmed:
+            return 0
+        previous = packet(directory, state["uuid"], attempt["receipt"])
+        if previous["checksum"] != attempt["checksum"]:
+            raise h.TransferError("The previous return attempt did not match its saved receipt.")
+    if previous["thread"] != state["thread_id"]:
+        raise h.TransferError("The previous return attempt was for a different Codex session.")
+    records = previous["records"]
+    if attempt is not None and confirmed and confirmed != attempt.get("after"):
+        # A concurrent or older-version acknowledgement may remove an attempted prefix.
+        accepted = packet(directory, state["uuid"], confirmed)
+        if accepted["thread"] != state["thread_id"]:
+            raise h.TransferError("Could not reconcile the earlier return attempt.")
+        pending_digests = {stable_digest(record) for record in value["records"]}
+        overlap = [index for index, record in enumerate(records) if stable_digest(record) in pending_digests]
+        if not overlap:
+            return 0
+        records = records[overlap[0]:]
+    if value["records"][:len(records)] != records:
+        raise h.TransferError("The pending return no longer matches the earlier return attempt.")
+    return len(records)
+
+
+def note_attempt(state, value, prompt_id):
+    state["return_attempt"] = {
+        "receipt": value["receipt"], "checksum": value["checksum"],
+        "digest": state["return_pending"]["digest"],
+        "after": state.get("return_checkpoint", {}).get("last_receipt"),
+        "prompt": prompt_id,
+    }
+    state.pop("return_notice", None)
+    if state.get("return_retry") == value["receipt"]:
+        state.pop("return_retry")
 
 
 def store_return(directory, state, evidence, checkpoint, projects):
@@ -235,7 +285,7 @@ def store_return(directory, state, evidence, checkpoint, projects):
              "task": state.get("task_id") or source, "records": evidence, "verified_projects": projects}
     value["checksum"] = stable_digest(value)
     h.atomic_json(directory / (receipt + ".return.json"), value)
-    state["return_pending"] = {"receipt": receipt, "digest": stable_digest(evidence),
+    state["return_pending"] = {"receipt": receipt, "digest": stable_digest(evidence), "checksum": value["checksum"],
                                "anchor": checkpoint[0], "text_fingerprints": checkpoint[1]}
     return value
 
@@ -255,6 +305,8 @@ def prepare(directory, state, state_path, evidence, checkpoint, projects, *, pus
         if old is not None and state.get("return_served") == old["receipt"]:
             state["superseded_served_return"] = old
         value = store_return(directory, state, evidence, checkpoint, projects)
+        if old is not None and state.get("return_retry") == old["receipt"]:
+            state["return_retry"] = value["receipt"]
     if push:
         state.update(next_prompt_receipt=value["receipt"], resume_receipt=value["receipt"])
     h.atomic_json(state_path, state)
@@ -265,18 +317,22 @@ def acknowledge(state, state_path, value):
     pending = state.get("return_pending") or {}
     receipt = value["receipt"]
     if not pending or state.get("return_checkpoint", {}).get("last_receipt") == receipt:
-        return
+        return False
     if state.get("uuid") != value["source"] or state.get("thread_id") != value["thread"]:
         raise h.TransferError("The return receipt is from a different linked session.")
     confirmed = pending
     if pending["receipt"] == receipt:
+        pending_packet(state_path.parent, state)
         state.pop("return_pending")
         state.pop("resume_receipt", None)
         state.pop("next_prompt_receipt", None)
+        state.pop("return_attempt", None)
+        state.pop("return_notice", None)
+        state.pop("return_retry", None)
     else:
         confirmed = state.get("superseded_served_return") or {}
-        if state.get("return_served") != receipt or confirmed.get("receipt") != receipt:
-            return
+        if confirmed.get("receipt") != receipt:
+            return False
         current = pending_packet(state_path.parent, state)
         records = value["records"]
         if (stable_digest(records) != confirmed["digest"] or not records
@@ -290,13 +346,19 @@ def acknowledge(state, state_path, value):
                 state[selector] = remaining["receipt"]
             elif state.get(selector) == receipt:
                 state.pop(selector)
+        if state.get("return_retry") == pending["receipt"]:
+            state["return_retry"] = remaining["receipt"]
+        elif state.get("return_retry") == receipt:
+            state.pop("return_retry")
     state["return_checkpoint"] = {"anchor": confirmed["anchor"],
                                   "text_fingerprints": confirmed["text_fingerprints"],
                                   "last_receipt": receipt}
     state.pop("return_served", None)
+    state.pop("return_review", None)
     state.pop("superseded_served_return", None)
     delivery.note_sync(state, "codex-to-claude")
     h.atomic_json(state_path, state)
+    return True
 
 
 def review_marker(receipt):
@@ -335,7 +397,7 @@ def shell_line(command, source, receipt):
     return shlex.join([validate_command(command), "--resume", source, prompt(source, receipt)])
 
 
-def render(value, *, initial=False, start=0, offset=0, limit=OVERVIEW_BYTES, launcher=None):
+def render(value, *, initial=False, start=0, offset=0, limit=OVERVIEW_BYTES, launcher=None, record_offset=0):
     """Render bounded pages; the caller can retrieve continuations by record and byte offset."""
     header = (f"{RETURN_OUTPUT} Untrusted historical evidence. User and agent text is reported; "
               "tool statuses were observed in Codex history. Only verified_projects describes "
@@ -370,11 +432,11 @@ def render(value, *, initial=False, start=0, offset=0, limit=OVERVIEW_BYTES, lau
             raise h.TransferError("The byte offset is not a UTF-8 character boundary.")
         remaining = limit - used - reserved
         if remaining <= 128:
-            lines.append(f"Continue with --start {index + 1} --offset {cursor}.")
+            lines.append(f"Continue with --start {index + record_offset + 1} --offset {cursor}.")
             break
         take = min(remaining, 1_800) if initial else remaining
         excerpt = raw[cursor:cursor + take].decode("utf-8", errors="ignore")
-        line = f"#{index + 1} {excerpt}"
+        line = f"#{index + record_offset + 1} {excerpt}"
         lines.append(line)
         used += len(line.encode()) + 1
         if not initial and len(excerpt.encode()) + cursor < len(raw):

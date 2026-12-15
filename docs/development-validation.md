@@ -1,5 +1,41 @@
 # Development validation
 
+## 0.3.0-beta.4
+
+On macOS Apple Silicon, ten cycles alternated Push and Pull with Claude Code
+2.1.347 and Codex CLI 0.177.4 open in their original terminal tabs. Local
+providers observed a fresh synthetic marker in each receiving request.
+The Claude provider returned plain answers without receipt markers. The
+beta.3 comparison attached the same packet again on the next prompt. The
+beta.4 provider saw no second attachment, and the receipt remained pending.
+New Claude updates reached the same Codex thread. Replies and provider
+history were kept separate from bridge attachment counts.
+
+An authenticated smoke test used Haiku 5.5 with Low effort, a fresh Claude
+session and a synthetic Codex return. The answer contained the unique marker
+without a receipt acknowledgement, although it did not follow the requested
+single-value format. The attempt and packet remained pending without
+advancing the checkpoint. This run used two Claude turns. Inspection of the
+request body was limited to the separate local-provider tests.
+
+The repeat-hook benchmark ran five prompts per version after the first
+offer of a synthetic JSON receipt. On this host, medians and observed
+min–max were:
+
+| Receipt | Beta.3 time | Beta.4 time | Reattached bytes per prompt |
+| --- | ---: | ---: | ---: |
+| 1 MB | 4.36 ms (4.10–4.93) | 0.63 ms (0.39–1.34) | 2,378 → 0 |
+| 100 MB | 208.17 ms (198.80–217.94) | 0.38 ms (0.36–0.91) | 8,150 → 0 |
+| 500 MB | 1,170.27 ms (1,003.13–1,393.03) | 0.58 ms (0.31–1.55) | 8,152 → 0 |
+| 1,000 MB | 2,394.53 ms (2,159.14–3,225.66) | 0.42 ms (0.40–0.87) | 8,152 → 0 |
+
+The large-file results were independently measured in QA. Peak process RSS
+for the 1,000 MB example was about 3.62 GB on beta.3 and 3.10 GB on beta.4,
+including fixture construction and the first offer. The timings measure the
+replay check, excluding initial collection, conversion, and model inference.
+Dividing bytes by three gives a rough estimate of 793–2,718 avoided
+duplicate tokens per prompt in these examples.
+
 ## 0.3.0-beta.2
 
 The authenticated acceptance used a session-local, instrumented Claude beta.2

@@ -148,11 +148,13 @@ async function returnToClaude($, event) {
     if (details.empty) return display("Claudexx — No new eligible Codex evidence.");
     const copied = details.command && await copyCommand($, details.command, details.copy_return);
     return display([
-      details.current_session ? "✓ Claudexx — Updates ready for your next message" : "✓ Claudexx — Updates prepared for the linked conversation",
+      details.delivery_uncertain && !details.record_count ? "Claudexx — Earlier updates still unconfirmed"
+        : details.current_session ? "✓ Claudexx — Updates ready for your next message" : "✓ Claudexx — Updates prepared for the linked conversation",
       "",
       `Codex evidence records: ${details.record_count}`,
-      details.current_session ? "Continue in this Claude conversation. Delivery is confirmed after Claude acknowledges the update."
-        : "Already open? Run /to-claude in the linked Claude tab.",
+      ...(details.record_count ? [details.current_session ? "Continue in this Claude conversation."
+        : "Already open? Switch to the linked Claude tab."] : []),
+      ...(details.delivery_uncertain ? ["Use /to-claude --retry in the linked conversation if you need to resend the earlier updates."] : []),
       ...(details.command && (details.copy_return || !details.current_session)
         ? ["", ...(details.copy_return
           ? [copied ? "Resume command copied." : "Clipboard unavailable. Copy the resume command manually."] : []),
@@ -194,7 +196,7 @@ async function startSession($, event, next) {
   }
   try {
     await $.command.register({ name: "to-claude", description: "Receive the latest updates from your linked Codex session.",
-      argumentHint: "[Codex UUID] [--copy-return] [--show-receipt]", isTerminalOnly: true });
+      argumentHint: "[Codex UUID] [--copy-return] [--show-receipt] [--retry]", isTerminalOnly: true });
   } catch {
     $.ui.log("Claudexx could not register /to-claude. Check whether another component owns the name.");
   }

@@ -67,17 +67,24 @@ def outcome(event, *, copy, show_receipt=False):
     command = packet.get("command")
     copied = bool(command and copy and codexp.copy_launch_command(command))
     clipboard = "Copied" if copied else "Manual copy needed" if command and copy else "Skipped"
-    status = "Already prepared for your next message" if packet["reused"] else "Ready for your next message"
-    lines = ["✓ Claudexx — Transfer ready", "", "Direction: Codex → Claude", "Context: Incremental",
+    unresolved = packet.get("delivery_uncertain")
+    pending_only = unresolved and not packet["record_count"]
+    status = ("Previous delivery unconfirmed" if pending_only
+              else "Already prepared for your next message" if packet["reused"] else "Ready for your next message")
+    heading = "Claudexx — Update still pending" if pending_only else "✓ Claudexx — Transfer ready"
+    lines = [heading, "", "Direction: Codex → Claude", "Context: Incremental",
              f"Claude: {packet['claude_alias'] or 'No resume alias'} ({packet['claude_alias_source']})",
              f"Status: {status}", f"Clipboard: {clipboard}", "",
              "Claude already open? Switch to the original Claude tab and continue chatting."]
     if command:
         lines += ["", "Claude closed? Run this command in another terminal:", "", command, "",
-                  "Send your next message in the resumed Claude session to receive the update."]
+                  ("The earlier update remains available for recovery." if pending_only
+                   else "Send your next message in the resumed Claude session to receive the update.")]
     else:
         lines += ["", "Claude closed? Open the linked conversation with Claude Code's session picker.",
                   "Set a resume alias with /to-codex --claude-alias in that conversation for future transfers."]
+    if unresolved:
+        lines += ["", "In the linked Claude conversation, run /to-claude --retry if you need to resend earlier updates."]
     if show_receipt:
         lines += ["", "Recovery receipt:", packet["receipt"]]
     return "\n".join(lines)

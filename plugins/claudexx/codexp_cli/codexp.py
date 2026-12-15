@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import queue
+import secrets
 import shlex
 import shutil
 import sqlite3
@@ -767,6 +768,7 @@ def prepare_return(thread_id, command, *, codex_command=None, lock_wait=0, hook_
         previous = (state.get("return_pending") or {}).get("receipt")
         startup_receipt = bool(hook_turn)
         value = bridge.prepare(directory, state, path, evidence, checkpoint, projects, push=startup_receipt)
+        skipped = bridge.attempted_prefix(directory, state, value) if startup_receipt else 0
         saved_copy = state.get("copy_return", False)
         launcher = state.get("history_launcher") or "codexp"
         codex_alias, codex_alias_source = resolve_alias(None, state.get("codex_alias"), default="codex")
@@ -774,7 +776,8 @@ def prepare_return(thread_id, command, *, codex_command=None, lock_wait=0, hook_
     result = {"available": available, "copy_return": saved_copy, "claude_alias": command,
               "claude_alias_source": alias_source, "codex_alias": codex_alias,
               "codex_alias_source": codex_alias_source, "receipt": bridge.prompt(sid, value["receipt"]),
-              "receipt_id": value["receipt"], "record_count": len(value["records"]),
+              "receipt_id": value["receipt"], "record_count": len(value["records"]) - skipped,
+              "delivery_uncertain": skipped > 0,
               "reused": value["receipt"] == previous}
     if available:
         result["command"] = (shlex.join([command, "--resume", sid]) if startup_receipt else
@@ -813,6 +816,9 @@ def return_packet(thread_id, command, *, codex_command=None, lock_wait=0, copy=F
     return 0
 
 
+RETURN_UNCERTAIN = "Claudexx: earlier Codex updates are still unconfirmed. Use /to-claude --retry if you need to resend them."
+
+
 def mod_return(profile):
     try:
         payload = json.load(sys.stdin)
@@ -822,9 +828,10 @@ def mod_return(profile):
         parser.add_argument("--claude-alias", "--claude-command", dest="alias")
         parser.add_argument("--copy-return", action="store_true")
         parser.add_argument("--show-receipt", action="store_true")
+        parser.add_argument("--retry", action="store_true")
         args, remaining = parser.parse_known_args(shlex.split(payload.get("command_args") or ""))
         if remaining:
-            raise h.TransferError("Use /to-claude [Codex UUID] [--claude-alias ALIAS] [--copy-return] [--show-receipt].")
+            raise h.TransferError("Use /to-claude [Codex UUID] [--claude-alias ALIAS] [--copy-return] [--show-receipt] [--retry].")
         if args.alias:
             bridge.validate_command(args.alias)
         current = h.session_id(payload.get("session_id"))
@@ -841,7 +848,7 @@ def mod_return(profile):
             thread = load_binding(path, sid, requested).get("thread_id")
             if not thread:
                 raise h.TransferError("This Claude conversation has no linked Codex session.")
-            value = arm_return(path, sid, thread, args, current=(sid == current))
+            value = arm_return(path, sid, thread, args, current=(sid == current), refresh=True)
         if value is None:
             prepared = prepare_return(thread, args.alias, lock_wait=8, source_id=sid)
             if prepared.get("empty"):
@@ -858,7 +865,7 @@ def mod_return(profile):
     return 1 if "error" in value else 0
 
 
-def arm_return(path, sid, thread, args, *, current, expected_receipt=None):
+def arm_return(path, sid, thread, args, *, current, expected_receipt=None, refresh=False):
     state = load_binding(path, sid, thread)
     pending = state.get("return_pending")
     if expected_receipt and (pending or {}).get("receipt") != expected_receipt:
@@ -866,17 +873,21 @@ def arm_return(path, sid, thread, args, *, current, expected_receipt=None):
     if not pending:
         return None
     receipt = h.session_id(pending["receipt"])
-    packet = bridge.packet(path.parent, sid, receipt)
-    if packet.get("thread") != thread:
-        raise h.TransferError("The pending return does not match the linked Codex session.")
+    packet = bridge.pending_packet(path.parent, state)
+    if refresh and (state.get("return_attempt") or state.get("return_served")) and not (args.retry or args.show_receipt):
+        return None
+    skipped = 0 if args.retry else bridge.attempted_prefix(path.parent, state, packet)
     alias, _ = resolve_return_alias(args.alias, state)
     if alias:
         state["claude_command"] = alias
     if current:
         state["next_prompt_receipt"] = receipt
     state["resume_receipt"] = receipt
+    if args.retry:
+        state["return_retry"] = receipt
     h.atomic_json(path, state)
-    return {"record_count": len(packet["records"]), "current_session": current,
+    return {"record_count": len(packet["records"]) - skipped, "current_session": current,
+            "delivery_uncertain": skipped > 0,
             "command": shlex.join([alias, "--resume", sid]) if alias else None,
             "copy_return": args.copy_return or state.get("copy_return", False),
             **({"receipt": bridge.prompt(sid, receipt)} if args.show_receipt else {})}
@@ -899,12 +910,21 @@ def current_hook_binding(payload, profile, *, plugin=False):
     return sid, directory
 
 
+def notice_return_once(path, state, receipt):
+    if state.get("return_notice") != receipt:
+        state["return_notice"] = receipt
+        h.atomic_json(path, state)
+        print(json.dumps({"systemMessage": RETURN_UNCERTAIN}))
+
+
 def receive_return(profile, *, plugin_launcher=None):
     selection = None
     selected_receipt = None
     try:
         payload = json.load(sys.stdin)
         event = payload.get("hook_event_name")
+        if payload.get("agent_id"):
+            return 0
         if event == "SessionStart":
             if not plugin_launcher or payload.get("source") != "resume":
                 return 0
@@ -933,41 +953,67 @@ def receive_return(profile, *, plugin_launcher=None):
                 return 0
             receipt = h.session_id(selected_receipt)
         with h.locked(directory, wait=1):
+            state = load_binding(path, sid, None)
+            checkpoint = state.get("return_checkpoint", {}).get("last_receipt")
+            pending = state.get("return_pending") or {}
             if selection:
-                state = load_binding(path, sid, None)
-                if state.get("return_checkpoint", {}).get("last_receipt") == receipt:
+                if checkpoint == receipt:
                     return 0
-                pending = state.get("return_pending") or {}
                 if not pending:
                     return 0
-                if state.get(selection) != receipt or pending.get("receipt") != receipt:
+                if state.get(selection) != receipt:
                     raise h.TransferError("The pending return changed before it could be attached.")
-            value = bridge.packet(directory, sid, receipt)
-            state = load_binding(path, sid, value["thread"])
-            if state.get("return_checkpoint", {}).get("last_receipt") == receipt:
-                context = "This return receipt was already confirmed. Do not treat it as new progress."
-            elif state.get("return_pending", {}).get("receipt") != receipt:
+            if checkpoint == receipt:
+                return 0
+            if pending.get("receipt") != receipt:
                 raise h.TransferError("An updated return receipt is available. Prepare the return again.")
-            else:
-                if event == "SessionStart":
-                    if state.get("next_prompt_receipt") != receipt:
-                        state["next_prompt_receipt"] = receipt
-                        h.atomic_json(path, state)
-                    return 0
-                context = bridge.render(value, initial=True, launcher=state.get("history_launcher") or plugin_launcher)
-                if selection:
-                    context += ("\nWhen the user next requests work, confirm reading this evidence only if you "
-                                f"can use it. Begin a brief confirmation with {bridge.review_marker(receipt)}.")
-                title = picker.safe_title(payload.get("session_title"))
-                if title:
-                    state["claude_title"] = title
-                if state.get("return_served") != receipt:
-                    state.pop("superseded_served_return", None)
-                state["return_served"] = receipt
-                h.atomic_json(path, state)
-            print(json.dumps({"hookSpecificOutput": {"hookEventName": event,
-                                                    "additionalContext": context}}))
-    except (OSError, ValueError, KeyError, AttributeError, h.TransferError):
+            if event == "SessionStart":
+                if state.get("next_prompt_receipt") != receipt:
+                    bridge.pending_packet(directory, state)
+                    state["next_prompt_receipt"] = receipt
+                    h.atomic_json(path, state)
+                return 0
+            prompt_id = h.identifier(payload.get("prompt_id"))
+            attempt = state.get("return_attempt") or {}
+            if prompt_id and attempt.get("prompt") == prompt_id:
+                return 0
+            retry = state.get("return_retry") == receipt
+            if (selection and not retry and attempt.get("receipt") == receipt and attempt.get("after") == checkpoint
+                    and attempt.get("checksum") == pending.get("checksum", attempt.get("checksum"))
+                    and attempt.get("digest") and attempt["digest"] == pending.get("digest")):
+                notice_return_once(path, state, receipt)
+                return 0
+            value = bridge.pending_packet(directory, state)
+            skipped = bridge.attempted_prefix(directory, state, value) if selection and not retry else 0
+            if skipped == len(value["records"]):
+                notice_return_once(path, state, receipt)
+                return 0
+            overview = value | {"records": value["records"][skipped:]}
+            context = bridge.render(overview, initial=True, launcher=state.get("history_launcher") or plugin_launcher,
+                                    record_offset=skipped)
+            title = picker.safe_title(payload.get("session_title"))
+            if title:
+                state["claude_title"] = title
+            if not selection:
+                state.pop("superseded_served_return", None)
+                state.pop("return_review", None)
+                if prompt_id:
+                    challenge = secrets.token_hex(16)
+                    state["return_review"] = {"prompt": prompt_id, "receipt": receipt,
+                                              "checksum": value["checksum"],
+                                              "challenge_digest": bridge.stable_digest(challenge)}
+                    context += ("\nFor this explicit recovery only, confirm this preview with the following exact "
+                                f"first line: {bridge.review_marker(receipt)} {challenge}")
+            state["return_served"] = receipt
+            bridge.note_attempt(state, value, prompt_id)
+            if skipped:
+                state["return_notice"] = receipt
+            h.atomic_json(path, state)
+            result = {"hookSpecificOutput": {"hookEventName": event, "additionalContext": context}}
+            if skipped:
+                result["systemMessage"] = RETURN_UNCERTAIN
+            print(json.dumps(result))
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, h.TransferError):
         if not selection or (selection == "next_prompt_receipt" and selected_receipt):
             print(json.dumps({"decision": "block", "reason":
                               "Claudexx could not attach the selected update. Retry your message, or run /to-claude to recover the update."}))
@@ -980,7 +1026,7 @@ def confirm_return(profile, *, plugin=False):
     # A quota error or interruption is not a successful Stop with a receipt.
     try:
         payload = json.load(sys.stdin)
-        if payload.get("hook_event_name") != "Stop" or payload.get("stop_hook_active"):
+        if payload.get("hook_event_name") != "Stop" or payload.get("stop_hook_active") or payload.get("agent_id"):
             return 0
         receipt = bridge.reviewed_receipt(payload.get("last_assistant_message"))
         if receipt is None:
@@ -989,10 +1035,17 @@ def confirm_return(profile, *, plugin=False):
         path = directory / "binding.json"
         with h.locked(directory, wait=1):
             state = load_binding(path, sid, None)
-            if state.get("return_served") == receipt:
+            review = state.get("return_review") or {}
+            first_line = payload["last_assistant_message"].split("\n", 1)[0].strip()
+            prefix = bridge.review_marker(receipt) + " "
+            challenge = first_line.removeprefix(prefix)
+            if (review.get("receipt") == receipt and first_line.startswith(prefix) and len(challenge) == 32
+                    and review.get("prompt") == payload.get("prompt_id") and review.get("prompt")
+                    and review.get("challenge_digest") == bridge.stable_digest(challenge)):
                 value = bridge.packet(directory, sid, receipt)
-                bridge.acknowledge(state, path, value)
-    except (OSError, ValueError, KeyError, AttributeError, h.TransferError):
+                if review.get("checksum") == value["checksum"]:
+                    bridge.acknowledge(state, path, value)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, h.TransferError):
         # Leaving the receipt pending allows a later confirmation or explicit acknowledgement.
         pass
     return 0
@@ -1009,7 +1062,9 @@ def return_history(args):
         path = directory / "binding.json"
         with h.locked(directory):
             state = load_binding(path, sid, value["thread"])
-            bridge.acknowledge(state, path, value)
+            if (state.get("return_checkpoint", {}).get("last_receipt") != value["receipt"]
+                    and not bridge.acknowledge(state, path, value)):
+                raise h.TransferError("This receipt is no longer the current return or a verifiable pending prefix.")
     return 0
 
 
