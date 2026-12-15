@@ -226,14 +226,14 @@ def guest_directories(guest_sid):
         win.local_free(descriptor)
     try:
         env = {"CLAUDEXX_HOSTED_FIXTURE_ROOT": str(root)}
-        for name, folder in (("HOME", "home"), ("USERPROFILE", "home"), ("LOCALAPPDATA", "local"),
+        for name, folder in (("HOME", "home"), ("USERPROFILE", "home"), ("APPDATA", "roaming"), ("LOCALAPPDATA", "local"),
                              ("TEMP", "tmp"), ("TMP", "tmp"), ("CODEX_HOME", "codex")):
             directory = root / folder
             directory.mkdir(exist_ok=True)
             env[name] = str(directory)
         system = Path(os.environ["SYSTEMROOT"]).resolve(strict=True)
         binaries = system / "System32"
-        env.update(SYSTEMROOT=str(system), WINDIR=str(system), COMSPEC=str(binaries / "cmd.exe"),
+        env.update(SYSTEMROOT=str(system), WINDIR=str(system), SYSTEMDRIVE=system.drive, COMSPEC=str(binaries / "cmd.exe"),
                    PATH=os.pathsep.join(map(str, (Path(sys.executable).parent, binaries))),
                    PYTHONPATH=str(Path.cwd() / "plugins" / "claudexx"))
         with win.pinned_directory(root):

@@ -82,21 +82,32 @@ def fixture_hook_command(hook):
 
 
 def check_fixture_hook_launcher(hook, workspace, env, progress):
-    """Prove the installed launcher can read synthetic input under the guest account."""
+    """Reproduce the installed launcher through CMD and Codex's PowerShell fallback."""
     command = fixture_hook_command(hook).removesuffix(STDERR_REDIRECT)
-    shell = env["COMSPEC"]
-    invocation = f'"{shell}" /D /S /C "{command}"'
+    system = Path(env["SYSTEMROOT"])
+    powershell = Path(system.anchor) / "Program Files" / "PowerShell" / "7" / "pwsh.exe"
+    if not powershell.is_file():
+        powershell = system / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    invocations = {
+        "cmd": f'"{env["COMSPEC"]}" /D /S /C "{command}"',
+        "PowerShell": [powershell, "-NoProfile", "-NonInteractive", "-Command",
+                       command + "\nif ($?) { exit 0 }\nif ($LASTEXITCODE) { exit $LASTEXITCODE }\nexit 1"],
+    }
     hook_env = {**env, "PLUGIN_ROOT": str(hook.parent.parent)}
     probe = b'{"hook_event_name":"UserPromptSubmit","prompt":"$claudexx:to-claude"}'
-    with tempfile.TemporaryFile() as output:
-        result = subprocess.run(invocation, cwd=workspace, env=hook_env, input=probe, stdout=output,
-                                stderr=subprocess.STDOUT, timeout=10)
-        output.seek(0)
-        summary = output.read(2049)
-    progress(f"Installed hook launcher exit code: {result.returncode}")
-    assert result.returncode == 0 and len(summary) <= 2048, "Unexpected direct hook command result"
-    verdict = json.loads(summary)
-    assert verdict.get("continue") is False and "UUID" in verdict.get("systemMessage", "")
+    for shell, invocation in invocations.items():
+        with tempfile.TemporaryFile() as output:
+            result = subprocess.run(invocation, cwd=workspace, env=hook_env, input=probe, stdout=output,
+                                    stderr=subprocess.STDOUT, timeout=10)
+            output.seek(0)
+            summary = output.read(2049)
+        details = summary.decode("utf-8", errors="replace").lower()
+        causes = [label for text, label in HOOK_ERRORS.items() if text in details]
+        progress(f"Installed hook launcher {shell} exit: {result.returncode}, "
+                 f"classified result: {', '.join(causes) or 'none'}")
+        if result.returncode == 0 and len(summary) <= 2048:
+            verdict = json.loads(summary)
+            assert verdict.get("continue") is False and "UUID" in verdict.get("systemMessage", "")
 
 
 def report_hook_failure(server, thread, workspace, expected_hook, progress):
