@@ -225,7 +225,7 @@ def guest_directories(guest_sid):
     finally:
         win.local_free(descriptor)
     try:
-        env = {}
+        env = {"CLAUDEXX_HOSTED_FIXTURE_ROOT": str(root)}
         for name, folder in (("HOME", "home"), ("USERPROFILE", "home"), ("LOCALAPPDATA", "local"),
                              ("TEMP", "tmp"), ("TMP", "tmp"), ("CODEX_HOME", "codex")):
             directory = root / folder
@@ -238,7 +238,10 @@ def guest_directories(guest_sid):
                    PYTHONPATH=str(Path.cwd() / "plugins" / "claudexx"))
         with win.pinned_directory(root):
             yield root, env
-    finally:
+    except Exception as exc:
+        exc.add_note("Fixture directory cleanup deferred to hosted runner teardown.")
+        raise
+    else:
         shutil.rmtree(root)
 
 
@@ -265,4 +268,5 @@ if __name__ == "__main__":
             if not report.is_file():
                 raise RuntimeError(f"The ordinary-user fixture did not report a result (exit 0x{code:08x}).")
             print(report.read_text(encoding="utf-8"), end="")
-    raise SystemExit(code)
+            if code:
+                raise RuntimeError(f"The ordinary-user fixture failed (exit 0x{code:08x}).")

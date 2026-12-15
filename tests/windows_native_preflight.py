@@ -8,6 +8,7 @@ import re
 from pathlib import Path
 import shutil
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -187,26 +188,49 @@ def verify_app_server(binary, workspace, env, home):
         stop_foreground(process)
 
 
+def disposable_codex_home(report):
+    root = Path(os.environ["CLAUDEXX_HOSTED_FIXTURE_ROOT"])
+    home = root / "codex"
+    if report != root / "result.txt" or Path(os.environ["CODEX_HOME"]) != home:
+        raise ValueError("The Windows test requires its launcher-assigned fixture paths.")
+    for directory in (root, home):
+        info = directory.lstat()
+        if (directory.resolve(strict=True) != directory or not stat.S_ISDIR(info.st_mode)
+                or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+            raise ValueError("The Windows test requires physical fixture directories.")
+    if any(home.iterdir()):
+        raise ValueError("The Windows test requires a new empty CODEX_HOME.")
+    return home
+
+
+def report_error(report, exc):
+    frame = traceback.extract_tb(exc.__traceback__)[-1]
+    print(f"{type(exc).__name__} at {Path(frame.filename).name}:{frame.lineno}", file=report)
+    if isinstance(exc, NativeCommandError):
+        print(str(exc), file=report)
+    elif isinstance(exc, OSError):
+        print(f"OS code {getattr(exc, 'winerror', None) or exc.errno}", file=report)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("report", type=Path)
     parser.add_argument("codex", type=Path)
     parser.add_argument("claude", type=Path)
     args = parser.parse_args()
-    work = args.report.parent
-    with args.report.open("w", encoding="utf-8", buffering=1) as report:
+    home = disposable_codex_home(args.report)
+    with args.report.open("x", encoding="utf-8", buffering=1) as report:
         try:
-            result = preflight(args.codex.resolve(strict=True), args.claude.resolve(strict=True), work,
+            result = preflight(args.codex.resolve(strict=True), args.claude.resolve(strict=True), home.parent,
                                lambda stage: print(stage, file=report, flush=True))
+            # Only the disposable account can enter the server's private control
+            # directory. Leave it to runner teardown if preflight did not finish.
+            shutil.rmtree(home)
+            report.write(json.dumps(result) + "\n")
         except Exception as exc:
-            frame = traceback.extract_tb(exc.__traceback__)[-1]
-            print(f"{type(exc).__name__} at {Path(frame.filename).name}:{frame.lineno}", file=report)
-            if isinstance(exc, NativeCommandError):
-                print(str(exc), file=report)
-            elif isinstance(exc, OSError):
-                print(f"OS code {getattr(exc, 'winerror', None) or exc.errno}", file=report)
+            report_error(report, exc)
+            print("Fixture directory cleanup deferred to hosted runner teardown.", file=report)
             raise SystemExit(1) from None
-        report.write(json.dumps(result) + "\n")
 
 
 if __name__ == "__main__":

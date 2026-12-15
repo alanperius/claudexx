@@ -1,7 +1,10 @@
 """Exercise preflight failure boundaries with inert fixture processes."""
 
+import os
 from pathlib import Path
 import subprocess
+import sys
+import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -9,6 +12,49 @@ import windows_native_preflight as fixture
 
 
 class ForegroundPreflightTest(unittest.TestCase):
+    def setUp(self):
+        temporary = self.enterContext(tempfile.TemporaryDirectory())
+        self.work = Path(temporary).resolve()
+        self.home = self.work / "codex"
+        self.home.mkdir()
+        self.report = self.work / "result.txt"
+        self.enterContext(patch.dict(os.environ, {"CODEX_HOME": str(self.home),
+                                                 "CLAUDEXX_HOSTED_FIXTURE_ROOT": str(self.work)}))
+        self.enterContext(patch.object(sys, "argv", ["preflight", str(self.report), __file__, __file__]))
+
+    def test_preflight_cannot_authorize_existing_codex_state_for_cleanup(self):
+        self.assertEqual(fixture.disposable_codex_home(self.report), self.home)
+        existing = self.home / "synthetic-session"
+        existing.touch()
+        with self.assertRaises(ValueError):
+            fixture.main()
+        self.assertTrue(existing.is_file())
+        self.assertFalse(self.report.exists())
+
+    def test_existing_or_mismatched_report_is_never_opened_for_writing(self):
+        self.report.write_text("synthetic original", encoding="utf-8")
+        with patch.object(fixture, "preflight") as preflight:
+            with self.assertRaises(FileExistsError):
+                fixture.main()
+            preflight.assert_not_called()
+        self.assertEqual(self.report.read_text(encoding="utf-8"), "synthetic original")
+        with self.assertRaises(ValueError):
+            fixture.disposable_codex_home(self.work / "elsewhere.txt")
+
+    def test_cleanup_waits_for_successful_preflight(self):
+        with (patch.object(fixture, "preflight", side_effect=subprocess.TimeoutExpired("synthetic", 5)),
+              patch.object(fixture.shutil, "rmtree") as remove):
+            with self.assertRaises(SystemExit) as exit_status:
+                fixture.main()
+            self.assertEqual(exit_status.exception.code, 1)
+            remove.assert_not_called()
+        self.assertIn("cleanup deferred", self.report.read_text(encoding="utf-8"))
+        self.report.unlink()
+        with patch.object(fixture, "preflight", return_value={"foreground_app_server": True}):
+            fixture.main()
+        self.assertFalse(self.home.exists())
+        self.assertIn('"foreground_app_server": true', self.report.read_text(encoding="utf-8"))
+
     def test_disappearing_endpoint_blocks_a_stdio_fallback(self):
         home = Path.cwd() / "fake-codex-home"
         server_endpoint = home / "app-server-control" / "app-server-control.sock"
