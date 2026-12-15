@@ -14,6 +14,7 @@ import tempfile
 import time
 import traceback
 from uuid import uuid4
+from unittest.mock import patch
 
 from codexp_cli import codexp, package_files, transport
 from windows_conpty import PseudoTerminal
@@ -131,23 +132,59 @@ supports_websockets = false
         codex_cache = codex_root / "plugins" / "cache" / "claudexx-local" / "claudexx" / version
         progress("Checking both installed plugin packages")
         assert assert_package(claude_cache) == assert_package(codex_cache)
-        daemon = [codex_binary, "app-server", "daemon"]
-        deadline = time.monotonic() + 20
-        progress("Verifying the native Codex daemon and App Server")
-        run(daemon + ["start"], workspace, env)
-        try:
-            while transport.daemon_socket(codex_root) is None:
-                if time.monotonic() > deadline:
-                    raise TimeoutError("Native Windows Codex did not open a protected control socket.")
-                time.sleep(0.1)
-            with codexp.AppServer(codex_binary, workspace, env, use_daemon=True) as server:
-                assert server.web_socket, "App Server did not use the protected Windows transport."
-                assert isinstance(server.request("thread/loaded/list", {}).get("data"), list)
-        finally:
-            run(daemon + ["stop"], workspace, env)
+        progress("Checking the official foreground App Server on its protected control socket")
+        verify_app_server(codex_binary, workspace, env, codex_root)
         return {"codex": codex_version, "claude": claude_version, "plugin_packages": version,
-                "package_digest": assert_package(claude_cache), "conpty": True, "native_daemon": True,
+                "package_digest": assert_package(claude_cache), "conpty": True, "foreground_app_server": True,
                 "submitted_model_prompts": 0}
+
+
+def stop_foreground(process):
+    if process.poll() is not None:
+        return
+    process.terminate()
+    try:
+        process.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait(timeout=5)
+
+
+def verify_app_server(binary, workspace, env, home):
+    # The hosted account runs in a Job Object without breakaway. A foreground
+    # server tests native transport without attempting to detach a managed daemon.
+    process = subprocess.Popen([binary, "app-server", "--listen", "unix://"], cwd=workspace, env=env,
+                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        resolve = transport.daemon_socket
+        deadline = time.monotonic() + 18
+        endpoint = resolve(home)
+        while endpoint is None:
+            if process.poll() is not None:
+                raise NativeCommandError(f"Foreground App Server exited with code {process.returncode}")
+            if time.monotonic() > deadline:
+                raise TimeoutError("Native Windows Codex did not open a protected control socket.")
+            time.sleep(0.1)
+            endpoint = resolve(home)
+
+        def require_endpoint(target):
+            if target != home or resolve(target) != endpoint:
+                raise PermissionError("The foreground Windows App Server is no longer available.")
+            return endpoint
+
+        with (patch.object(transport, "daemon_socket", side_effect=require_endpoint),
+              codexp.AppServer(binary, workspace, env, use_daemon=True) as server):
+            assert server.web_socket, "App Server did not use the protected Windows transport."
+            assert transport.windows_peer.socket_peer_id(server.web_socket.socket) == process.pid, "Unexpected foreground App Server PID."
+            assert isinstance(server.request("thread/loaded/list", {}).get("data"), list)
+    except BaseException as exc:
+        try:
+            stop_foreground(process)
+        except (OSError, subprocess.SubprocessError) as cleanup:
+            exc.add_note(type(cleanup).__name__)
+        raise
+    else:
+        stop_foreground(process)
 
 
 def main():
