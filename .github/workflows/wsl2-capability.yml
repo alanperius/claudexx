@@ -126,7 +126,7 @@ jobs:
             if ($LASTEXITCODE -ne 0 -or $guestPath -notmatch "^/mnt/[a-z]/[^\r\n]+/${name}/payload$") {
               throw 'The guest did not locate the dedicated fixture payload.'
             }
-            & $wsl --distribution $name --user root --cd / --exec /usr/bin/env -i HOME=/root PATH=/usr/bin:/bin /bin/sh -eu "$guestPath/fixture.sh" $guestPath
+            & $wsl --distribution $name --user root --cd / --exec /usr/bin/env -i HOME=/root PATH=/usr/sbin:/usr/bin:/bin /bin/sh -eu "$guestPath/fixture.sh" $guestPath
             if ($LASTEXITCODE -ne 0) {
               throw "The isolated WSL2 tests failed (exit $LASTEXITCODE)."
             }
