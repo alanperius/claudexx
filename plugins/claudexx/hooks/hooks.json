@@ -7,8 +7,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/bin/codexp",
-            "args": ["_plugin-return-hook"],
+            "command": "python3",
+            "args": ["-I", "-B", "${CLAUDE_PLUGIN_ROOT}/bin/codexp.py", "_plugin-return-hook"],
             "timeout": 5
           }
         ]
@@ -20,8 +20,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/bin/codexp",
-            "args": ["_mod-required"],
+            "command": "python3",
+            "args": ["-I", "-B", "${CLAUDE_PLUGIN_ROOT}/bin/codexp.py", "_mod-required"],
             "timeout": 8,
             "onFailure": "block"
           }
@@ -33,8 +33,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/bin/codexp",
-            "args": ["_plugin-return-hook"],
+            "command": "python3",
+            "args": ["-I", "-B", "${CLAUDE_PLUGIN_ROOT}/bin/codexp.py", "_plugin-return-hook"],
             "timeout": 5
           }
         ]
@@ -45,8 +45,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/bin/codexp",
-            "args": ["_plugin-return-stop"],
+            "command": "python3",
+            "args": ["-I", "-B", "${CLAUDE_PLUGIN_ROOT}/bin/codexp.py", "_plugin-return-stop"],
             "timeout": 5
           }
         ]

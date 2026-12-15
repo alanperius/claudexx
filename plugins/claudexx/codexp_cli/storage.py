@@ -3,7 +3,6 @@
 import argparse
 from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
-import fcntl
 import hashlib
 import json
 import os
@@ -14,6 +13,9 @@ from typing import NamedTuple
 import uuid
 
 from . import history as h, platform_paths
+
+if os.name == "posix":
+    import fcntl
 
 
 class FileSnapshot(NamedTuple):
@@ -70,6 +72,13 @@ def protected_directory(path):
 
 @contextmanager
 def archive_reader(path):
+    if h.win:
+        try:
+            with h.win.locked_file(path / "archive-access.lock", shared=True):
+                yield
+        except BlockingIOError as exc:
+            raise h.TransferError("This transfer or its archive is still in use.") from exc
+        return
     with protected_directory(path) as directory, file_lock(directory, "archive-access.lock", fcntl.LOCK_SH):
         yield
 

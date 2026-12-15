@@ -1,0 +1,60 @@
+name: Windows runtime integration
+
+on:
+  push:
+    branches: [feature/beta6-windows]
+  pull_request:
+    paths:
+      - '.github/workflows/windows-integration.yml'
+      - 'plugins/claudexx/**'
+      - 'tests/windows_*_probe.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-integration-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fixtures:
+    name: Windows NTFS and command fixtures on ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-2022, windows-2025]
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: '3.12'
+      - name: Run with synthetic profiles and disposable SQLite
+        shell: pwsh
+        env:
+          PYTHONPATH: plugins/claudexx
+        run: |
+          $fixture = Join-Path $env:RUNNER_TEMP ("cx-" + [guid]::NewGuid().ToString("N").Substring(0, 10))
+          foreach ($dir in @('home', 'local', 'tmp', 'codex')) {
+            New-Item -ItemType Directory -Force -Path (Join-Path $fixture $dir) | Out-Null
+          }
+          $env:HOME = $env:USERPROFILE = Join-Path $fixture 'home'
+          $env:LOCALAPPDATA = Join-Path $fixture 'local'
+          $env:TEMP = $env:TMP = Join-Path $fixture 'tmp'
+          $env:CODEX_HOME = Join-Path $fixture 'codex'
+          try {
+            python -B tests/windows_storage_probe.py
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            python -B tests/windows_archive_probe.py
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            python -B tests/windows_command_probe.py
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            python -B tests/windows_transport_probe.py
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            Remove-Item -LiteralPath $fixture -Force -Recurse
+          }

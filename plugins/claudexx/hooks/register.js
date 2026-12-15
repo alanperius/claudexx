@@ -10,9 +10,16 @@ function display(text) {
   return { text, isTextDisplayOnly: true };
 }
 
+function backendArgs(root, action) {
+  if (/^[A-Za-z]:[\\/]/.test(root)) {
+    return ["python3", "-I", "-B", `${root}/bin/codexp.py`, action];
+  }
+  return [`${root}/bin/codexp`, action];
+}
+
 async function prepareTransfer($, payload) {
   const child = $.process.spawn({
-    argv: [`${$.plugin.root}/bin/codexp`, "_mod-command"],
+    argv: backendArgs($.plugin.root, "_mod-command"),
     cwd: $.plugin.root,
     input: JSON.stringify(payload),
   });
@@ -138,7 +145,7 @@ async function returnToClaude($, event) {
       return display("Claudexx: this command needs a saved transcript on this machine.");
     }
     $.ui.status("Claudexx — Checking linked Codex updates");
-    const result = await $.process.run([`${$.plugin.root}/bin/codexp`, "_mod-return"], {
+    const result = await $.process.run(backendArgs($.plugin.root, "_mod-return"), {
       cwd: $.plugin.root,
       stdin: JSON.stringify({ session_id: sessionId, transcript_path: info.transcriptPath, command_args: event.args }),
       timeoutMs: 120000,
@@ -243,7 +250,7 @@ export function register(on) {
     if (observed.promptId && (event.reason === "error" || event.reason === "aborted")) {
       try {
         if (observed.sessionId === await $.session.id()) {
-          await $.process.run([`${$.plugin.root}/bin/codexp`, "_plugin-return-stop"], {
+          await $.process.run(backendArgs($.plugin.root, "_plugin-return-stop"), {
             cwd: $.plugin.root,
             stdin: JSON.stringify({ hook_event_name: event.reason === "error" ? "StopFailure" : "Interrupt",
               session_id: observed.sessionId, prompt_id: observed.promptId, transcript_path: observed.transcript }),

@@ -5,10 +5,10 @@ import hashlib
 from itertools import chain, islice
 import json
 import re
-import shlex
 import uuid
 
 from . import delivery, history as h
+from .platform_paths import launcher_command, shell_command
 
 from .provenance import RETURN_MARKER, RETURN_OUTPUT, RETURN_REVIEW, is_bridge_text, is_lookup_command
 
@@ -497,7 +497,7 @@ def validate_command(command):
 
 
 def shell_line(command, source, receipt):
-    return shlex.join([validate_command(command), "--resume", source, prompt(source, receipt)])
+    return shell_command([validate_command(command), "--resume", source, prompt(source, receipt)])
 
 
 def render(value, *, initial=False, start=0, offset=0, limit=OVERVIEW_BYTES, launcher=None, record_offset=0):
@@ -510,8 +510,7 @@ def render(value, *, initial=False, start=0, offset=0, limit=OVERVIEW_BYTES, lau
         header = header.encode()[:limit // 3].decode(errors="ignore")
     hint = ""
     if initial:
-        hint = "Full evidence: " + shlex.join(
-            [str(launcher or "codexp"), "return-history", value["source"], value["receipt"]])
+        hint = "Full evidence: " + shell_command(launcher_command(launcher) + ["return-history", value["source"], value["receipt"]])
         if len(hint.encode()) > limit // 3:
             hint = "Full evidence is available through the installed codexp launcher."
     lines = [header]

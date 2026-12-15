@@ -56,7 +56,7 @@ function harness(t, opts = {}) {
   const taps = { commands: [], process: [], copies: [], logs: [], statuses: [], next: 0 };
   const { sessionId = sid, transcript = paths[0], copy = "accept", configuredAlias, isHosted = false } = opts;
   const engine = {
-    plugin: { root, name: "claudexx" },
+    plugin: { root: opts.pluginRoot ?? root, name: "claudexx" },
     command: {
       register: async (config) => {
         if (opts.otherOwner && config.name === "to-codex") throw new Error("Synthetic collision");
@@ -157,6 +157,18 @@ test("reports only a matched main-conversation failure to the private backend", 
   await event("turn.start", { turnId: "next" });
   await event("turn.complete", { turnId: "next", reason: "answer" });
   assert.equal(taps.process.length, 1);
+});
+
+test("passes Windows plugin paths to Python as one argument", async (t) => {
+  const pluginRoot = String.raw`D:\Agent Tests\R&D résumé's cache`;
+  const { event, run, taps } = harness(t, { pluginRoot, promptId: "synthetic-prompt" });
+  await run("to-claude");
+  await event("turn.start", { turnId: "main" });
+  await event("turn.complete", { turnId: "main", reason: "aborted" });
+  assert.deepEqual(taps.process.map(({ argv }) => argv), [
+    ["python3", "-I", "-B", `${pluginRoot}/bin/codexp.py`, "_mod-return"],
+    ["python3", "-I", "-B", `${pluginRoot}/bin/codexp.py`, "_plugin-return-stop"],
+  ]);
 });
 
 test("keeps a conflicting /to-codex owned by its original plugin", async (t) => {
