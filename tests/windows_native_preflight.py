@@ -4,12 +4,15 @@ import argparse
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import time
+import traceback
 from uuid import uuid4
 
 from codexp_cli import codexp, package_files, transport
@@ -18,9 +21,25 @@ from windows_conpty import PseudoTerminal
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def run(command, cwd, env, timeout=30):
-    return subprocess.check_output(command, cwd=cwd, env=env, encoding="utf-8", errors="replace",
-                                   stderr=subprocess.STDOUT, timeout=timeout)
+class NativeCommandError(RuntimeError):
+    pass
+
+
+def run(command, cwd, env, timeout=30, *, version_output=False):
+    with tempfile.TemporaryFile() as output:
+        result = subprocess.run(command, cwd=cwd, env=env, stdout=output, stderr=subprocess.STDOUT, timeout=timeout)
+        size = output.seek(0, os.SEEK_END)
+        if version_output and size > 2048:
+            raise NativeCommandError(f"{Path(command[0]).name} produced oversized version output")
+        output.seek(max(0, size - 2048))
+        last_output = output.read(2048).decode("utf-8", errors="replace")
+    if result.returncode:
+        markers = {"access is denied": "access denied", "not a git repository": "invalid local catalog",
+                   "failed to initialize": "initialization failure", "already running": "already running",
+                   "could not find": "missing fixture file", "unrecognized subcommand": "unexpected command syntax"}
+        explanation = next((label for phrase, label in markers.items() if phrase in last_output.lower()), "unknown")
+        raise NativeCommandError(f"{Path(command[0]).name} exit {result.returncode} ({explanation})")
+    return last_output
 
 
 def assert_package(cache):
@@ -55,7 +74,7 @@ def console_probe(root, env):
         wait(b"PTY ECHO:" + marker.encode())
 
 
-def preflight(codex_binary, claude_binary, work):
+def preflight(codex_binary, claude_binary, work, progress):
     profile = work / "claude synthetic"
     workspace = work / "workspace résumé"
     python = work / "python"
@@ -87,24 +106,34 @@ supports_websockets = false
         env = {**os.environ, "CLAUDE_CONFIG_DIR": str(profile), "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
                "DISABLE_AUTOUPDATER": "1", "CODEXP_HOME": str(work / "bridge"), "CODEXP_WORKSPACE": str(workspace),
                "GIT_ALLOW_PROTOCOL": "file", "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{port}"}
+        progress("Preparing the disposable Python interpreter")
         run([sys.executable, "-I", "-m", "venv", "--without-pip", str(python)], workspace, env)
         scripts = python / "Scripts"
         shutil.copyfile(scripts / "python.exe", scripts / "python3.exe")
         env["PATH"] = os.pathsep.join(map(str, (scripts, codex_binary.parent, claude_binary.parent, env["PATH"])))
+        progress("Checking ConPTY")
         console_probe(workspace, env)
-        codex_version = run([codex_binary, "--version"], workspace, env).strip()
-        claude_version = run([claude_binary, "--version"], workspace, env).strip()
-        assert codex_version.endswith("0.177.4") and claude_version.startswith("2.1.347"), "Unexpected CLI version."
+        progress("Verifying the official CLI versions")
+        codex_version, claude_version = "0.177.4", "2.1.347"
+        codex_reported = run([codex_binary, "--version"], workspace, env, version_output=True).strip()
+        claude_reported = run([claude_binary, "--version"], workspace, env, version_output=True).strip()
+        assert codex_reported in (codex_version, f"codex-cli {codex_version}"), "Unexpected Codex CLI version."
+        assert claude_reported in (claude_version, f"{claude_version} (Claude Code)"), "Unexpected Claude CLI version."
+        progress("Installing both official plugins from the fixture marketplace")
         for binary, action, name in ((claude_binary, "install", "claudexx@claudexx-marketplace"),
                                      (codex_binary, "add", "claudexx@claudexx-local")):
             run([binary, "plugin", "marketplace", "add", str(ROOT)], workspace, env)
             run([binary, "plugin", action, name], workspace, env)
         version = (ROOT / "plugins" / "claudexx" / "codexp_cli" / "VERSION").read_text(encoding="utf-8").strip()
+        if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[a-z]+\.[0-9]+)?", version):
+            raise AssertionError("Unexpected plugin version.")
         claude_cache = profile / "plugins" / "cache" / "claudexx-marketplace" / "claudexx" / version
         codex_cache = codex_root / "plugins" / "cache" / "claudexx-local" / "claudexx" / version
+        progress("Checking both installed plugin packages")
         assert assert_package(claude_cache) == assert_package(codex_cache)
         daemon = [codex_binary, "app-server", "daemon"]
         deadline = time.monotonic() + 20
+        progress("Verifying the native Codex daemon and App Server")
         run(daemon + ["start"], workspace, env)
         try:
             while transport.daemon_socket(codex_root) is None:
@@ -129,7 +158,17 @@ def main():
     args = parser.parse_args()
     work = args.report.parent
     with args.report.open("w", encoding="utf-8", buffering=1) as report:
-        result = preflight(args.codex.resolve(strict=True), args.claude.resolve(strict=True), work)
+        try:
+            result = preflight(args.codex.resolve(strict=True), args.claude.resolve(strict=True), work,
+                               lambda stage: print(stage, file=report, flush=True))
+        except Exception as exc:
+            frame = traceback.extract_tb(exc.__traceback__)[-1]
+            print(f"{type(exc).__name__} at {Path(frame.filename).name}:{frame.lineno}", file=report)
+            if isinstance(exc, NativeCommandError):
+                print(str(exc), file=report)
+            elif isinstance(exc, OSError):
+                print(f"OS code {getattr(exc, 'winerror', None) or exc.errno}", file=report)
+            raise SystemExit(1) from None
         report.write(json.dumps(result) + "\n")
 
 
