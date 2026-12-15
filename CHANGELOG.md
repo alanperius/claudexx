@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0-beta.5
+
+- Add Linux return clipboard support for Wayland and X11. Headless sessions retain the command for manual copying. Automatic copies on Linux require exact readback.
+- Follow the XDG base directory rules for local state, retaining explicit `CODEXP_HOME` selection and earlier receipt formats.
+- Reject a transcript that changes into a FIFO during open without waiting for a writer.
+- Validate installed packages, transfer and recovery against synthetic data on Linux and existing macOS configurations.
+
 ## 0.3.0-beta.4
 
 - Offer new return evidence once by default. Keep uncertain receipts in the private archive and offer only subsequent records on later transfers.

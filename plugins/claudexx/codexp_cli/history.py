@@ -158,7 +158,7 @@ def source_file(source, sid, profile):
     try:
         project_fd = os.open(source.parent.name, flags, dir_fd=root_fd)
         try:
-            fd = os.open(source.name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=project_fd)
+            fd = os.open(source.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=project_fd)
             with os.fdopen(fd, "rb") as file:
                 inode = os.fstat(file.fileno())
                 if (not stat.S_ISREG(inode.st_mode) or inode.st_nlink != 1

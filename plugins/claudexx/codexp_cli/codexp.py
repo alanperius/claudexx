@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import queue
 import secrets
+import selectors
 import shlex
 import shutil
 import sqlite3
@@ -49,22 +50,46 @@ def plugin_profile(profile):
     return selected
 
 
+def clipboard_matches(reader, expected, *, timeout=1):
+    """Read no more than the expected byte count plus one, under one deadline."""
+    deadline = time.monotonic() + timeout
+    with subprocess.Popen(reader, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL, bufsize=0) as process:
+        try:
+            with selectors.DefaultSelector() as selector:
+                selector.register(process.stdout, selectors.EVENT_READ)
+                received = 0
+                while selector.select(max(0, deadline - time.monotonic())):
+                    chunk = os.read(process.stdout.fileno(), min(4096, len(expected) - received + 1))
+                    if not chunk:
+                        return received == len(expected) and process.wait(
+                            timeout=max(0, deadline - time.monotonic())) == 0
+                    if chunk != expected[received:received + len(chunk)]:
+                        return False
+                    received += len(chunk)
+            return False
+        except subprocess.TimeoutExpired:
+            return False
+        finally:
+            if process.poll() is None:
+                process.kill()
+
+
 def copy_launch_command(text, *, verify=False):
-    writer = platform_paths.clipboard_command()
+    writer, reader = platform_paths.clipboard_commands()
     if not writer:
         return False
+    expected = text.encode("utf-8")
     try:
-        result = subprocess.run([writer], input=text, text=True, encoding="utf-8", timeout=3,
+        result = subprocess.run(writer, input=expected, timeout=3,
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        if result.returncode or not verify:
-            return result.returncode == 0
-        reader = platform_paths.clipboard_read_command()
-        if reader:
-            readback = subprocess.run(reader, timeout=1, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-            return readback.returncode == 0 and readback.stdout == text.encode("utf-8")
+        if result.returncode:
+            return False
+        if not verify and sys.platform == "darwin":
+            return True
+        return bool(reader and clipboard_matches(reader, expected))
     except (OSError, subprocess.SubprocessError):
         return False
-    return False
 
 
 def launch_details(payload, profile=None, *, plugin_launcher=None, default_alias=None):
@@ -797,14 +822,8 @@ def return_packet(thread_id, command, *, codex_command=None, lock_wait=0, copy=F
         print(result["lookup"])
         return 0
     line = result["command"]
-    if line and (copy or result["copy_return"]):
-        clipboard = platform_paths.clipboard_command()
-        try:
-            if not clipboard or subprocess.run([clipboard], input=line, text=True, timeout=5,
-                                              capture_output=True).returncode:
-                raise OSError("Clipboard unavailable")
-        except (OSError, subprocess.SubprocessError):
-            print("Clipboard unavailable. Use the printed command.", file=sys.stderr)
+    if line and (copy or result["copy_return"]) and not copy_launch_command(line):
+        print("Clipboard unavailable. Use the printed command.", file=sys.stderr)
     if line:
         print(line)
     else:

@@ -35,7 +35,10 @@ def default_state():
     home = Path.home()
     if sys.platform == "darwin":
         return home / "Library" / "Application Support" / "codexp"
-    return Path(os.environ.get("XDG_STATE_HOME") or home / ".local" / "state") / "codexp"
+    state_home = Path(os.environ.get("XDG_STATE_HOME", ""))
+    if not state_home.is_absolute():
+        state_home = home / ".local" / "state"
+    return state_home / "codexp"
 
 
 def protected_claude_paths():
@@ -66,10 +69,27 @@ def profile_state(root, profile):
     return root / "profiles" / key
 
 
-def clipboard_command():
-    return shutil.which("pbcopy") if sys.platform == "darwin" else None
+def _clipboard_argv(executable, *args):
+    path = shutil.which(executable)
+    return (path, *args) if path else None
 
 
-def clipboard_read_command():
-    reader = shutil.which("pbpaste") if sys.platform == "darwin" else None
-    return [reader, "-Prefer", "txt"] if reader else None
+def clipboard_commands():
+    """Choose one clipboard and return its writer and readback commands."""
+    if sys.platform == "darwin":
+        return _clipboard_argv("pbcopy"), _clipboard_argv("pbpaste", "-Prefer", "txt")
+    if sys.platform.startswith("linux"):
+        if os.environ.get("WAYLAND_DISPLAY"):
+            writer = _clipboard_argv("wl-copy", "--type", "text/plain;charset=utf-8")
+            reader = _clipboard_argv("wl-paste", "--no-newline", "--type", "text")
+            if writer and reader:
+                return writer, reader
+        if os.environ.get("DISPLAY"):
+            for name, write_option, read_option in (
+                ("xclip", "-in", "-out"), ("xsel", "--input", "--output"),
+            ):
+                selection = ("-selection", "clipboard") if name == "xclip" else ("--clipboard",)
+                writer = _clipboard_argv(name, *selection, write_option)
+                if writer:
+                    return writer, (writer[0], *selection, read_option)
+    return None, None

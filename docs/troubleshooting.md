@@ -65,3 +65,11 @@ installation. If your existing marketplace points to SSH or to a local
 checkout, follow the corresponding [Claude](marketplace.md#update-or-roll-back)
 or [Codex](codex-plugin.md#update-or-roll-back) instructions before changing
 its source.
+
+## Linux says manual copy is needed
+
+The command remains in the output when no clipboard is available or its
+contents cannot be verified. Use the displayed command. On Wayland, install
+both `wl-copy` and `wl-paste` if you want automatic copying. On X11,
+`xclip` or `xsel` can use the clipboard selection. SSH and headless
+sessions can use the command without a clipboard.

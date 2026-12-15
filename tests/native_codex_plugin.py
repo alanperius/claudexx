@@ -85,7 +85,7 @@ def digest(path):
     return content.hexdigest()
 
 
-def run(binary, baseline=None):
+def run(binary, baseline=None, *, baseline_requires_challenge=False):
     tmp_base = "/private/tmp" if sys.platform == "darwin" else None
     with (tempfile.TemporaryDirectory(prefix="clx-native-plugin-", dir=tmp_base) as name,
           ThreadingHTTPServer(("127.0.0.1", 0), FixtureProvider) as provider):
@@ -95,7 +95,8 @@ def run(binary, baseline=None):
         root = Path(name).resolve()
         env, cwd, native = native_environment(root, binary, provider.server_port)
         try:
-            return round_trip(root, env, cwd, binary, provider, baseline)
+            return round_trip(root, env, cwd, binary, provider, baseline,
+                              baseline_requires_challenge=baseline_requires_challenge)
         finally:
             if (native / "app-server-control" / "app-server-control.sock").is_socket():
                 subprocess.run([binary, "app-server", "daemon", "stop"], env=env, cwd=cwd,
@@ -104,7 +105,7 @@ def run(binary, baseline=None):
             worker.join(timeout=3)
 
 
-def round_trip(root, env, cwd, binary, provider, baseline):
+def round_trip(root, env, cwd, binary, provider, baseline, *, baseline_requires_challenge):
     repository = Path(__file__).resolve().parents[1]
     source_package = root / "Claudexx marketplace fixture"
     shutil.copytree(repository / ".agents", source_package / ".agents")
@@ -120,8 +121,21 @@ def round_trip(root, env, cwd, binary, provider, baseline):
     transcript.write_bytes(line(row(source, "start", "user", f"Project code: {origin_marker}.", cwd=str(cwd))))
     bin_dir = root / "bin"
     bin_dir.mkdir()
-    clipboard = bin_dir / "pbcopy"
-    clipboard.write_text('#!/bin/sh\nexec /bin/cat > "$FIXTURE_CLIPBOARD"\n')
+    if sys.platform.startswith("linux"):
+        clipboard = bin_dir / "xclip"
+        clipboard.write_text(
+            '#!/bin/sh\n'
+            'test "$1" = -selection && test "$2" = clipboard || exit 1\n'
+            'case "$3" in\n'
+            '  -in) exec /bin/cat > "$FIXTURE_CLIPBOARD" ;;\n'
+            '  -out) exec /bin/cat "$FIXTURE_CLIPBOARD" ;;\n'
+            '  *) exit 1 ;;\n'
+            'esac\n'
+        )
+        env["DISPLAY"] = ":claudexx-fixture"
+    else:
+        clipboard = bin_dir / "pbcopy"
+        clipboard.write_text('#!/bin/sh\nexec /bin/cat > "$FIXTURE_CLIPBOARD"\n')
     clipboard.chmod(0o700)
     copy_path = root / "clipboard fixture"
     env.update(PATH=os.pathsep.join(map(str, (bin_dir, Path(sys.executable).parent, env["PATH"]))),
@@ -281,14 +295,29 @@ def round_trip(root, env, cwd, binary, provider, baseline):
         pending = json.loads(binding.read_bytes())["return_pending"]["receipt"]
         archive_hash = digest(archive)
         installed_state = binding.read_bytes()
-        install("remove", "claudexx@claudexx-local")
-        install("add", "claudexx@claudexx-local")
-        assert digest(archive) == archive_hash and binding.read_bytes() == installed_state
+        previous_package = root / "Previous Claudexx marketplace fixture"
+        shutil.copytree(repository / ".agents", previous_package / ".agents")
+        shutil.copytree(baseline.parent.parent, previous_package / "plugins" / "claudexx",
+                        ignore=shutil.ignore_patterns("__pycache__"))
+        for marketplace in (previous_package, source_package):
+            install("remove", "claudexx@claudexx-local")
+            install("marketplace", "remove", "claudexx-local")
+            install("marketplace", "add", str(marketplace))
+            install("add", "claudexx@claudexx-local")
+            version = (marketplace / "plugins/claudexx/codexp_cli/VERSION").read_text().strip()
+            cache = Path(env["CODEX_HOME"]) / "plugins/cache/claudexx-local/claudexx" / version
+            assert digest(cache / "codexp_cli/VERSION") == digest(marketplace / "plugins/claudexx/codexp_cli/VERSION")
+            assert digest(archive) == archive_hash and binding.read_bytes() == installed_state
+        review_id = str(uuid.uuid4())
         attached = claude_hook("_plugin-return-hook", executable=baseline, hook_event_name="UserPromptSubmit",
-                               prompt=bridge.prompt(source, pending))[-1]
-        assert "Normal isolated request after the corrupt binding." in attached["hookSpecificOutput"]["additionalContext"]
+                               prompt_id=review_id, prompt=bridge.prompt(source, pending))[-1]
+        evidence = attached["hookSpecificOutput"]["additionalContext"]
+        assert "Normal isolated request after the corrupt binding." in evidence
+        response = bridge.review_marker(pending)
+        if baseline_requires_challenge:
+            response, = re.findall(r"\[codexp:return-review\] [0-9a-f-]{36} [0-9a-f]{32}", evidence)
         claude_hook("_plugin-return-stop", executable=baseline, hook_event_name="Stop",
-                    last_assistant_message=bridge.review_marker(pending))
+                    prompt_id=review_id, last_assistant_message=response)
         recovered = json.loads(binding.read_bytes())
         assert recovered["return_checkpoint"]["last_receipt"] == pending and not recovered.get("return_pending")
         assert claude_hook("_mod-command", executable=baseline, command_args="--no-copy")[-1]["thread_id"] == thread
@@ -310,6 +339,7 @@ if __name__ == "__main__":
     previous.add_argument("--beta1", type=Path, help="Disposable snapshot of the reviewed 0.3.0-beta.1 plugin")
     previous.add_argument("--beta2", type=Path, help="Disposable snapshot of the reviewed 0.3.0-beta.2 plugin")
     previous.add_argument("--beta3", type=Path, help="Disposable snapshot of the reviewed 0.3.0-beta.3 plugin")
+    previous.add_argument("--beta4", type=Path, help="Disposable snapshot of the released 0.3.0-beta.4 plugin")
     args = parser.parse_args()
     baseline = None
     if args.beta6:
@@ -318,8 +348,10 @@ if __name__ == "__main__":
         selected, expected = args.beta1, "0.3.0-beta.1"
     elif args.beta2:
         selected, expected = args.beta2, "0.3.0-beta.2"
-    else:
+    elif args.beta3:
         selected, expected = args.beta3, "0.3.0-beta.3"
+    else:
+        selected, expected = args.beta4, "0.3.0-beta.4"
     if selected:
         root = selected.resolve(strict=True)
         if (root / "codexp_cli" / "VERSION").read_text().strip() != expected:
@@ -328,4 +360,4 @@ if __name__ == "__main__":
     executable = shutil.which("codex")
     if not executable:
         raise SystemExit("Native Codex CLI unavailable.")
-    print(json.dumps(run(executable, baseline)))
+    print(json.dumps(run(executable, baseline, baseline_requires_challenge=args.beta4 is not None)))

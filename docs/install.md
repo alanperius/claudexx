@@ -2,10 +2,22 @@
 
 ## Install the plugins
 
-Use macOS on Apple Silicon, Git, Python 3.10+ and both native CLIs on your
-`PATH`. The tested versions are Claude Code 2.1.347 with Mods enabled and
-Codex CLI 0.177.4. The Claude plugin requires 2.1.346 or later. See
-[development validation](development-validation.md) for the tested scope.
+Use Git, Python 3.10+ and both native CLIs on your `PATH`. The plugin
+requires Claude Code 2.1.346 or newer. The test versions are Claude Code
+2.1.347 with Mods enabled and Codex CLI 0.177.4. Consult the
+[platform matrix](platform-support.md) for the systems and workflows covered.
+
+On macOS, the default state directory is
+`~/Library/Application Support/codexp`. On Linux, it is
+`$XDG_STATE_HOME/codexp` for an absolute `XDG_STATE_HOME`, or
+`~/.local/state/codexp`. Set `CODEXP_HOME` explicitly to continue using
+an existing state directory, including data previously stored under a
+relative XDG path. The installer does not migrate state between directories.
+
+Linux can use `wl-copy` and `wl-paste` on Wayland, or `xclip` or `xsel`
+on X11. These commands are optional. If copying cannot be verified,
+use the displayed resume command. Headless and SSH sessions work with the
+same manual resume flow when no clipboard is available.
 
 ### Install from GitHub over HTTPS
 
