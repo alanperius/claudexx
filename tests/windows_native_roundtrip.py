@@ -269,9 +269,15 @@ def start_round_trips(claude, codex, work, workspace, env, server, codex_cache, 
     progress("Opening the official Claude TUI in the disposable profile")
     with WindowsClaude([str(claude), "--resume", str(source), "--model", "haiku", "--effort", "low", "--tools", ""],
                         workspace, env) as claude_terminal:
-        claude_terminal.approve_fixture_workspace()
-        claude_terminal.submit("/to-codex --claude-alias claude")
-        claude_terminal.wait_screen(lambda view: "Direction: Claude" in view and "codex resume" in view, "first transfer")
+        try:
+            claude_terminal.approve_fixture_workspace()
+            claude_terminal.submit("/to-codex --claude-alias claude")
+            claude_terminal.wait_screen(lambda view: "Direction: Claude" in view and "codex resume" in view,
+                                        "first transfer")
+        except ClaudeScreenTimeout as exc:
+            with suppress(Exception):
+                describe_claude_timeout(claude_terminal, exc, anthropic, progress)
+            raise
         binding, = (work / "bridge").rglob("binding.json")
         thread = json.loads(binding.read_bytes())["thread_id"]
         assert isolated_clipboard() == f"codex resume {thread}".encode()

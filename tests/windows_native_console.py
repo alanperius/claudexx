@@ -160,6 +160,8 @@ class WindowsClaude(ClaudeConsole, WindowsTerminal):
                 and not any(blocker in lowered for blocker in cls.input_blockers))
 
     def submit(self, text):
+        if text != "/to-codex --no-copy":
+            return super().submit(text)
         self.wait_screen(self.idle, "ready composer", stable=0.3)
         self.send(text.encode())
         self.wait_screen(lambda view: self.has_draft(view, text), "visible draft")

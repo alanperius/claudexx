@@ -81,6 +81,13 @@ class DraftProbe(unittest.TestCase):
 
 
 class ClaudeDraftProbe(unittest.TestCase):
+    def test_initial_forward_retains_the_original_terminal_contract(self):
+        terminal = object.__new__(fixture.WindowsClaude)
+        command = "/to-codex --claude-alias claude"
+        with patch.object(fixture.ClaudeConsole, "submit") as initial:
+            terminal.submit(command)
+        initial.assert_called_once_with(command)
+
     def test_idle_uses_the_last_composer_and_rejects_an_active_turn(self):
         screen = "❯ previous prompt\nfictional answer\n❯\nauto mode on"
         self.assertTrue(fixture.WindowsClaude.idle(screen))
