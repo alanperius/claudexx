@@ -1,0 +1,100 @@
+name: Disposable WSL2 capability
+
+# Diagnostic branch only. Booting a distribution does not establish product support.
+on:
+  push:
+    branches: [ci/wsl2-capability]
+    paths: [.github/workflows/wsl2-capability.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wsl2-capability-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  boot:
+    if: github.repository == 'alanperius/claudexx' && github.event_name == 'push'
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - name: Boot Ubuntu in the preinstalled WSL2 runtime
+        shell: pwsh
+        env:
+          CLAUDEXX_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          if ($env:GITHUB_ACTIONS -cne 'true' -or
+              $env:GITHUB_REPOSITORY -cne 'alanperius/claudexx' -or
+              $env:GITHUB_EVENT_NAME -cne 'push' -or
+              $env:GITHUB_REF -cne 'refs/heads/ci/wsl2-capability' -or
+              $env:CLAUDEXX_RUNNER_ENVIRONMENT -cne 'github-hosted' -or
+              $env:RUNNER_OS -cne 'Windows' -or $env:RUNNER_ARCH -cne 'X64') {
+            throw 'The probe requires the designated GitHub-hosted Windows runner.'
+          }
+          $PSNativeCommandUseErrorActionPreference = $false
+          $env:WSLENV = ''
+          $wsl = Join-Path $env:SystemRoot 'System32\wsl.exe'
+          if (!(Test-Path -LiteralPath $wsl -PathType Leaf)) {
+            throw 'The Windows image does not contain wsl.exe.'
+          }
+          $name = 'ClaudexxFixture' + [guid]::NewGuid().ToString('N')
+          $registry = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss'
+          if (Test-Path -LiteralPath $registry) {
+            foreach ($key in Get-ChildItem -LiteralPath $registry) {
+              $metadata = Get-ItemProperty -LiteralPath $key.PSPath
+              if ($metadata.DistributionName -ieq $name) {
+                throw 'The generated distribution name is already in use.'
+              }
+            }
+          }
+          $fixture = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) $name
+          New-Item -ItemType Directory -Path $fixture | Out-Null
+          $image = Join-Path $fixture 'ubuntu-base.tar.gz'
+          $location = Join-Path $fixture 'root'
+          $attempted = $false
+          $registered = $false
+          $cleanupFailed = $false
+          try {
+            Invoke-WebRequest -TimeoutSec 120 -Uri 'https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/ubuntu-base-24.04.5-base-amd64.tar.gz' -OutFile $image
+            $expected = 'e77b6f10c2590cef872b33ee9f635a0e3fd1f57fb074c0e52b5c7f56147a0c86'
+            if ((Get-FileHash -LiteralPath $image -Algorithm SHA256).Hash -ine $expected) {
+              throw 'The Canonical Ubuntu Base checksum did not match.'
+            }
+            $attempted = $true
+            & $wsl --import $name $location $image --version 2 *> $null
+            if ($LASTEXITCODE -ne 0) {
+              throw "The preinstalled WSL runtime rejected the version 2 import (exit $LASTEXITCODE)."
+            }
+            $registered = $true
+            $inventory = ((& $wsl --list --verbose 2>$null) -join "`n") -replace '\x00', ''
+            if ($LASTEXITCODE -ne 0 -or
+                $inventory -notmatch "(?m)^[ \t]*(?:\*[ \t]*)?${name}[ \t]+[^\r\n]+[ \t]+2[ \t]*\r?$") {
+              throw 'The imported distribution was not listed with version 2.'
+            }
+            $check = 'export PATH=/usr/bin:/bin; test "$(uname -m)" = x86_64; grep -qi microsoft-standard-wsl2 /proc/sys/kernel/osrelease; . /etc/os-release; test "$ID" = ubuntu; test "$VERSION_ID" = 24.04'
+            & $wsl --distribution $name --user root --cd / --exec /bin/sh -eu -c $check *> $null
+            if ($LASTEXITCODE -ne 0) {
+              throw 'The guest did not verify Ubuntu 24.04 x86_64 and a WSL2 kernel.'
+            }
+            Write-Output 'Ubuntu 24.04 x86_64 booted with a WSL2 kernel and registered version 2.'
+          } finally {
+            if ($registered) {
+              & $wsl --unregister $name *> $null
+              $cleanupFailed = $LASTEXITCODE -ne 0
+              if ($cleanupFailed) {
+                Write-Warning 'The disposable distribution could not be unregistered. Its files are left for runner teardown.'
+              }
+            }
+            if ((!$attempted -or $registered) -and !$cleanupFailed) {
+              try {
+                Remove-Item -LiteralPath $fixture -Recurse -Force -ErrorAction Stop
+              } catch {
+                $cleanupFailed = $true
+                Write-Warning 'The temporary files are left for runner teardown.'
+              }
+            }
+          }
+          if ($cleanupFailed) {
+            throw 'The WSL2 fixture did not clean up successfully.'
+          }
