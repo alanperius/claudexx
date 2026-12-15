@@ -4,9 +4,11 @@
 
 [![Licença MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-blue.svg)](LICENSE) · [Instalação](#instalação) · [Primeira transferência](#primeira-transferência) · [English](README.md)
 
-![Demonstração ilustrativa em duas abas vinculadas. A conversa no Claude Code começa com PostgreSQL. O Codex recupera a escolha e acrescenta Prisma. Na aba original do Claude, o usuário executa /to-claude, aguarda o aviso e pergunta o que mudou. O Claude responde com o plano atualizado.](docs/assets/claudexx-demo.gif)
+![Com as duas abas abertas, o usuário envia o plano do Claude ao Codex, acrescenta Prisma e espera o turno terminar. Na aba original do Claude, executa /to-claude e pergunta o que mudou. O Claude mantém PostgreSQL e recomenda Prisma para acesso aos dados.](docs/assets/claudexx-demo.gif)
 
-*Demonstração ilustrativa com abas vinculadas.* [Vídeo vertical (20 s)](docs/assets/claudexx-vertical.mp4) · [Vídeo horizontal (17,2 s)](docs/assets/claudexx-demo.mp4)
+*Abas abertas · demonstração ilustrativa.* [Vídeo vertical (23 s)](docs/assets/claudexx-vertical.mp4) · [Vídeo horizontal (20 s)](docs/assets/claudexx-demo.mp4)
+
+[Codex → Claude Code → Codex (GIF, 25 s)](docs/assets/claudexx-demo-codex-to-claude.gif) · Como retomar uma conversa já vinculada quando a aba do Claude está fechada.
 
 ## Quando usar
 
@@ -22,17 +24,24 @@ O ambiente testado é macOS em Apple Silicon, Python 3.10+, Claude Code 2.1.347 
 
 ## Primeira transferência
 
-1. Na conversa do Claude que deseja transferir, envie uma primeira mensagem e aguarde o fim do turno. Execute `/to-codex --claude-alias claude` se `claude` abrir o mesmo perfil isolado. Se você já usa um alias para esse perfil, informe o nome dele.
-2. Execute o `codex resume <CODEX_UUID>` exibido em outra aba. Se o Codex perguntar, escolha **Use session directory**.
-3. Depois do turno no Codex, envie `$claudexx:to-claude` sozinho. Isso prepara a atualização para a conversa vinculada.
+Com os dois plugins na **0.3.0-beta.2**, o primeiro vínculo começa no Claude Code.
+
+1. Na conversa original do Claude, aguarde o fim do turno e execute `/to-codex`. Para salvar o comando de retomada, use `/to-codex --claude-alias claude` se `claude` abrir esse mesmo perfil. Caso contrário, substitua `claude` pelo alias do perfil.
+2. Em outra aba do terminal, cole o comando `codex resume <CODEX_UUID>` exibido. Se o Codex perguntar, escolha **Use session directory**.
+3. No Codex, peça para acrescentar Prisma ao plano e **aguarde o fim do turno**.
+4. Volte à aba original do Claude e execute `/to-claude`. O plugin busca as novidades diretamente. Com as duas abas vinculadas abertas, você pode pular o `$claudexx:to-claude` no Codex.
+5. Quando aparecer **Updates ready for your next message**, envie sua pergunta, por exemplo, *What changed in Codex?* O Claude usa a atualização nessa resposta.
 
 ### Se as abas estiverem abertas
 
-Volte à aba original do Claude, execute `/to-claude` e envie a próxima mensagem. Para mandar novas mudanças ao Codex, use `/to-codex` e volte à aba vinculada se ela ainda estiver conectada ao mesmo servidor local. A próxima resposta do Codex pode usar as novidades. As mensagens antigas na tela podem continuar iguais.
+Para enviar novas decisões ao Codex, execute `/to-codex` no Claude e volte à mesma aba do Codex se ela continuar conectada ao mesmo servidor local. Envie a próxima pergunta ali. As mensagens antigas na tela podem continuar iguais.
 
 ### Se uma aba estiver fechada
 
-Para o Codex, use `codex resume <CODEX_UUID>`. Para o Claude, execute o `<alias-claude> --resume <CLAUDE_UUID>` exibido no mesmo perfil com o plugin habilitado e envie a próxima mensagem. Os plugins copiam o comando de retomada quando o clipboard está disponível.
+- **Claude fechado.** Na sessão já vinculada do Codex, aguarde o fim do turno e envie `$claudexx:to-claude` sozinho para preparar o retorno. Em outra aba do terminal, execute o comando exibido, por exemplo, `claude --resume <CLAUDE_UUID>`, com o perfil vinculado e o plugin ativo. A retomada já prepara a atualização. Envie sua pergunta diretamente, sem executar `/to-claude`.
+- **Codex fechado.** Execute o comando `codex resume <CODEX_UUID>` exibido pelo `/to-codex`.
+
+Os plugins copiam o comando de retomada quando a área de transferência está disponível.
 
 ## Comandos e contexto
 
@@ -40,8 +49,8 @@ Para o Codex, use `codex resume <CODEX_UUID>`. Para o Claude, execute o `<alias-
 | --- | --- |
 | `/to-codex` | Prepara a transferência com o maior orçamento de contexto disponível. |
 | `/claudexx:to-codex` | Usa o comando com namespace se o nome curto estiver ocupado. |
-| `$claudexx:to-claude` | Prepara o retorno na aba vinculada do Codex. O autocomplete pode expandir `$to-claude`. |
-| `/to-claude` | Prepara a atualização para a próxima mensagem da conversa original. |
+| `$claudexx:to-claude` | Opcional. Prepara o retorno no Codex e exibe o comando de retomada do Claude. O autocomplete pode expandir `$to-claude`. |
+| `/to-claude` | Busca as novidades do Codex para a próxima mensagem na aba original do Claude. |
 | `codexp sessions` / `codexp status` | Consulta vínculos e trabalho pendente com o launcher independente ou o do pacote. |
 
 Passe `--deep`, `--standard` ou `--light` no `/to-codex` para reduzir a seleção. `--claude-alias` e `--codex-alias` registram comandos existentes para cada vínculo. Use `--no-copy` para preservar o clipboard. O [guia de comandos](docs/commands.md) explica aliases, recuperação e consultas locais.
