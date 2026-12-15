@@ -111,8 +111,13 @@ class ClaudeDraftProbe(unittest.TestCase):
         command = "/to-codex --no-copy"
         ready = "❯\nauto mode on"
         draft = f"❯  {command}\nauto mode on"
+        nonbreaking_draft = f"❯\u00a0{command}\nauto mode on"
+        narrow_draft = f"❯\u202f{command}\nauto mode on"
         for observed, current, expected in (
             (draft, draft, [command.encode(), b"\r"]),
+            (nonbreaking_draft, nonbreaking_draft, [command.encode(), b"\r"]),
+            (narrow_draft, narrow_draft, [command.encode(), b"\r"]),
+            (f"❯·{command}\nauto mode on", ready, [command.encode()]),
             (f"❯ {command}\nfictional prior result\n{ready}", ready, [command.encode()]),
             (draft, draft + "\nDo you want to use this API key?", [command.encode()]),
             (draft, draft + "\nesc to interrupt", [command.encode()]),

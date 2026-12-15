@@ -148,7 +148,7 @@ class WindowsClaude(ClaudeConsole, WindowsTerminal):
     @staticmethod
     def composer_lines(screen):
         return [match[1].rstrip() for line in screen.splitlines()
-                if (match := re.fullmatch(r"[ \t]*❯[ \t]*(.*)", line))]
+                if (match := re.fullmatch(r"[ \t]*❯[ \t\u00a0\u202f]*(.*)", line))]
 
     @classmethod
     def idle(cls, screen):
