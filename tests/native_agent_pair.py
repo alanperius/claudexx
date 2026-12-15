@@ -194,12 +194,19 @@ def start_clis(claude, codex, root, providers, rounds):
     (profile / "settings.json").write_text(json.dumps({"syncClaudeAiPlugins": False, "syncClaudeAiSkills": False}))
     (profile / ".claude.json").write_text(json.dumps({"hasCompletedOnboarding": True, "theme": "dark"}))
     sid, source = fixture_transcript(profile, workspace, "2.1.347")
-    clipboard = root / "xclip"
-    clipboard.write_text('#!/bin/sh\n'
-                         'test "$1" = -selection && test "$2" = clipboard || exit 1\n'
-                         'case "$3" in -in) cat > "$FIXTURE_CLIPBOARD" ;; '
-                         '-out) cat "$FIXTURE_CLIPBOARD" ;; *) exit 1 ;; esac\n')
-    clipboard.chmod(0o700)
+    if sys.platform == "darwin":
+        for command, script in {"pbcopy": 'cat > "$FIXTURE_CLIPBOARD"',
+                                "pbpaste": 'cat "$FIXTURE_CLIPBOARD"'}.items():
+            clipboard = root / command
+            clipboard.write_text(f"#!/bin/sh\n{script}\n")
+            clipboard.chmod(0o700)
+    else:
+        clipboard = root / "xclip"
+        clipboard.write_text('#!/bin/sh\n'
+                             'test "$1" = -selection && test "$2" = clipboard || exit 1\n'
+                             'case "$3" in -in) cat > "$FIXTURE_CLIPBOARD" ;; '
+                             '-out) cat "$FIXTURE_CLIPBOARD" ;; *) exit 1 ;; esac\n')
+        clipboard.chmod(0o700)
     board = root / "clipboard"
     env.update(FIXTURE_CLIPBOARD=str(board),
                PATH=os.pathsep.join((str(root), str(Path(claude).parent), str(Path(sys.executable).parent), env["PATH"])))
