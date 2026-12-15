@@ -81,6 +81,29 @@ def fixture_hook_command(hook):
     return settings["hooks"]["UserPromptSubmit"][0]["hooks"][0]["commandWindows"]
 
 
+def run_launcher_probe(invocation, workspace, env, event):
+    with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as errors:
+        result = subprocess.run(invocation, cwd=workspace, env=env, input=event, stdout=output,
+                                stderr=errors, timeout=10)
+        output.seek(0)
+        errors.seek(0)
+        return result.returncode, output.read(2049), errors.read(2049)
+
+
+def launcher_verdict(output):
+    if not output.strip():
+        return "empty"
+    if len(output) > 2048:
+        return "oversized"
+    try:
+        value = json.loads(output)
+    except ValueError:
+        return "invalid-json"
+    if isinstance(value, dict) and value.get("continue") is False and "UUID" in str(value.get("systemMessage", "")):
+        return "expected-rejection"
+    return "unexpected-json"
+
+
 def check_fixture_hook_launcher(hook, workspace, env, progress):
     """Reproduce the installed launcher through CMD and Codex's PowerShell fallback."""
     command = fixture_hook_command(hook).removesuffix(STDERR_REDIRECT)
@@ -88,26 +111,28 @@ def check_fixture_hook_launcher(hook, workspace, env, progress):
     powershell = Path(system.anchor) / "Program Files" / "PowerShell" / "7" / "pwsh.exe"
     if not powershell.is_file():
         powershell = system / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    wrapper = "\nif ($?) { exit 0 }\nif ($LASTEXITCODE) { exit $LASTEXITCODE }\nexit 1"
+    shell_args = [powershell, "-NoProfile", "-NonInteractive", "-Command"]
     invocations = {
         "cmd": f'"{env["COMSPEC"]}" /D /S /C "{command}"',
-        "PowerShell": [powershell, "-NoProfile", "-NonInteractive", "-Command",
-                       command + "\nif ($?) { exit 0 }\nif ($LASTEXITCODE) { exit $LASTEXITCODE }\nexit 1"],
+        "PowerShell": [*shell_args, command + wrapper],
     }
     hook_env = {**env, "PLUGIN_ROOT": str(hook.parent.parent)}
     probe = b'{"hook_event_name":"UserPromptSubmit","prompt":"$claudexx:to-claude"}'
     for shell, invocation in invocations.items():
-        with tempfile.TemporaryFile() as output:
-            result = subprocess.run(invocation, cwd=workspace, env=hook_env, input=probe, stdout=output,
-                                    stderr=subprocess.STDOUT, timeout=10)
-            output.seek(0)
-            summary = output.read(2049)
-        details = summary.decode("utf-8", errors="replace").lower()
+        code, output, errors = run_launcher_probe(invocation, workspace, hook_env, probe)
+        details = errors.decode("utf-8", errors="replace").lower()
         causes = [label for text, label in HOOK_ERRORS.items() if text in details]
-        progress(f"Installed hook launcher {shell} exit: {result.returncode}, "
-                 f"classified result: {', '.join(causes) or 'none'}")
-        if result.returncode == 0 and len(summary) <= 2048:
-            verdict = json.loads(summary)
-            assert verdict.get("continue") is False and "UUID" in verdict.get("systemMessage", "")
+        progress(f"Installed hook launcher {shell} exit: {code}, JSON: {launcher_verdict(output)}, "
+                 f"stderr: {', '.join(causes) or ('unclassified' if errors else 'empty')}")
+
+    check_pipe = 'python.exe -I -B -c "import sys; print(sys.stdin.buffer.read().hex())"'
+    expected_input = {(probe + ending).hex().encode(): verdict for ending, verdict in
+                      ((b"", "exact"), (b"\n", "appended-newline"), (b"\r\n", "appended-newline"))}
+    for label, script in (("native standard input", check_pipe), ("explicit pipeline", "$input | " + check_pipe)):
+        code, output, errors = run_launcher_probe([*shell_args, script + wrapper], workspace, hook_env, probe)
+        verdict = expected_input.get(output.strip(), "missing-or-changed")
+        progress(f"PowerShell {label} exit: {code}, input: {verdict}, stderr: {bool(errors)}")
 
 
 def report_hook_failure(server, thread, workspace, expected_hook, progress):
