@@ -7,6 +7,7 @@ import os
 import select
 import socket
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -46,6 +47,7 @@ class WindowsEndpoint(unittest.TestCase):
 
     def test_socket_with_a_grant_to_everyone_is_rejected(self):
         with listener(self.endpoint):
+            self.assertEqual(transport.daemon_socket(self.home), self.endpoint)
             result = subprocess.run(["icacls", str(self.endpoint), "/grant", "*S-1-1-0:(R)"],
                                     check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10)
             self.assertEqual(result.returncode, 0)
@@ -80,4 +82,16 @@ class WindowsEndpoint(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    if len(sys.argv) > 1:
+        # The restricted child has no console handles. Publish only test results.
+        with Path(sys.argv.pop(1)).open("w", encoding="utf-8", buffering=1) as report:
+            forbidden = ("KEY", "TOKEN", "CREDENTIAL", "AUTH", "PARENT_ONLY")
+            if any(word in key.upper() for key in os.environ for word in forbidden):
+                report.write("The restricted fixture received unexpected environment names.\n")
+                raise SystemExit(1)
+            with peer.process_token(win.current_process()) as token:
+                if not peer.not_elevated(token):
+                    raise PermissionError("Expected the fixture to use the restricted runner token.")
+            unittest.main(testRunner=unittest.TextTestRunner(stream=report))
+    else:
+        unittest.main()
