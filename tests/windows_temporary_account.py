@@ -250,9 +250,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--codex", type=Path)
     parser.add_argument("--claude", type=Path)
+    parser.add_argument("--rounds", type=int, choices=range(11), default=0)
     arguments = parser.parse_args()
     if bool(arguments.codex) != bool(arguments.claude):
         parser.error("Provide both pinned official binaries or neither.")
+    if arguments.rounds and not arguments.codex:
+        parser.error("Round trips require both pinned official binaries.")
     binaries = []
     script = Path(__file__).with_name("windows_transport_probe.py")
     if arguments.codex:
@@ -264,7 +267,15 @@ if __name__ == "__main__":
     with temporary_account() as account, guest_directories(account[2]) as (root, env):
         with fixture.fixture_desktop(account[2]) as desktop:
             report = root / "result.txt"
-            code = run_on_desktop(account, script, [str(report), *map(str, binaries)], env, desktop, deadline_ms=180_000)
+            inputs = [str(report), *map(str, binaries)]
+            if arguments.rounds:
+                wheels = [fixture_root / "claudexx-windows-native" / name for name in ("pyte.whl", "wcwidth.whl")]
+                if any(not wheel.is_file() or wheel.resolve(strict=True) != wheel for wheel in wheels):
+                    parser.error("Round trips require the two staged fixture wheels.")
+                env["PYTHONPATH"] += os.pathsep + os.pathsep.join(map(str, wheels))
+                inputs += ["--rounds", str(arguments.rounds)]
+            deadline = 480_000 if arguments.rounds else 180_000
+            code = run_on_desktop(account, script, inputs, env, desktop, deadline_ms=deadline)
             if not report.is_file():
                 raise RuntimeError(f"The ordinary-user fixture did not report a result (exit 0x{code:08x}).")
             print(report.read_text(encoding="utf-8"), end="")

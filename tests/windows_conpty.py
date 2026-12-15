@@ -134,7 +134,8 @@ class PseudoTerminal:
         try:
             if _winapi.WaitForSingleObject(self.child, 0) != _winapi.WAIT_OBJECT_0:
                 _winapi.TerminateProcess(self.child, 1)
-                _winapi.WaitForSingleObject(self.child, 3000)
+                if _winapi.WaitForSingleObject(self.child, 3000) != _winapi.WAIT_OBJECT_0:
+                    raise TimeoutError("The disposable console process remained active.")
         finally:
             _winapi.CloseHandle(self.child)
             self.resources.close()

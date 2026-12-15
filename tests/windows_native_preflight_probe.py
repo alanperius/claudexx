@@ -64,7 +64,8 @@ class ForegroundPreflightTest(unittest.TestCase):
               patch.object(fixture.codexp, "codex_home", return_value=home),
               patch.object(fixture.subprocess, "Popen", return_value=process) as launch):
             with self.assertRaises(PermissionError):
-                fixture.verify_app_server("fixture-codex.exe", home, {"CODEX_HOME": str(home)}, home)
+                with fixture.foreground_app_server("fixture-codex.exe", home, {"CODEX_HOME": str(home)}, home):
+                    self.fail("unexpected App Server")
         launch.assert_called_once()
         process.terminate.assert_called_once()
         process.wait.assert_called_once_with(timeout=5)
@@ -79,7 +80,8 @@ class ForegroundPreflightTest(unittest.TestCase):
               patch.object(fixture.codexp.AppServer, "__exit__", return_value=False),
               patch.object(fixture.transport.windows_peer, "socket_peer_id", return_value=15)):
             with self.assertRaisesRegex(AssertionError, "Unexpected foreground"):
-                fixture.verify_app_server("fixture-codex.exe", home, {"CODEX_HOME": str(home)}, home)
+                with fixture.foreground_app_server("fixture-codex.exe", home, {"CODEX_HOME": str(home)}, home):
+                    self.fail("unexpected App Server")
         server.request.assert_not_called()
 
     def test_escalates_only_the_owned_child_with_bounded_waits(self):

@@ -1,6 +1,7 @@
 """Opt-in official Windows agent setup and App Server preflight, without inference."""
 
 import argparse
+from contextlib import contextmanager, ExitStack
 import hashlib
 import json
 import os
@@ -76,7 +77,7 @@ def console_probe(root, env):
         wait(b"PTY ECHO:" + marker.encode())
 
 
-def preflight(codex_binary, claude_binary, work, progress):
+def preflight(codex_binary, claude_binary, work, progress, *, rounds=0):
     profile = work / "claude synthetic"
     workspace = work / "workspace résumé"
     python = work / "python"
@@ -88,26 +89,42 @@ def preflight(codex_binary, claude_binary, work, progress):
     updater = codex_root / "app-server-daemon"
     updater.mkdir()
     (updater / "settings.json").write_text(json.dumps({"updater": {"autoUpdateEnabled": False}}), encoding="utf-8")
-    with socket.socket() as guard:
-        guard.bind(("127.0.0.1", 0))
-        port = guard.getsockname()[1]
+    with ExitStack() as stack:
+        if rounds:
+            from native_fixture_providers import loopback_pair
+            from windows_native_roundtrip import start_round_trips
+
+            anthropic, openai = stack.enter_context(loopback_pair())
+            anthropic_port, openai_port = anthropic.server_port, openai.server_port
+        else:
+            guard = stack.enter_context(socket.socket())
+            guard.bind(("127.0.0.1", 0))
+            anthropic_port = openai_port = guard.getsockname()[1]
         (codex_root / "config.toml").write_text(f'''model = "fixture"
 model_provider = "fixture"
+model_context_window = 32768
 cli_auth_credentials_store = "file"
+default_permissions = ":workspace"
+approval_policy = "on-request"
 [analytics]
 enabled = false
 [feedback]
 enabled = false
 [model_providers.fixture]
 name = "Fixture"
-base_url = "http://127.0.0.1:{port}/v1"
+base_url = "http://127.0.0.1:{openai_port}/v1"
 wire_api = "responses"
 requires_openai_auth = false
 supports_websockets = false
+[projects.{json.dumps(str(workspace), ensure_ascii=False)}]
+trust_level = "trusted"
 ''', encoding="utf-8")
         env = {**os.environ, "CLAUDE_CONFIG_DIR": str(profile), "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
                "DISABLE_AUTOUPDATER": "1", "CODEXP_HOME": str(work / "bridge"), "CODEXP_WORKSPACE": str(workspace),
-               "GIT_ALLOW_PROTOCOL": "file", "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{port}"}
+               "GIT_ALLOW_PROTOCOL": "file", "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{anthropic_port}"}
+        if rounds:
+            env.update(ANTHROPIC_API_KEY="fixture-not-a-credential", CLAUDE_CODE_DISABLE_THINKING="1",
+                       TERM="xterm-256color")
         progress("Preparing the disposable Python interpreter")
         run([sys.executable, "-I", "-m", "venv", "--without-pip", str(python)], workspace, env)
         scripts = python / "Scripts"
@@ -132,12 +149,17 @@ supports_websockets = false
         claude_cache = profile / "plugins" / "cache" / "claudexx-marketplace" / "claudexx" / version
         codex_cache = codex_root / "plugins" / "cache" / "claudexx-local" / "claudexx" / version
         progress("Checking both installed plugin packages")
-        assert assert_package(claude_cache) == assert_package(codex_cache)
+        digest = assert_package(claude_cache)
+        assert digest == assert_package(codex_cache)
         progress("Checking the official foreground App Server on its protected control socket")
-        verify_app_server(codex_binary, workspace, env, codex_root)
+        with foreground_app_server(codex_binary, workspace, env, codex_root) as server:
+            if rounds:
+                start_round_trips(claude_binary, codex_binary, work, workspace, env, server,
+                                  anthropic, openai, rounds, progress)
         return {"codex": codex_version, "claude": claude_version, "plugin_packages": version,
-                "package_digest": assert_package(claude_cache), "conpty": True, "foreground_app_server": True,
-                "submitted_model_prompts": 0}
+                "package_digest": digest, "conpty": True, "foreground_app_server": True,
+                "verified_round_trips": rounds, "codex_loopback_requests": len(openai.received) if rounds else 0,
+                "claude_loopback_requests": len(anthropic.captured) if rounds else 0}
 
 
 def stop_foreground(process):
@@ -151,7 +173,8 @@ def stop_foreground(process):
         process.wait(timeout=5)
 
 
-def verify_app_server(binary, workspace, env, home):
+@contextmanager
+def foreground_app_server(binary, workspace, env, home):
     # The hosted account runs in a Job Object without breakaway. A foreground
     # server tests native transport without attempting to detach a managed daemon.
     process = subprocess.Popen([binary, "app-server", "--listen", "unix://"], cwd=workspace, env=env,
@@ -178,6 +201,7 @@ def verify_app_server(binary, workspace, env, home):
             assert server.web_socket, "App Server did not use the protected Windows transport."
             assert transport.windows_peer.socket_peer_id(server.web_socket.socket) == process.pid, "Unexpected foreground App Server PID."
             assert isinstance(server.request("thread/loaded/list", {}).get("data"), list)
+            yield server
     except BaseException as exc:
         try:
             stop_foreground(process)
@@ -217,12 +241,15 @@ def main():
     parser.add_argument("report", type=Path)
     parser.add_argument("codex", type=Path)
     parser.add_argument("claude", type=Path)
+    parser.add_argument("--rounds", type=int, choices=range(11), default=0)
     args = parser.parse_args()
     home = disposable_codex_home(args.report)
     with args.report.open("x", encoding="utf-8", buffering=1) as report:
         try:
             result = preflight(args.codex.resolve(strict=True), args.claude.resolve(strict=True), home.parent,
-                               lambda stage: print(stage, file=report, flush=True))
+                               lambda stage: print(stage, file=report, flush=True), rounds=args.rounds)
+            if args.rounds:
+                shutil.rmtree(home.parent / "bridge")
             # Only the disposable account can enter the server's private control
             # directory. Leave it to runner teardown if preflight did not finish.
             shutil.rmtree(home)

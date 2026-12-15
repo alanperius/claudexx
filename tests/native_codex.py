@@ -2,7 +2,7 @@
 
 import errno
 import fcntl
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import ThreadingHTTPServer
 import json
 import os
 import pty
@@ -22,45 +22,8 @@ import time
 import uuid
 
 from codexp_cli import bridge, codexp, platform_paths
+from native_fixture_providers import FixtureProvider
 from test_overnight import row, line
-
-
-class FixtureProvider(BaseHTTPRequestHandler):
-    def log_message(self, *_):
-        pass
-
-    def do_POST(self):
-        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        self.server.received.append(body)
-        hold_request = getattr(self.server, "hold_request", None)
-        if hold_request and "Synthetic in-flight turn 88." in json.dumps(body):
-            self.server.request_held.set()
-            hold_request.wait(timeout=15)
-        ix = len(self.server.received)
-        request_id = f"synthetic-response-{ix}"
-        item = {"id": f"msg_synthetic_{ix}", "type": "message", "role": "assistant", "status": "completed",
-                "content": [{"type": "output_text", "text": "Fixture native runner verified the test response.",
-                             "annotations": []}]}
-        response = {"id": request_id, "object": "response", "model": "fixture",
-                    "status": "completed", "output": [item],
-                    "usage": {"input_tokens": 300, "output_tokens": 12, "total_tokens": 312,
-                              "input_tokens_details": {"cached_tokens": 0},
-                              "output_tokens_details": {"reasoning_tokens": 0}}}
-        packets = [
-            {"type": "response.created", "response": dict(response, status="in_progress", output=[])},
-            {"type": "response.output_item.added", "output_index": 0,
-             "item": dict(item, status="in_progress", content=[])},
-            {"type": "response.output_text.delta", "output_index": 0, "content_index": 0,
-             "item_id": item["id"], "delta": item["content"][0]["text"]},
-            {"type": "response.output_item.done", "output_index": 0, "item": item},
-            {"type": "response.completed", "response": response},
-        ]
-        data = "".join(f"data: {json.dumps(packet)}\n\n" for packet in packets).encode()
-        self.send_response(200)
-        self.send_header("Content-Type", "text/event-stream")
-        self.send_header("Content-Length", str(len(data)))
-        self.end_headers()
-        self.wfile.write(data)
 
 
 def native_environment(root, binary, port):

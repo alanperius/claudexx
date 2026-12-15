@@ -7,6 +7,8 @@ on:
       - '.github/workflows/native-linux.yml'
       - 'tests/native_codex*.py'
       - 'tests/native_agent_pair.py'
+      - 'tests/native_console_fixture.py'
+      - 'tests/native_fixture_providers.py'
   push:
     branches: [main]
     paths:
@@ -14,6 +16,8 @@ on:
       - '.github/workflows/native-linux.yml'
       - 'tests/native_codex*.py'
       - 'tests/native_agent_pair.py'
+      - 'tests/native_console_fixture.py'
+      - 'tests/native_fixture_providers.py'
   workflow_dispatch:
 
 permissions:
