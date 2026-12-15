@@ -36,6 +36,51 @@ replay check, excluding initial collection, conversion, and model inference.
 Dividing bytes by three gives a rough estimate of 793–2,718 avoided
 duplicate tokens per prompt in these examples.
 
+### Release-candidate reliability
+
+The Claude 2.1.347 loopback tests exercised an authentication error, a rate
+limit, a connection reset and an authentication error after a successful
+tool round. A native Ctrl+C test stopped a response after the provider had
+already received the context. The matched failure recorded one deferred
+notice. The next ordinary prompt skipped the attempted context, and
+`/to-claude --retry` requeued it. A separate process-kill test stopped the
+hook after the attempt was written and before output reached the host.
+The attempt stayed unconfirmed, a newer update could still be offered,
+and explicit recovery kept both records.
+
+The following disposable fixture added one roughly 1 KiB Codex record per
+return without acknowledging the receipts. Disk values total the logical
+bytes of the retained return files. The earlier snapshot kept each cumulative
+receipt, while the release candidate stored superseded records as deltas.
+
+| Returns | Pending packet | Retained before | Retained after |
+| ---: | ---: | ---: | ---: |
+| 10 | 11,660 B | 65,642 B | 37,785 B |
+| 50 | 57,020 B | 1,461,922 B | 191,145 B |
+| 100 | 113,722 B | 5,758,774 B | 382,850 B |
+| 500 | 568,122 B | 142,354,774 B | 1,919,250 B |
+
+At 500 returns the last-ten preparation median was about 22 ms before and
+40–45 ms after. Peak process RSS was 95 MB before and 96–110 MB in
+candidate runs, including fixture data. The fixture
+pages one turn per RPC and excludes transport latency. Both versions
+checked 125,750 pages cumulatively because they verify the still-unconfirmed
+prefix from the last acknowledged turn. The pending packet used for retry
+loaded in about 2 ms. The independent QA run reconstructed and verified
+a retired receipt with 497 records in about 16 ms. Requeuing and attaching a retry took about 8 ms and
+offered a 7,971-byte preview drawn from 500 available records. Older receipt
+IDs resolved to their original checksums after retiring redundant copies.
+
+The release candidate also passed an authenticated cycle with both plugins
+on beta.4 and a fresh fictional conversation in each agent. After reviewing
+the hook trust prompt in the disposable Codex installation, the test reused
+the synthetic Claude seed and kept both tabs open for marker retrieval,
+Push, Pull and the final Claude-to-Codex update. The two ordinary Claude
+replies contained their expected markers without receipt acknowledgements.
+Explicit retry recovered both markers, followed by local acknowledgement.
+The test used four Haiku 5.5 Low turns. Raw request inspection remained
+limited to the local-provider tests.
+
 ## 0.3.0-beta.2
 
 The authenticated acceptance used a session-local, instrumented Claude beta.2

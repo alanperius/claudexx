@@ -24,7 +24,11 @@ Wait for the Codex turn to finish. For Push, confirm **Ready for your next messa
 
 An interruption, authentication error, quota error or ordinary reply can leave an attempted return unconfirmed. New records can still be transferred. Claudexx keeps the full pending receipt and skips previously attempted records on ordinary prompts. If a concurrent update changed the selection, finish the transfer and try again.
 
+If Claude reports a failure or interruption for that attempt, Claudexx shows a recovery notice on the next ordinary prompt. After an abrupt exit, use `codexp status` in the same profile to inspect unconfirmed returns.
+
 Run `/to-claude --retry` in the linked Claude tab to requeue the full pending preview for the next ordinary prompt. If you need to inspect or confirm it explicitly, use `/to-claude --show-receipt`, then submit the displayed recovery prompt in the linked Claude conversation. On hosts that report the same prompt ID at submission and completion, the recovery prompt can confirm the preview with a fresh challenge. To verify and acknowledge it locally, use the packaged CLI with `codexp return-history <Claude UUID> <receipt UUID> --ack` in the linked profile. Acknowledge only after verifying the evidence you want to confirm. Closing Codex is only needed if a legacy standalone wrapper is holding the binding.
+
+After rollback to an older plugin, use the beta.4 helper from an archived receipt’s **Full evidence** command to read that receipt. The active receipt remains available in the older JSON format.
 
 ## The App Server lost an injection acknowledgement
 

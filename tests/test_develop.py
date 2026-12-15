@@ -102,7 +102,7 @@ class DevelopTest(unittest.TestCase):
               contextlib.redirect_stdout(io.StringIO()) as output):
             if pull:
                 self.assertEqual(c.mod_return(self.profile), 0)
-            elif event in ("Stop", "StopFailure"):
+            elif event in ("Stop", "StopFailure", "Interrupt"):
                 self.assertEqual(c.confirm_return(self.profile, plugin=True), 0)
             else:
                 self.assertEqual(c.receive_return(self.profile, plugin_launcher="fixture"), 0)
@@ -146,12 +146,12 @@ class DevelopTest(unittest.TestCase):
                 state = json.loads(self.state_path.read_bytes())
                 self.assertNotIn("return_checkpoint", state)
                 self.assertEqual(state["return_pending"]["receipt"], receipt)
-                self.assertEqual(self.return_event(), {"systemMessage": c.RETURN_UNCERTAIN})
+                self.assertEqual(self.return_event(), {"systemMessage": c.RETURN_INTERRUPTED})
                 with patch.object(bridge, "packet", side_effect=AssertionError("reopened an unchanged receipt")):
                     self.assertIsNone(self.return_event(prompt_id=str(uuid.uuid4())))
                 self.assertTrue(self.return_event(pull=True, command_args="--retry")["current_session"])
                 self.assertEqual(self.return_event()["hookSpecificOutput"]["additionalContext"].count(marker), 1)
-                self.assertEqual(self.return_event(), {"systemMessage": c.RETURN_UNCERTAIN})
+                self.assertIsNone(self.return_event())
                 self.assertIn("return_pending", json.loads(self.state_path.read_bytes()))
 
     def test_explicit_recovery_requires_main_prompt_and_fresh_challenge(self):
@@ -178,13 +178,12 @@ class DevelopTest(unittest.TestCase):
         with self.return_fixture([native_turn("first", message("item", "userMessage", marker))]):
             receipt = c.prepare_return(self.tid, None, hook_turn="push", source_id=self.sid)["receipt_id"]
             with patch.object(c, "print", side_effect=BrokenPipeError, create=True):
-                with self.assertRaises(BrokenPipeError):
-                    self.return_event()
+                self.return_event(prompt_id=str(uuid.uuid4()))
             state = json.loads(self.state_path.read_bytes())
             self.assertEqual(state["return_attempt"]["receipt"], receipt)
             self.assertNotIn("return_checkpoint", state)
             self.assertIsNone(self.return_event("SessionStart", source="resume"))
-            self.assertEqual(self.return_event(), {"systemMessage": c.RETURN_UNCERTAIN})
+            self.assertEqual(self.return_event(), {"systemMessage": c.RETURN_INTERRUPTED})
             self.assertEqual(bridge.pending_packet(self.directory, state)["records"][0]["text"], marker)
             self.acknowledge(receipt)
 
@@ -200,6 +199,67 @@ class DevelopTest(unittest.TestCase):
             self.assertEqual(result["decision"], "block")
             self.assertNotIn("hookSpecificOutput", result)
             self.assertEqual(self.state_path.read_bytes(), before)
+
+    def test_interruption_reports_once_without_rearming_after_new_update(self):
+        marker_a, marker_b = (uuid.uuid4().hex for _ in range(2))
+        with self.return_fixture([native_turn("a", message("item-a", "userMessage", marker_a))]) as server:
+            receipt = c.prepare_return(self.tid, None, hook_turn="push-a", source_id=self.sid)["receipt_id"]
+            prompt = str(uuid.uuid4())
+            self.return_event(prompt_id=prompt)
+            self.return_event("Interrupt", prompt_id=str(uuid.uuid4()), source="user", reason="stop")
+            self.return_event("StopFailure", prompt_id=prompt, agent_id="subagent", error="authentication_failed")
+            self.assertIsNone(self.return_event())
+            self.return_event("Interrupt", prompt_id=prompt, source="user", reason="stop")
+            state = json.loads(self.state_path.read_bytes())
+            self.assertEqual(state["return_failure"]["receipt"], receipt)
+            self.assertNotIn("return_retry", state)
+            server.turns.append(native_turn("b", message("item-b", "userMessage", marker_b)))
+            c.prepare_return(self.tid, None, hook_turn="push-b", source_id=self.sid)
+            result = self.return_event(prompt_id=str(uuid.uuid4()))
+            self.assertEqual(result["systemMessage"], c.RETURN_INTERRUPTED)
+            context = result["hookSpecificOutput"]["additionalContext"]
+            self.assertNotIn(marker_a, context)
+            self.assertIn(marker_b, context)
+            self.return_event("StopFailure", prompt_id=prompt, error="rate_limit")
+            self.assertIsNone(self.return_event())
+            self.return_event(pull=True, command_args="--retry")
+            recovery = self.return_event()["hookSpecificOutput"]["additionalContext"]
+            self.assertIn(marker_a, recovery)
+            self.assertIn(marker_b, recovery)
+            self.assertIsNone(self.return_event())
+
+    def test_return_archive_keeps_old_ids_and_a_backward_compatible_active_receipt(self):
+        evidence, receipts = [], []
+        with self.return_fixture():
+            state = json.loads(self.state_path.read_bytes())
+            for index in range(12):
+                evidence.append({"kind": "userMessage", "text": uuid.uuid4().hex})
+                value = bridge.prepare(self.directory, state, self.state_path, evidence,
+                                       ({"id": str(index), "digest": "fixture"}, []), [], push=True)
+                self.return_event(prompt_id=str(uuid.uuid4()))
+                state = json.loads(self.state_path.read_bytes())
+                receipts.append((value["receipt"], value["checksum"]))
+            files = list(self.directory.glob("*.return.json"))
+            self.assertLessEqual(len(files), 3)
+            legacy = json.loads(bridge.packet_path(self.directory, receipts[-1][0]).read_bytes())
+            self.assertEqual(legacy["records"], evidence)
+            for index, (receipt, checksum) in enumerate(receipts):
+                historical = bridge.packet(self.directory, self.sid, receipt)
+                self.assertEqual(historical["records"], evidence[:index + 1])
+                self.assertEqual(historical["checksum"], checksum)
+            self.assertNotIn("return_checkpoint", state)
+
+    def test_return_archive_keeps_redundant_copy_if_delta_is_incomplete(self):
+        state = self.state.copy()
+        evidence = [{"kind": "userMessage", "text": uuid.uuid4().hex}]
+        first = bridge.prepare(self.directory, state, self.state_path, evidence, (None, []), [], push=True)
+        retained = bridge.packet_path(self.directory, first["receipt"])
+        h.atomic_json(bridge.delta_path(self.directory, first["receipt"]),
+                      {"packet": {"checksum": "bad"}, "count": 1})
+        next_evidence = evidence + [{"kind": "userMessage", "text": uuid.uuid4().hex}]
+        bridge.prepare(self.directory, state, self.state_path, next_evidence, (None, []), [], push=True)
+        self.assertTrue(retained.is_file())
+        self.assertEqual(bridge.packet(self.directory, self.sid, first["receipt"]), first)
 
     def test_push_rolls_up_two_updates_and_arms_the_same_receipt_atomically(self):
         first, second = uuid.uuid4().hex, uuid.uuid4().hex
@@ -245,7 +305,7 @@ class DevelopTest(unittest.TestCase):
             self.assertNotIn("return_checkpoint", json.loads(self.state_path.read_bytes()))
             self.return_event("StopFailure", last_assistant_message="Quota exceeded.")
             self.return_event("Stop", last_assistant_message="Authentication interrupted.")
-            self.assertEqual(self.return_event(), {"systemMessage": c.RETURN_UNCERTAIN})
+            self.assertIsNone(self.return_event())
             self.return_event("Stop", last_assistant_message=bridge.review_marker(latest["receipt_id"]))
             self.assertIn("return_pending", json.loads(self.state_path.read_bytes()))
             self.acknowledge(latest["receipt_id"])
@@ -468,7 +528,7 @@ class DevelopTest(unittest.TestCase):
         self.assertIn("new fixture decision", submit()["hookSpecificOutput"]["additionalContext"])
         self.assertIn("return_pending", json.loads(self.state_path.read_text()))
         failed = dict(payload, hook_event_name="StopFailure", last_assistant_message="simulated quota error")
-        with patch.object(c.sys, "stdin", io.StringIO(json.dumps(failed))):
+        with patch.object(c, "configure"), patch.object(c.sys, "stdin", io.StringIO(json.dumps(failed))):
             self.assertEqual(c.confirm_return(self.profile), 0)
         self.assertIsNone(submit())
         payload["prompt_id"] = str(uuid.uuid4())
@@ -563,7 +623,7 @@ class DevelopTest(unittest.TestCase):
         h.atomic_json(self.state_path, previous)
         stop = lambda: c.confirm_return(self.profile, plugin=True)
         call(stop, hook_event_name="StopFailure", last_assistant_message="fixture quota error")
-        self.assertEqual(call(submit), {"systemMessage": c.RETURN_UNCERTAIN})
+        self.assertIsNone(call(submit))
         call(stop, hook_event_name="Stop", last_assistant_message=bridge.review_marker(str(uuid.uuid4())))
         self.assertIn("return_pending", json.loads(self.state_path.read_text()))
         self.acknowledge(packet["receipt"])

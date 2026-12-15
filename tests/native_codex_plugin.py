@@ -228,8 +228,7 @@ def round_trip(root, env, cwd, binary, provider, baseline):
         assert len(provider.received) == after_codex
         # A resumed tab preserves the receipt without replaying what was already offered.
         assert not claude_hook("_plugin-return-hook", hook_event_name="SessionStart", source="resume")
-        notice = claude_hook("_plugin-return-hook", hook_event_name="UserPromptSubmit", prompt="What changed?")[-1]
-        assert "unconfirmed" in notice["systemMessage"] and "hookSpecificOutput" not in notice
+        assert not claude_hook("_plugin-return-hook", hook_event_name="UserPromptSubmit", prompt="What changed?")
         assert origin_marker not in evidence and delta_marker not in evidence
         assert "[codexp:return-review]" not in evidence
         assert not claude_hook("_plugin-return-hook", hook_event_name="UserPromptSubmit", prompt="What changed?")

@@ -816,7 +816,7 @@ def return_packet(thread_id, command, *, codex_command=None, lock_wait=0, copy=F
     return 0
 
 
-RETURN_UNCERTAIN = "Claudexx: earlier Codex updates are still unconfirmed. Use /to-claude --retry if you need to resend them."
+RETURN_INTERRUPTED = "Claudexx: the previous turn stopped. The update may not have reached Claude. Run /to-claude --retry to recover it."
 
 
 def mod_return(profile):
@@ -888,6 +888,7 @@ def arm_return(path, sid, thread, args, *, current, expected_receipt=None, refre
     h.atomic_json(path, state)
     return {"record_count": len(packet["records"]) - skipped, "current_session": current,
             "delivery_uncertain": skipped > 0,
+            "delivery_interrupted": bool(state.get("return_failure")) and not args.retry,
             "command": shlex.join([alias, "--resume", sid]) if alias else None,
             "copy_return": args.copy_return or state.get("copy_return", False),
             **({"receipt": bridge.prompt(sid, receipt)} if args.show_receipt else {})}
@@ -910,11 +911,17 @@ def current_hook_binding(payload, profile, *, plugin=False):
     return sid, directory
 
 
-def notice_return_once(path, state, receipt):
-    if state.get("return_notice") != receipt:
-        state["return_notice"] = receipt
+def pending_failure_notice(state):
+    failure = state.get("return_failure")
+    if failure and not failure.get("notified"):
+        failure["notified"] = True
+        return RETURN_INTERRUPTED
+
+
+def report_return_failure(path, state):
+    if notice := pending_failure_notice(state):
         h.atomic_json(path, state)
-        print(json.dumps({"systemMessage": RETURN_UNCERTAIN}))
+        print(json.dumps({"systemMessage": notice}))
 
 
 def receive_return(profile, *, plugin_launcher=None):
@@ -954,6 +961,7 @@ def receive_return(profile, *, plugin_launcher=None):
             receipt = h.session_id(selected_receipt)
         with h.locked(directory, wait=1):
             state = load_binding(path, sid, None)
+            live = bridge.live_receipts(state)
             checkpoint = state.get("return_checkpoint", {}).get("last_receipt")
             pending = state.get("return_pending") or {}
             if selection:
@@ -981,15 +989,18 @@ def receive_return(profile, *, plugin_launcher=None):
             if (selection and not retry and attempt.get("receipt") == receipt and attempt.get("after") == checkpoint
                     and attempt.get("checksum") == pending.get("checksum", attempt.get("checksum"))
                     and attempt.get("digest") and attempt["digest"] == pending.get("digest")):
-                notice_return_once(path, state, receipt)
+                report_return_failure(path, state)
                 return 0
             value = bridge.pending_packet(directory, state)
             skipped = bridge.attempted_prefix(directory, state, value) if selection and not retry else 0
             if skipped == len(value["records"]):
-                notice_return_once(path, state, receipt)
+                report_return_failure(path, state)
                 return 0
             overview = value | {"records": value["records"][skipped:]}
-            context = bridge.render(overview, initial=True, launcher=state.get("history_launcher") or plugin_launcher,
+            launcher = state.get("history_launcher") or plugin_launcher
+            if isinstance(plugin_launcher, Path):
+                launcher = runtime.lookup_launcher(plugin_launcher, platform_paths.private_state())
+            context = bridge.render(overview, initial=True, launcher=launcher,
                                     record_offset=skipped)
             title = picker.safe_title(payload.get("session_title"))
             if title:
@@ -1006,13 +1017,19 @@ def receive_return(profile, *, plugin_launcher=None):
                                 f"first line: {bridge.review_marker(receipt)} {challenge}")
             state["return_served"] = receipt
             bridge.note_attempt(state, value, prompt_id)
-            if skipped:
-                state["return_notice"] = receipt
-            h.atomic_json(path, state)
+            if retry or not selection:
+                state.pop("return_failure", None)
+            notice = pending_failure_notice(state)
+            bridge.publish_return(directory, path, state, live)
             result = {"hookSpecificOutput": {"hookEventName": event, "additionalContext": context}}
-            if skipped:
-                result["systemMessage"] = RETURN_UNCERTAIN
-            print(json.dumps(result))
+            if notice:
+                result["systemMessage"] = notice
+            try:
+                print(json.dumps(result), flush=True)
+            except BrokenPipeError:
+                if prompt_id:
+                    state["return_failure"] = {"prompt": prompt_id, "receipt": receipt, "event": "hook_output"}
+                    h.atomic_json(path, state)
     except (OSError, ValueError, TypeError, KeyError, AttributeError, h.TransferError):
         if not selection or (selection == "next_prompt_receipt" and selected_receipt):
             print(json.dumps({"decision": "block", "reason":
@@ -1023,10 +1040,25 @@ def receive_return(profile, *, plugin_launcher=None):
 
 
 def confirm_return(profile, *, plugin=False):
-    # A quota error or interruption is not a successful Stop with a receipt.
     try:
         payload = json.load(sys.stdin)
-        if payload.get("hook_event_name") != "Stop" or payload.get("stop_hook_active") or payload.get("agent_id"):
+        event = payload.get("hook_event_name")
+        if payload.get("agent_id"):
+            return 0
+        if event in {"StopFailure", "Interrupt"}:
+            if not (prompt := h.identifier(payload.get("prompt_id"))):
+                return 0
+            sid, directory = current_hook_binding(payload, profile, plugin=plugin)
+            path = directory / "binding.json"
+            with h.locked(directory, wait=1):
+                state = load_binding(path, sid, None)
+                attempt = state.get("return_attempt") or {}
+                if (state.get("return_pending") and attempt.get("prompt") == prompt
+                        and (state.get("return_failure") or {}).get("prompt") != prompt):
+                    state["return_failure"] = {"prompt": prompt, "receipt": attempt["receipt"], "event": event}
+                    h.atomic_json(path, state)
+            return 0
+        if event != "Stop" or payload.get("stop_hook_active"):
             return 0
         receipt = bridge.reviewed_receipt(payload.get("last_assistant_message"))
         if receipt is None:

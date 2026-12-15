@@ -23,6 +23,10 @@ file remains. Native Claude Code and Codex sessions, including context already
 attached to them, have their own storage and retention. Removing a local bridge
 copy does not remove copies in the agent or model provider.
 
+New superseded return receipts may be stored as private, checksummed JSON
+deltas. The beta.4 lookup helper resolves the original receipt IDs. Keep the
+delta files when backing up the Claudexx state.
+
 New standalone installs record the managed hooks and how to undo them.
 Upgrade backups can retain prior package and installation metadata. Older
 standalone installs may have a full settings backup in the private state.

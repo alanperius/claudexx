@@ -112,7 +112,11 @@ def describe(sid, profile, root, allowed_workspace, *, metadata=None, info=None)
             entry["pending"].append("forward confirmation")
         if bound.get("return_pending"):
             attempted = bound.get("return_attempt") or bound.get("return_served")
-            entry["pending"].append("Claude delivery unconfirmed" if attempted else "Claude update queued")
+            failure = bound.get("return_failure")
+            if failure:
+                entry["pending"].append("Claude turn stopped; use /to-claude --retry")
+            else:
+                entry["pending"].append("Claude delivery unconfirmed" if attempted else "Claude update queued")
         if entry["state"] == "linked; source grew":
             entry["pending"].append("source grew; eligibility unchecked")
     except FileNotFoundError:

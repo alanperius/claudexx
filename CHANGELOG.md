@@ -5,6 +5,8 @@
 - Offer new return evidence once by default. Keep uncertain receipts in the private archive and offer only subsequent records on later transfers.
 - Keep ordinary Claude responses free of receipt instructions. Explicit receipt recovery checks a fresh challenge and the originating prompt. `/to-claude --retry` requests a new local delivery attempt.
 - Show queued and unconfirmed return states separately. Keep forward App Server acknowledgements and uncertain-injection recovery.
+- Report a correlated Claude error or interruption once and preserve explicit retry. Keep ordinary replies quiet while evidence remains unconfirmed.
+- Store historical return receipts as verified deltas. Preserve the full JSON for active receipts and retain historical lookup through the beta.4 helper.
 
 ## 0.3.0-beta.3
 

@@ -183,7 +183,10 @@ class MarketplaceTest(unittest.TestCase):
         self.assertEqual(wrong_scope["decision"], "block")
         context = self.event_result("_plugin-return-hook", submitted)["hookSpecificOutput"]["additionalContext"]
         self.assertIn("fictitious decision", context)
-        self.assertIn(shlex.quote(str(self.launcher)) + " return-history", context)
+        helper = shlex.split(next(line.removeprefix("Full evidence: ") for line in context.splitlines()
+                                  if line.startswith("Full evidence: ")))[0]
+        self.assertTrue(Path(helper).is_relative_to(Path(self.env["CODEXP_HOME"]) / "lookup"))
+        self.assertEqual(Path(helper).read_bytes(), self.launcher.read_bytes())
         response = context.rsplit(": ", 1)[-1]
         self.assertTrue(response.startswith(bridge.review_marker(packet["receipt"]) + " "))
         completion = self.event | {"hook_event_name": "Stop",
