@@ -8,6 +8,7 @@ import shlex
 import shutil
 import stat
 import sys
+import time
 
 
 def user_id():
@@ -21,6 +22,23 @@ def try_exclusive_lock(descriptor):
     import fcntl
 
     fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def acquire_lock(try_lock, *, wait, on_wait=None):
+    deadline = time.monotonic() + wait
+    waiting = False
+    while True:
+        try:
+            try_lock()
+            return
+        except BlockingIOError:
+            if not waiting and on_wait:
+                on_wait()
+                waiting = True
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise
+            time.sleep(min(0.10, remaining))
 
 
 def peak_process_rss():

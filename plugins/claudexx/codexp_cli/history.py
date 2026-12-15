@@ -16,7 +16,7 @@ import time
 from typing import NamedTuple
 import uuid
 
-from .platform_paths import authorized_path, default_state, try_exclusive_lock, user_id
+from .platform_paths import acquire_lock, authorized_path, default_state, try_exclusive_lock, user_id
 from .provenance import is_bridge_text, is_lookup_command
 
 if sys.platform == "win32":
@@ -92,36 +92,19 @@ def atomic_json(path, value):
 
 
 @contextlib.contextmanager
-def exclusive_transfer_lock(path):
-    if win:
-        with win.locked_file(path):
-            yield
-        return
-    flags = os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW
-    with os.fdopen(os.open(path, flags, 0o600), "r+") as lock:
-        private(path)
-        try_exclusive_lock(lock)
-        yield
-
-
-@contextlib.contextmanager
 def locked(directory, *, wait=0, on_wait=None):
     path = directory / "lock"
-    deadline = time.monotonic() + wait
-    waiting = False
     with contextlib.ExitStack() as stack:
-        while True:
-            try:
-                stack.enter_context(exclusive_transfer_lock(path))
-                break
-            except BlockingIOError as exc:
-                if not waiting and on_wait:
-                    on_wait()
-                    waiting = True
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    raise TransferError("This transfer or its linked Codex session is still in use.") from exc
-                time.sleep(min(0.10, remaining))
+        try:
+            if win:
+                stack.enter_context(win.locked_file(path, wait=wait, on_wait=on_wait))
+            else:
+                flags = os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW
+                lock = stack.enter_context(os.fdopen(os.open(path, flags, 0o600), "r+"))
+                private(path)
+                acquire_lock(lambda: try_exclusive_lock(lock), wait=wait, on_wait=on_wait)
+        except BlockingIOError as exc:
+            raise TransferError("This transfer or its linked Codex session is still in use.") from exc
         yield
 
 

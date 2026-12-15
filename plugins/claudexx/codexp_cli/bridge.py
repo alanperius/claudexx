@@ -291,9 +291,16 @@ def publish_return(directory, path, state, previous, *, compact=False):
                 continue
             archived = archived_packet(directory, state["uuid"], receipt)
             materialized = packet_path(directory, receipt)
-            if (materialized.stat().st_nlink == 1
-                    and verified_packet(json.loads(materialized.read_text(encoding="utf-8")),
-                                        state["uuid"], receipt)["checksum"] == archived["checksum"]):
+            if h.win:
+                with (h.win.private_root(directory),
+                      h.win.opened(materialized, publish=True) as (handle, _),
+                      h.win.binary_stream(handle) as stream):
+                    h.win.require_private(handle)
+                    if verified_packet(json.load(stream), state["uuid"], receipt)["checksum"] == archived["checksum"]:
+                        h.win.mark_for_deletion(handle)
+            elif (materialized.stat().st_nlink == 1
+                  and verified_packet(json.loads(materialized.read_text(encoding="utf-8")),
+                                      state["uuid"], receipt)["checksum"] == archived["checksum"]):
                 materialized.unlink()
                 h.sync_dir(directory)
         except (OSError, KeyError, TypeError, ValueError, AttributeError, h.TransferError):

@@ -1,9 +1,12 @@
 """Exercise the shared archive code with synthetic profiles on Windows NTFS."""
 
+from contextlib import redirect_stdout
+import io
 import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 from uuid import uuid4
 
 from codexp_cli import history, storage, windows_files as win
@@ -58,6 +61,29 @@ class NativeWindowsArchive(unittest.TestCase):
             history.ingest(self.source, self.archive, self.session, self.profile)
         self.assertEqual(self.read_rows(), ["fictional marker one", "fictional marker two"])
         self.assertFalse(list(self.directory.glob(".archive-*")))
+
+
+    def test_cleanup_preview_preserves_orphans_without_a_confirmation_token(self):
+        root = history.private_dir(self.directory / "State")
+        self.directory = history.private_dir(history.private_dir(root / "sessions") / self.session)
+        self.archive = self.directory / "history.sqlite3"
+        self.append("fictional archive eligible only for preview")
+        with history.locked(self.directory):
+            history.ingest(self.source, self.archive, self.session, self.profile)
+        with patch.object(history, "ROOT", root), patch.object(history, "PROFILE", self.profile):
+            self.assertEqual(storage.plan(self.session, None), ([], [self.session]))
+            before = self.archive.read_bytes()
+            self.source.unlink()
+            output = io.StringIO()
+            with redirect_stdout(output):
+                self.assertEqual(storage.cleanup(["--session", self.session, "--preview"]), 0)
+            self.assertIn(self.session, output.getvalue())
+            self.assertIn("preview-only", output.getvalue())
+            self.assertNotIn("Confirmation token", output.getvalue())
+            with self.assertRaisesRegex(history.TransferError, "preview-only"):
+                storage.cleanup(["--session", self.session, "--confirm", "previously-generated-token"])
+            self.assertEqual(self.archive.read_bytes(), before)
+            self.assertFalse(list(root.glob(".cleanup-*")))
 
 
 if __name__ == "__main__":

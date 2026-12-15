@@ -10,6 +10,8 @@ import re
 import uuid
 from typing import NamedTuple
 
+from .platform_paths import acquire_lock
+
 kernel = ctypes.WinDLL("kernel32", use_last_error=True)
 security = ctypes.WinDLL("advapi32", use_last_error=True)
 
@@ -44,6 +46,7 @@ DACL_PROTECTED = 0x1000
 FILE_ALL_ACCESS = 0x1F01FF
 ACL_SIZE_INFORMATION = 2
 DUPLICATE_SAME_ACCESS = 2
+FILE_BASIC_INFO = 0
 FILE_RENAME_INFO = 3
 FILE_DISPOSITION_INFO = 4
 
@@ -73,6 +76,11 @@ class AclSize(ctypes.Structure):
 
 class AceHead(ctypes.Structure):
     _fields_ = [("kind", ctypes.c_ubyte), ("flags", ctypes.c_ubyte), ("size", wintypes.WORD)]
+
+
+class BasicInformation(ctypes.Structure):
+    _fields_ = [("creation", ctypes.c_longlong), ("access", ctypes.c_longlong),
+                ("write", ctypes.c_longlong), ("change", ctypes.c_longlong), ("attributes", wintypes.DWORD)]
 
 
 class FileRename(ctypes.Structure):
@@ -119,6 +127,7 @@ unlock_bytes = api(kernel, "UnlockFileEx", BOOL, HANDLE, DWORD, DWORD, DWORD, ct
 current_process = api(kernel, "GetCurrentProcess", HANDLE)
 duplicate_handle = api(kernel, "DuplicateHandle", BOOL, HANDLE, HANDLE, HANDLE,
                        ctypes.POINTER(HANDLE), DWORD, BOOL, DWORD)
+get_file_info = api(kernel, "GetFileInformationByHandleEx", BOOL, HANDLE, ctypes.c_int, PTR, DWORD)
 set_file_info = api(kernel, "SetFileInformationByHandle", BOOL, HANDLE, ctypes.c_int, PTR, DWORD)
 local_free = api(kernel, "LocalFree", PTR, PTR)
 open_token = api(security, "OpenProcessToken", BOOL, HANDLE, DWORD, ctypes.POINTER(HANDLE))
@@ -179,8 +188,7 @@ def opened(path, *, directory=False, disposition=OPEN_EXISTING, writable=False, 
         if handle in (None, INVALID_HANDLE):
             raise ctypes.WinError(ctypes.get_last_error())
     try:
-        info = FileInformation()
-        require_ok(file_info(handle, ctypes.byref(info)))
+        info = file_information(handle)
         if (file_type(handle) != FILE_TYPE_DISK
                 or bool(info.attributes & FILE_ATTRIBUTE_DIRECTORY) != directory
                 or info.attributes & FILE_ATTRIBUTE_REPARSE_POINT
@@ -293,17 +301,20 @@ def private_root(path, *, create=False):
 
 
 @contextmanager
-def locked_file(path, *, shared=False):
+def locked_file(path, *, shared=False, wait=0, on_wait=None):
     path = local_ntfs(path)
     with private_root(path.parent), opened(path, disposition=OPEN_ALWAYS, writable=True) as (handle, identity):
         require_private(handle)
         address = Overlapped()
         flags = LOCKFILE_FAIL_IMMEDIATELY | (0 if shared else LOCKFILE_EXCLUSIVE_LOCK)
-        if not lock_bytes(handle, flags, 0, 1, 0, ctypes.byref(address)):
-            error = ctypes.get_last_error()
-            if error == ERROR_LOCK_VIOLATION:
-                raise BlockingIOError(error, "The private file is already locked.")
-            raise ctypes.WinError(error)
+        def try_lock():
+            if not lock_bytes(handle, flags, 0, 1, 0, ctypes.byref(address)):
+                error = ctypes.get_last_error()
+                if error == ERROR_LOCK_VIOLATION:
+                    raise BlockingIOError(error, "The private file is already locked.")
+                raise ctypes.WinError(error)
+
+        acquire_lock(try_lock, wait=wait, on_wait=on_wait)
         try:
             yield identity
         finally:
@@ -363,6 +374,11 @@ def rename_open_file(handle, destination, *, replace):
     require_ok(set_file_info(handle, FILE_RENAME_INFO, data, size))
 
 
+def mark_for_deletion(handle):
+    delete = ctypes.c_ubyte(1)
+    require_ok(set_file_info(handle, FILE_DISPOSITION_INFO, ctypes.byref(delete), ctypes.sizeof(delete)))
+
+
 def atomic_write(path, data):
     """Publish bytes in a pinned private directory while the caller owns its write lock."""
     path = local_ntfs(path)
@@ -384,8 +400,7 @@ def atomic_write(path, data):
                     raise ValueError("The private state file changed before publication.")
                 rename_open_file(handle, path, replace=previous is not None)
             except BaseException:
-                delete = ctypes.c_ubyte(1)
-                require_ok(set_file_info(handle, FILE_DISPOSITION_INFO, ctypes.byref(delete), ctypes.sizeof(delete)))
+                mark_for_deletion(handle)
                 raise
 
 
@@ -405,3 +420,15 @@ def publish_private_file(source, destination, expected):
         with binary_stream(handle, writable=True) as stream:
             os.fsync(stream.fileno())
         rename_open_file(handle, destination, replace=optional_private_identity(destination) is not None)
+
+
+def basic_information(handle):
+    information = BasicInformation()
+    require_ok(get_file_info(handle, FILE_BASIC_INFO, ctypes.byref(information), ctypes.sizeof(information)))
+    return information
+
+
+def file_information(handle):
+    info = FileInformation()
+    require_ok(file_info(handle, ctypes.byref(info)))
+    return info
