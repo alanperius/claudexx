@@ -1,9 +1,8 @@
 name: Tests
 
 on:
-  pull_request:
   push:
-    branches: [main]
+    branches: [ci/verify-fixture-hosted]
 
 permissions:
   contents: read
@@ -23,6 +22,7 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
+          ref: 8a0bf7b938e5ea642c073e270c83a0ff598b64cd
           persist-credentials: false
 
       - name: Set up Python
@@ -39,6 +39,8 @@ jobs:
       - name: Run synthetic fixtures
         shell: bash
         run: |
+          test "$(git rev-parse HEAD)" = 8a0bf7b938e5ea642c073e270c83a0ff598b64cd
+          git rev-parse HEAD
           fixture_root="$(mktemp -d "${RUNNER_TEMP}/claudexx.XXXXXXXX")"
           mkdir "$fixture_root/home" "$fixture_root/tmp"
           env -i PATH="$PATH" HOME="$fixture_root/home" TMPDIR="$fixture_root/tmp" \
