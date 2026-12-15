@@ -5,12 +5,13 @@ profile. The session picker uses filenames and available metadata such as
 titles, timestamps and opening directories. During transfer, Claudexx keeps
 eligible text, relationships between messages, compacted context and some
 tool evidence. Structural exclusions and heuristic filters remove recognized
-secret and private content. Review what you choose to transfer.
+secret and private content. These filters cover known patterns and can miss
+secrets or sensitive plain text. Review what you choose to transfer.
 
 ## What stays on disk
 
 The default state directory on macOS is
-Library/Application Support/codexp under your home directory. The bridge
+`~/Library/Application Support/codexp`. The bridge
 uses per-profile directories for its filtered SQLite archive, bindings,
 checkpoints and JSON return receipts. It restricts access using local
 filesystem ownership and permissions. Claudexx does not encrypt this data
@@ -54,8 +55,9 @@ again. Recovery does not inspect provider requests or write raw diagnostic
 transcripts.
 
 Selected context, subsequent history consultations and the return context
-can reach your configured providers when the agents use them. The optional
-standalone summary starts a Codex model turn. Claudexx has no analytics or
+can reach your configured providers when the agents use them. Preparation runs locally. A model turn that uses transferred or retrieved
+context can count those tokens toward the provider’s usage or billing limits.
+The optional standalone summary also starts a Codex model turn. Claudexx has no analytics or
 remote service of its own. The host applications and the marketplace have
 their own network, telemetry and retention policies.
 
@@ -68,5 +70,11 @@ leave the clipboard alone. Explicit history and status commands can display
 private evidence or metadata. Shell history, redirected output and terminal
 recordings have separate lifecycles.
 
-For troubleshooting and the supported management commands, see
-[commands](commands.md) and [installation](install.md).
+## Manage local data
+
+Use `codexp storage --details` to inspect the archive and
+`codexp cleanup --session <UUID> --preview` to review eligible orphaned data.
+The managed cleanup preserves linked state, receipts and backups. For removal
+details, read [storage and retention](commands.md#local-storage-and-retention)
+and [uninstallation](install.md#check-versions-update-or-uninstall). Native
+agent history and any provider copies follow the agent’s own controls.

@@ -4,9 +4,13 @@ Use generated conversations, identifiers and ephemeral paths. Keep real
 profiles, transcripts, credentials, native session stores and project metadata
 out of issues, fixtures and changes.
 
+[Report a bug or suggest an improvement](https://github.com/alanperius/claudexx/issues/new/choose).
+Use the [contributor code of conduct](CODE_OF_CONDUCT.md) and
+[private vulnerability reporting instructions](SECURITY.md) when applicable.
+
 ## Checks
 
-From the repository root:
+Use Python 3.10+ and Node.js 20.20+ for the contributor checks. From the repository root:
 
     PYTHONPATH=plugins/claudexx:. python3 -B -m unittest discover -s tests
     node --experimental-default-type=module --test tests/test_mod.mjs

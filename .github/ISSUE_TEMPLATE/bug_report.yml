@@ -1,0 +1,40 @@
+name: Bug report
+description: Report a reproducible installation, transfer, or recovery problem.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This issue is public. Use fictional data and placeholders. Never share credentials, tokens, complete conversations, personal JSONL files, private histories, databases, or sensitive project information. Report vulnerabilities through the repository's [Security tab](https://github.com/alanperius/claudexx/security).
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      value: |
+        Operating system and version:
+        CPU architecture:
+        Claude Code version:
+        Codex CLI version:
+        Claudexx version in each agent:
+        Installation method (marketplace, local checkout, or standalone):
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Include the commands and whether the linked sessions were open or resumed. Use placeholders in place of session IDs and private paths.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: observed
+    attributes:
+      label: Observed behavior
+      description: Include only a short, sanitized error or result.
+    validations:
+      required: true

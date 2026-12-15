@@ -42,7 +42,7 @@ To send changes to Codex again, use `/to-codex` and switch back to the same Code
 
 The forward transfer reports excerpt counts. The return reports whether the next Claude message can use the pending update. When a previous delivery is uncertain, it is flagged separately. An open Codex tab connected to the same local server reads added evidence on the next turn. Its earlier displayed transcript may remain unchanged.
 
-Run `/to-claude --retry` in the linked Claude tab to requeue the full pending return explicitly. A regular Push or Pull keeps earlier attempted evidence in the archive and queues only newer records. `codexp status` distinguishes a queued update from an unconfirmed delivery. See [return recovery](troubleshooting.md#recover-an-unconfirmed-claude-update) for explicit acknowledgement and history lookup.
+Run `/to-claude --retry` in the linked Claude tab to requeue the pending receipt explicitly. The next ordinary prompt receives a bounded preview, and the rest remains available through the **Full evidence** history lookup. A regular Push or Pull keeps earlier attempted evidence in the archive and queues only newer records. `codexp status` distinguishes a queued update from an unconfirmed delivery. See [return recovery](troubleshooting.md#recover-an-unconfirmed-claude-update) for explicit acknowledgement and history lookup.
 
 On the Claude-only beta.6, use `/to-claude` in the original Claude tab once the Codex turn finishes. From another Claude tab in the same profile, pass the Codex UUID to generate the resume command for the original conversation. With the standalone launcher, `/to-codex --max --copy --offer-return` starts the wrapper and prints the return instructions in tab B at exit.
 

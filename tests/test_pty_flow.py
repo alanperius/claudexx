@@ -161,12 +161,15 @@ def child():
         assert SID in command and received in command and "synthetic-codex-decision-63" not in command
         prompt=bridge.prompt(SID,received)
         payload={"hook_event_name":"UserPromptSubmit","session_id":SID,
-                 "transcript_path":str(selected),"prompt":prompt}
+                 "transcript_path":str(selected),"prompt":prompt,
+                 "prompt_id":"fixture-recovery"}
         with patch.object(sys,"stdin",io.StringIO(json.dumps(payload))), contextlib.redirect_stdout(io.StringIO()) as out:
             assert c.main(["_return-hook"])==0
         message=json.loads(out.getvalue())["hookSpecificOutput"]["additionalContext"]
         assert "synthetic-codex-decision-63" in message and SENTINEL not in message
-        reply = bridge.review_marker(received) + " synthetic-codex-decision-63"
+        review = message.rsplit("first line: ", 1)[-1]
+        assert review.startswith(bridge.review_marker(received) + " ")
+        reply = review + "\nsynthetic-codex-decision-63"
         completed = dict(payload, hook_event_name="Stop", last_assistant_message=reply)
         with patch.object(sys,"stdin",io.StringIO(json.dumps(completed))):
             assert c.main(["_return-stop"])==0

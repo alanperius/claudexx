@@ -81,6 +81,35 @@ Explicit retry recovered both markers, followed by local acknowledgement.
 The test used four Haiku 5.5 Low turns. Raw request inspection remained
 limited to the local-provider tests.
 
+### Onboarding and sustained use
+
+A fresh macOS profile installed both beta.4 plugins directly from the public
+HTTPS marketplaces. Neither marketplace needed GitHub login or SSH. All 28
+package files in each cache matched the release archive. A separate disposable
+marketplace test exercised beta.3 → beta.4 upgrades, removal, reinstallation,
+and switching back to the beta.3 tag. Codex updated the cached package with
+`marketplace upgrade`. Claude needed `plugin update` after refreshing its
+marketplace.
+
+A follow-up synthetic run prepared one roughly 1 KiB Codex record per return
+without acknowledging the receipts. We sampled the same run at three points:
+
+| Returns | Pending packet | Retained disk bytes | Last-ten prepare median | Peak RSS |
+| ---: | ---: | ---: | ---: | ---: |
+| 100 | 113,722 B | 382,850 B | 17.87 ms | 49 MB |
+| 500 | 568,122 B | 1,919,250 B | 75.15 ms | 96 MB |
+| 1,000 | 1,136,124 B | 3,839,755 B | 150.42 ms | 204 MB |
+
+RSS includes the Python process and fixture that holds and serves synthetic
+history. Times exclude native transport and model inference. Each collection
+reread the unacknowledged prefix. In this one-turn-per-page fixture, 1,000
+returns read 501,500 pages cumulatively. Retained bytes scaled with the
+number of records in this run. The rising preparation time reflects the
+growing prefix and does not establish a native latency limit. The fixture
+kept all 1,000 records, checked that new previews attached once and found
+no ordinary recovery notices. Explicit retry took about 21 ms and offered a
+bounded 7,971-byte preview. The full pending history remained available locally.
+
 ## 0.3.0-beta.2
 
 The authenticated acceptance used a session-local, instrumented Claude beta.2

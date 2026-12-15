@@ -14,7 +14,7 @@ The skill and hooks must be available to the isolated Claude profile. Check vers
 
 ## Codex asks the model about the shortcut
 
-Open `/hooks` and review the Claudexx hook, then submit `$claudexx:to-claude` by itself. A new plugin version can require a new trust review. The Codex plugin beta.1 handles the plain shortcut. Use the Claude beta.2 plugin's `/to-claude --show-receipt` for recovery until you also update Codex to beta.2.
+Open `/hooks` and review the Claudexx hook, then submit `$claudexx:to-claude` by itself after the current turn. If you prefer to leave the hook disabled, run `/to-claude` in the original Claude tab instead. A new plugin version can require a new trust review. The Codex plugin beta.1 handles the plain shortcut. Use the Claude beta.2 plugin's `/to-claude --show-receipt` for recovery until you also update Codex to beta.2.
 
 ## Return waits or the receipt remains pending
 
@@ -24,9 +24,9 @@ Wait for the Codex turn to finish. For Push, confirm **Ready for your next messa
 
 An interruption, authentication error, quota error or ordinary reply can leave an attempted return unconfirmed. New records can still be transferred. Claudexx keeps the full pending receipt and skips previously attempted records on ordinary prompts. If a concurrent update changed the selection, finish the transfer and try again.
 
-If Claude reports a failure or interruption for that attempt, Claudexx shows a recovery notice on the next ordinary prompt. After an abrupt exit, use `codexp status` in the same profile to inspect unconfirmed returns.
+If the host correlates a failure or interruption with that attempt, Claudexx can show a recovery notice on the next ordinary prompt. After an abrupt exit, use `codexp status` in the same profile to inspect unconfirmed returns.
 
-Run `/to-claude --retry` in the linked Claude tab to requeue the full pending preview for the next ordinary prompt. If you need to inspect or confirm it explicitly, use `/to-claude --show-receipt`, then submit the displayed recovery prompt in the linked Claude conversation. On hosts that report the same prompt ID at submission and completion, the recovery prompt can confirm the preview with a fresh challenge. To verify and acknowledge it locally, use the packaged CLI with `codexp return-history <Claude UUID> <receipt UUID> --ack` in the linked profile. Acknowledge only after verifying the evidence you want to confirm. Closing Codex is only needed if a legacy standalone wrapper is holding the binding.
+Run `/to-claude --retry` in the linked Claude tab to requeue the pending receipt. Your next ordinary prompt receives a bounded preview. Use **Full evidence** in the recovery output to look up the remaining records. If you need to inspect or confirm it explicitly, use `/to-claude --show-receipt`, then submit the displayed recovery prompt in the linked Claude conversation. On hosts that report the same prompt ID at submission and completion, the recovery prompt can confirm the preview with a fresh challenge. To verify and acknowledge it locally, use the packaged CLI with `codexp return-history <Claude UUID> <receipt UUID> --ack` in the linked profile. Acknowledge only after verifying the evidence you want to confirm. Closing Codex is only needed if a legacy standalone wrapper is holding the binding.
 
 After rollback to an older plugin, use the beta.4 helper from an archived receipt’s **Full evidence** command to read that receipt. The active receipt remains available in the older JSON format.
 
@@ -55,3 +55,13 @@ recovery files. A cleanup confirmation is valid only for the archive versions
 shown in its preview. A live source, active reader or changed state requires a
 new preview. A recovery item marked as an extra link already refers to the
 active archive. Review the paths before handling a retained item manually.
+
+
+## GitHub asks for an SSH key
+
+Use the full HTTPS commands in the [installation guide](install.md#install-from-github-over-https).
+The repository is public. GitHub authentication and SSH are optional for
+installation. If your existing marketplace points to SSH or to a local
+checkout, follow the corresponding [Claude](marketplace.md#update-or-roll-back)
+or [Codex](codex-plugin.md#update-or-roll-back) instructions before changing
+its source.
