@@ -331,13 +331,14 @@ class Fixture(unittest.TestCase):
               patch.object(c,"codex_home",return_value=self.root),
               patch.object(c,"worktrees",return_value=(self.root,[])),
               patch.object(c,"inject",side_effect=AssertionError("metadata should not be reinjected")),
+              patch.object(c,"codex_executable",return_value="fixture-codex"),
               patch.object(c.sys.stdin,"isatty",return_value=True),patch.object(c.sys.stdout,"isatty",return_value=True),
               patch.object(c.subprocess,"check_output",return_value=b"--no-daemon"),
               patch.object(c.subprocess,"Popen") as run,patch.object(Path,"stat",stub_stat)):
             run.return_value.__enter__.return_value.wait.return_value=0
             self.assertEqual(c.transfer(argv),0)
             self.assertEqual(c.transfer(argv),0)
-        self.assertEqual(run.call_args.args[0][1:3],["resume",old["thread_id"]])
+        self.assertEqual(run.call_args.args[0][:3],["fixture-codex","resume",old["thread_id"]])
         self.assertIn("--no-daemon", run.call_args.args[0])
         self.assertEqual(json.loads((directory/"binding.json").read_text())["revision"],state["sha256"])
 
