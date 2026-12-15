@@ -4,6 +4,9 @@ from contextlib import suppress
 import ctypes
 import json
 from pathlib import Path
+import re
+import subprocess
+import tempfile
 import time
 
 from codexp_cli import history
@@ -15,6 +18,7 @@ HOOK_ERRORS = {
     "access is denied": "access-denied",
     "permission denied": "permission-denied",
     "failed to spawn": "spawn-failed",
+    "hook returned invalid user prompt submit json output": "invalid-hook-json",
     "cannot find the file": "file-not-found",
     "not recognized": "command-not-found",
     "no module named": "missing-module",
@@ -28,6 +32,27 @@ HOOK_ERRORS = {
 }
 
 
+def fixture_hook_command(hook):
+    settings = json.loads(hook.read_bytes())
+    return settings["hooks"]["UserPromptSubmit"][0]["hooks"][0]["commandWindows"]
+
+
+def check_fixture_hook_launcher(hook, workspace, env):
+    """Prove the installed launcher can read synthetic input under the guest account."""
+    command = fixture_hook_command(hook)
+    shell = env["COMSPEC"]
+    invocation = f'"{shell}" /D /S /C "{command}"'
+    hook_env = {**env, "PLUGIN_ROOT": str(hook.parent.parent)}
+    probe = b'{"hook_event_name":"UserPromptSubmit","prompt":"$claudexx:to-claude"}'
+    with tempfile.TemporaryFile() as output:
+        result = subprocess.run(invocation, cwd=workspace, env=hook_env, input=probe, stdout=output,
+                                stderr=subprocess.STDOUT, timeout=10)
+        output.seek(0)
+        summary = output.read(2049)
+    assert result.returncode == 0 and len(summary) <= 2048, "Unexpected direct hook command result"
+    assert json.loads(summary).get("continue") is False
+
+
 def report_hook_failure(server, thread, workspace, expected_hook, progress):
     """Run one structured loopback-only probe after the fixture's Codex tab exits."""
     try:
@@ -39,6 +64,8 @@ def report_hook_failure(server, thread, workspace, expected_hook, progress):
                 or Path(installed[0]["sourcePath"]) != expected_hook):
             progress("Diagnostic skipped: expected one trusted fixture submit hook.")
             return
+        windows_command = installed[0].get("command") == fixture_hook_command(expected_hook)
+        progress(f"App Server selected the Windows hook command: {windows_command}")
         restored = server.request("thread/resume", {"threadId": thread, "excludeTurns": True}, timeout=6)
         if restored["thread"]["id"] != thread:
             raise AssertionError("Unexpected diagnostic thread")
@@ -66,6 +93,9 @@ def report_hook_failure(server, thread, workspace, expected_hook, progress):
             status = hook.get("status")
             state = status if status in ("completed", "failed", "blocked", "stopped") else "unknown"
             causes = [label for text, label in HOOK_ERRORS.items() if text in details]
+            exit_code = re.search(r"(?m)^hook exited with code (-?[0-9]{1,10})\s*$", details)
+            if exit_code:
+                causes.append(f"exit-code-{exit_code[1]}")
             progress(f"App Server submit hook status: {state}, classified result: {', '.join(causes) or 'none'}")
             return
         progress("App Server diagnostic did not observe a matching submit hook result.")
@@ -99,6 +129,9 @@ def isolated_clipboard():
 
 
 def start_round_trips(claude, codex, work, workspace, env, server, codex_cache, anthropic, openai, rounds, progress):
+    hook = codex_cache / "hooks" / "codex.json"
+    progress("Checking the installed Windows hook launcher with synthetic input")
+    check_fixture_hook_launcher(hook, workspace, env)
     profile = Path(env["CLAUDE_CONFIG_DIR"])
     (profile / ".claude.json").write_text(json.dumps({"hasCompletedOnboarding": True, "theme": "dark"}), encoding="utf-8")
     sid, source = fixture_transcript(profile, workspace, "2.1.347")
@@ -124,5 +157,5 @@ def start_round_trips(claude, codex, work, workspace, env, server, codex_cache, 
                 exercise_rounds(claude_terminal, codex_terminal, anthropic, openai, binding, isolated_clipboard,
                                 sid, thread, rounds, progress=progress)
         except ReturnCommandNotDisplayed as exc:
-            describe_failed_push(exc, server, thread, workspace, codex_cache / "hooks" / "codex.json", progress)
+            describe_failed_push(exc, server, thread, workspace, hook, progress)
             raise

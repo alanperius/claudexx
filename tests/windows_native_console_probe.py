@@ -82,7 +82,7 @@ class HookFailureProbe(unittest.TestCase):
     def test_only_the_expected_turn_contributes_allowlisted_hook_diagnostics(self):
         source = Path("fixture-plugin/hooks/codex.json")
         installed = {"eventName": "userPromptSubmit", "trustStatus": "trusted",
-                     "source": "plugin", "sourcePath": str(source)}
+                     "source": "plugin", "sourcePath": str(source), "command": "fixture command"}
         server = MagicMock()
         server.request.side_effect = [{"data": [{"hooks": [installed]}]}, {"thread": {"id": "test-thread"}},
                                       {"turn": {"id": "test-turn"}}]
@@ -91,11 +91,13 @@ class HookFailureProbe(unittest.TestCase):
              "run": {"eventName": "userPromptSubmit", "status": "failed", "statusMessage": "timed out"}}},
             {"method": "hook/completed", "params": {"threadId": "test-thread", "turnId": "test-turn",
              "run": {"eventName": "userPromptSubmit", "status": "failed", "source": "plugin", "sourcePath": str(source), "entries": [
-                 {"text": "Access is denied with a fictional private output marker"}]}}},
+                 {"text": "Access is denied with a fictional private output marker"}, {"text": "hook exited with code 9009"}]}}},
         ]
         result = []
-        report_hook_failure(server, "test-thread", Path("test-workspace"), source, result.append)
-        self.assertEqual(result, ["App Server submit hook status: failed, classified result: access-denied"])
+        with patch("windows_native_roundtrip.fixture_hook_command", return_value="fixture command"):
+            report_hook_failure(server, "test-thread", Path("test-workspace"), source, result.append)
+        self.assertEqual(result, ["App Server selected the Windows hook command: True",
+                                  "App Server submit hook status: failed, classified result: access-denied, exit-code-9009"])
 
     def test_unrelated_hook_blocks_the_diagnostic_submission(self):
         server = MagicMock()
