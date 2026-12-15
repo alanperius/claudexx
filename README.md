@@ -1,32 +1,32 @@
 # ![Claudexx — Switch agents. Keep your context.](docs/assets/github-banner.png)
 
-**Move a coding task between Claude Code and OpenAI Codex without explaining it twice.** Claudexx links the two conversations you choose. Send selected context in either direction and keep working in the same tabs.
+**Continue a Claude Code task in Codex and bring the latest work back.** Claudexx transfers selected context between the two conversations you link, including when both tabs are already open.
 
-[![MIT license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE) · [Install both plugins](#installation) · [Quick start](#quick-start) · [Português do Brasil](README.pt-BR.md)
+[![Beta.4 pre-release](https://img.shields.io/badge/pre--release-v0.3.0--beta.4-blue)](https://github.com/alanperius/claudexx/releases/tag/v0.3.0-beta.4) · [![MIT license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE) · [Install both plugins](#installation) · [Quick start](#quick-start) · [Português do Brasil](README.pt-BR.md)
 
 ![With both tabs open, the user sends a plan from Claude to Codex, adds Prisma and waits for the turn to finish. In the original Claude tab, the user runs /to-claude and asks what changed. Claude keeps PostgreSQL and recommends Prisma for the data layer.](docs/assets/claudexx-demo.gif)
 
 *Open tabs · illustrated demo.* [Vertical video (23s)](docs/assets/claudexx-vertical.mp4) · [Landscape video (20s)](docs/assets/claudexx-demo.mp4)
 
-[Codex → Claude Code → Codex (GIF, 25s)](docs/assets/claudexx-demo-codex-to-claude.gif) · Resume a previously linked conversation when the Claude tab is closed.
-
-## Why Claudexx?
-
-- **Several sessions in the same directory?** Start the transfer in the conversation you want. Its session ID determines which conversation to use.
-- **Switching mid-task?** Take the decision and the next step with you. When you return, send the new work back to the original conversation.
-- **Working with a long thread?** Claudexx selects excerpts within a context budget. You can search the filtered local history for earlier details.
-
-You decide when to transfer. Later transfers add eligible changes to the same linked session.
-
 ## Installation
 
-The tested setup is macOS on Apple Silicon with Python 3.10+, Claude Code 2.1.347 with Mods enabled, and Codex CLI 0.177.4. The Claude plugin declares a minimum of 2.1.346. Install both plugins from [the official `main` channel](docs/install.md#install-the-plugins).
+Tested on macOS (Apple Silicon) with Git, Python 3.10+, Claude Code 2.1.347 with Mods enabled, and Codex CLI 0.177.4. The Claude plugin requires 2.1.346 or newer.
+
+Install in a terminal configured for your separate Claude Code profile. For a new profile, first set `export CLAUDE_CONFIG_DIR="$HOME/.claude-claudexx"` and sign in when Claude Code asks. If you already use a profile alias, use it in place of `claude`.
+
+```sh
+claude plugin install claudexx --marketplace 'https://github.com/alanperius/claudexx.git#main'
+codex plugin marketplace add https://github.com/alanperius/claudexx.git --ref main
+codex plugin add claudexx@claudexx-local
+```
+
+The public marketplaces work over HTTPS without a GitHub account or SSH key. Sign in to Claude Code and Codex as usual to send model messages. Claudexx has no separate account or subscription. [Installation, updates and rollback](docs/install.md)
 
 ## Quick start
 
-With both plugins on **0.3.0-beta.4**, create the first link from Claude Code.
+Open fresh tabs after installation. In Codex, run `/hooks` and review the Claudexx hook through the native trust screen before using Push. In a fresh Claude tab, use the same profile alias or set the same `CLAUDE_CONFIG_DIR` before starting `claude`. Send a first message and wait for it to finish.
 
-1. In the original Claude conversation, wait for the turn to finish and run `/to-codex`. To save a resume command, use `/to-codex --claude-alias claude` if `claude` opens that same profile. Otherwise substitute your profile alias.
+1. In that Claude conversation, run `/to-codex`. To save a resume command, use `/to-codex --claude-alias claude` if `claude` opens that same profile. Otherwise substitute your profile alias.
 2. Paste the displayed `codex resume <CODEX_UUID>` command in another terminal tab. If prompted, select **Use session directory**.
 3. In Codex, ask to add Prisma to the plan and wait for the turn to finish. Choose how to return the update.
 
@@ -38,7 +38,7 @@ With both plugins on **0.3.0-beta.4**, create the first link from Claude Code.
 
 ### Switching between open sessions
 
-[Watch Push from Codex (16-second GIF)](docs/assets/claudexx-demo-push.gif). Once Codex shows **Ready for your next message**, ask your question directly in the linked Claude tab. You can skip `/to-claude`.
+[Watch Push from Codex (16-second GIF)](docs/assets/claudexx-demo-push.gif). Once Codex shows **Ready for your next message**, ask your question directly in the linked Claude tab. Push and Pull each take one transfer command. For Push, go straight to your next Claude message.
 
 Claudexx offers each new return preview once by default, so normal replies can stay in the format you asked for. Unconfirmed updates remain available in the private archive. If you need the earlier context again, run `/to-claude --retry` in the linked tab. See [return recovery](docs/troubleshooting.md#recover-an-unconfirmed-claude-update).
 
@@ -49,7 +49,13 @@ To send new decisions to Codex, run `/to-codex` in Claude and switch back to the
 - **Claude closed.** In the previously linked Codex session, wait for the turn to finish and submit `$claudexx:to-claude` by itself to prepare the return. In another terminal tab, run the displayed command, for example, `claude --resume <CLAUDE_UUID>`, using the linked profile with the plugin enabled. If there is no saved alias, open the linked conversation in Claude Code’s session picker. Resuming queues the update. Ask your question in the resumed conversation.
 - **Codex closed.** Use the `codex resume <CODEX_UUID>` command printed by `/to-codex`.
 
-The plugins copy the resume command when the clipboard is available.
+The plugins copy the resume command when the clipboard is available. The [closed-tab demo (25s)](docs/assets/claudexx-demo-codex-to-claude.gif) shows a linked profile with `claude` saved as the resume command.
+
+## What carries over
+
+- **Linked sessions.** Use the exact conversation you chose, even when several sessions share a project directory.
+- **Incremental transfer.** Bring new decisions and eligible changes into the existing link.
+- **Selective history.** Transfer excerpts within the destination’s budget and look up earlier details in the filtered local archive.
 
 ## Commands and context
 
@@ -65,12 +71,12 @@ Use `--deep`, `--standard` or `--light` with `/to-codex` for a smaller selection
 
 ## Privacy and data retention
 
-Claudexx stores eligible filtered history locally. Selected excerpts, file and Git metadata, and the results of later lookups can reach the receiving model. The archive can survive deletion of the original conversation or removal of the plugin. Use `codexp storage --details` to inspect it. Use [the cleanup preview](docs/commands.md#local-storage-and-retention) before removing eligible orphaned data. [Privacy and retention](docs/privacy.md)
+Claudexx stores eligible filtered history locally. Selected excerpts, file and Git metadata, and the results of later lookups can reach the receiving model. The archive can survive deletion of the original conversation or removal of the plugin. Transfer commands prepare context locally. Your next model turn can include that context and count toward the agent’s usual token usage. Use `codexp storage --details` to inspect local storage. Use [the cleanup preview](docs/commands.md#local-storage-and-retention) before removing eligible orphaned data. [Privacy and retention](docs/privacy.md)
 
 ## Compatibility and support
 
 The open-tab flow uses linked local sessions. A permission prompt or an active turn may need your attention before transfer can continue. In Codex 0.177.4, **Hook stopped** is the host heading for the local return shortcut. Read the Claudexx result below it. The [compatibility notes](docs/development-validation.md) describe what was tested. The [troubleshooting guide](docs/troubleshooting.md) covers missing commands, trust and interrupted transfers.
 
-[Roadmap](ROADMAP.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [MIT license](LICENSE)
+[Report a bug or suggest an improvement](https://github.com/alanperius/claudexx/issues/new/choose) · [Roadmap](ROADMAP.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [MIT license](LICENSE)
 
 Claudexx is an independent project. Anthropic and OpenAI do not maintain, sponsor or endorse it. Claude Code and Codex identify compatible products.

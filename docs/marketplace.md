@@ -5,7 +5,7 @@ Install Claudexx from its marketplace on `main` for the reviewed version. To tes
 While in your isolated Claude Code profile, enter:
 
 ```text
-/plugin install claudexx --marketplace alanperius/claudexx#main
+/plugin install claudexx --marketplace https://github.com/alanperius/claudexx.git#main
 ```
 
 In an interactive Claude Code terminal, use `/to-codex`. Claudexx processes the active Claude transcript, prepares the linked session in the local Codex App Server, and verifies that the destination exists. It then displays a single command of the form `codex resume <Codex UUID>` and asks the terminal to copy that line. For a first transfer or a closed destination, paste the line in a terminal and press Enter. For an already open linked Codex tab on the same local server, switch to that tab and continue after its current turn finishes. New evidence is available to the next turn. The transfer cannot determine whether a terminal tab is open. If Codex asks which working directory to use, choose **Use session directory**. If the terminal cannot copy the line, copy it from the result. The marketplace workflow requires only the native Codex command in that terminal.
@@ -14,7 +14,7 @@ The registered command requires Mods and runs when the current Claude turn finis
 
 ## Choose your commands
 
-Use `/to-codex --codex-alias team-codex --claude-alias my-claude-profile` to select the shell names for this linked pair. The generated forward command is `team-codex resume <Codex UUID>`. Claudexx uses the explicit name first, then the saved link, the plugin option, and finally `codex` for the forward command. An isolated Claude profile needs an existing alias to generate a shell command for a closed tab. Set **Codex alias for resume** and **Claude alias for return** in the plugin options to supply defaults.
+Use `/to-codex --codex-alias team-codex --claude-alias my-claude-profile` to select the shell names for this linked pair. The generated forward command is `team-codex resume <Codex UUID>`. Claudexx uses the explicit name first, then the saved link, the plugin option, and finally `codex` for the forward command. To generate a shell command for a closed tab, specify your existing profile alias or save `claude` if you set the matching `CLAUDE_CONFIG_DIR` in the resume terminal. Set **Codex alias for resume** and **Claude alias for return** in the plugin options to supply defaults.
 
 The result shows each resolved alias with its source. `specified` means it was supplied in this invocation, even if it matches the saved alias. `saved` comes from this conversation's link, `configured` comes from plugin or local settings, and `default` is the application fallback. On a new link, `/to-codex --claude-alias my-claude-profile` can show `Codex: codex (default)` and `Claude: my-claude-profile (specified)`. The next bare `/to-codex` reports both as `saved`. The Claude Code input line may show only the slash command name. The Mod receives the arguments separately and renders the resolved settings in its own display-only result. [Claude Code Mods API](https://code.claude.com/docs/en/plugins/mods/api#add-a-command)
 
@@ -43,8 +43,8 @@ claude plugin marketplace update claudexx-marketplace
 claude plugin update claudexx@claudexx-marketplace
 ```
 
-Open a new tab in that profile after updating. To change the marketplace source, review the currently registered source and its plugins before removing the old catalog and adding the new one. Use `claude plugin uninstall claudexx@claudexx-marketplace` to remove the plugin from that profile. The [privacy guide](privacy.md) describes the local state retained after removal.
+Open a new tab in that profile after updating. Use `claude plugin list` to check the installed version. To change the marketplace source, review the currently registered source and its plugins before removing the old catalog and adding the new one. Use `claude plugin uninstall claudexx@claudexx-marketplace` to remove the plugin from that profile. The [privacy guide](privacy.md) describes the local state retained after removal.
 
 If you tested another build with the same version label, the Claude installer can reuse its versioned cache. To evaluate the final bits side by side, use a fresh isolated profile or start a new session with `--plugin-dir` pointing to `plugins/claudexx` in the verified final checkout. The session-only option keeps the existing marketplace installation available.
 
-For a session-only rollback, open Claude Code with `--plugin-dir` pointing to a verified copy of the previous release. Claude Code uses that copy in place of the installed plugin of the same name for that session. The private archive and bindings stay in the same location.
+For a session-only rollback, open Claude Code with `--plugin-dir` pointing to a verified copy of the previous release. Claude Code uses that copy in place of the installed plugin of the same name for that session. Use the same isolated profile so the private archive and bindings stay in the same location. Retain the beta.4 lookup helper and all return files if you need to open receipt IDs archived by beta.4.

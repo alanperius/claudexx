@@ -2,26 +2,55 @@
 
 ## Install the plugins
 
-Use macOS on Apple Silicon, Python 3.10+ and both native CLIs on your `PATH`. The tested versions are Claude Code 2.1.347 with Mods enabled and Codex CLI 0.177.4. The Claude plugin requires 2.1.346 or later.
+Use macOS on Apple Silicon, Git, Python 3.10+ and both native CLIs on your
+`PATH`. The tested versions are Claude Code 2.1.347 with Mods enabled and
+Codex CLI 0.177.4. The Claude plugin requires 2.1.346 or later. See
+[development validation](development-validation.md) for the tested scope.
 
-Open the Claude Code profile you use for Claudexx. For a new profile, set `CLAUDE_CONFIG_DIR` to a separate directory. If you set it with `export` in one terminal, repeat that setup in new terminals before running `claude --resume`. An existing profile alias can select it for you. The bridge needs a real transcript under that profile's `projects` directory. Send a message and wait for the turn to finish before the first transfer.
+### Install from GitHub over HTTPS
 
-In the terminal configured for that profile, install the Claude plugin:
+Choose an existing, separate Claude Code profile or set one up for Claudexx.
+For a new profile, run this in the terminal you will use for Claude:
 
 ```sh
-claude plugin install claudexx --marketplace alanperius/claudexx#main
+export CLAUDE_CONFIG_DIR="$HOME/.claude-claudexx"
 ```
 
-In a terminal that uses the Codex configuration you want to use, install the companion:
+Open `claude` in that terminal and sign in if prompted. Repeat the export in new
+Claude terminals, including the terminal where you run a resume command. If
+you already have a shell alias that selects the profile, use it in place of
+`claude`. The bridge reads the selected session in that profile's own
+`projects` directory.
 
 ```sh
-codex plugin marketplace add git@github.com:alanperius/claudexx.git --ref main
+claude plugin install claudexx --marketplace 'https://github.com/alanperius/claudexx.git#main'
+codex plugin marketplace add https://github.com/alanperius/claudexx.git --ref main
 codex plugin add claudexx@claudexx-local
 ```
 
-The Git source above uses your existing GitHub SSH setup. You can also use an HTTPS Git URL or a verified local checkout of the official commit as the source for `codex plugin marketplace add`. With a local checkout, omit `--ref`. Start a new Codex tab, run `/hooks` and review the Claudexx hook through the native trust screen. Start a new Claude tab to load its commands. Follow the [two-tab quick start](../README.md#quick-start).
+The public marketplaces work without a GitHub account or SSH key. The
+agents use their usual sign-in and billing for model turns. Claude may report
+four unconfigured plugin options after installation. You can leave them blank
+for the first transfer. A reviewed local checkout also works as the Codex
+marketplace source. Omit `--ref` for a local path.
 
-For version checks, run `claude plugin list` in the same profile and `codex plugin list --marketplace claudexx-local`. Review the native commands in the new tabs before transferring. For updates, removal and rollback from a plugin marketplace, see the [Claude guide](marketplace.md#update-or-roll-back) and [Codex guide](codex-plugin.md#update-or-roll-back).
+### Start the first transfer
+
+1. Open a fresh Codex tab, run `/hooks` and review the Claudexx hook through
+   the native trust screen if you plan to use Push. Pull starts in Claude.
+2. Open a fresh Claude tab in the selected profile, send an ordinary message
+   and wait for the turn to finish. Run `/to-codex`. If the name is taken, use
+   `/claudexx:to-codex` with the Claudexx Mod loaded.
+3. Run the displayed resume command in another terminal. Choose **Use session
+   directory** if Codex asks. Return using [Push, Pull or resume](../README.md#quick-start).
+
+### Check versions, update or uninstall
+
+Run `claude plugin list` in the same profile and
+`codex plugin list --marketplace claudexx-local`. Review the native commands
+in fresh tabs after an update. For updates, removal and rollback from a plugin
+marketplace, see the [Claude guide](marketplace.md#update-or-roll-back) and
+[Codex guide](codex-plugin.md#update-or-roll-back).
 
 ## Standalone installer
 

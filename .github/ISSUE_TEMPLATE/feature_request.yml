@@ -1,0 +1,26 @@
+name: Feature request
+description: Explain a workflow problem or suggest an improvement.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This issue is public. Never share credentials, tokens, complete conversations, personal JSONL files, private histories, databases, or sensitive project information.
+  - type: textarea
+    id: workflow
+    attributes:
+      label: What are you trying to do?
+      description: Describe the workflow and where it gets difficult. Use a fictional example.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What outcome would help?
+      description: Include your current workaround if you have one.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Relevant environment
+      description: If applicable, include the OS, CPU architecture, agent and plugin versions, and installation method.

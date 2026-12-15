@@ -48,26 +48,32 @@ To render the demo locally, use Node.js with `@napi-rs/canvas@0.1.100`, FFmpeg, 
 
 Finish any active work in Codex tabs using the affected plugin and close those tabs before replacing its cached hook. Open a new tab after the update and review the hook if Codex asks.
 
-For the official Git marketplace, refresh the registered snapshot before reinstalling:
+For the official Git marketplace on `main`, refresh and check the installed
+version:
 
 ```sh
 codex plugin marketplace upgrade claudexx-local
-codex plugin remove claudexx@claudexx-local
-codex plugin add claudexx@claudexx-local
+codex plugin list --marketplace claudexx-local
 ```
 
-When the registered checkout stays at the same path, update that checkout to the
-reviewed version. Remove and add the Codex plugin to load the updated files and
-review the hook through Codex's trust screen.
+Codex CLI 0.177.4 replaces an installed beta.3 with beta.4 during the upgrade.
+Use `codex plugin add claudexx@claudexx-local` if the plugin is absent.
+To uninstall it, run `codex plugin remove claudexx@claudexx-local`. The bridge
+archives and links stay on disk. See [local data and retention](privacy.md).
 
-When switching to a different directory, repoint the marketplace as well. A
-plugin reinstall alone still loads the path previously registered.
+For a marketplace registered to a local checkout, refresh that checkout to
+the reviewed version and reinstall the plugin. To change the marketplace
+source, review which plugins the catalog provides, then remove and replace
+that registration. This example rolls back to the official beta.3 tag:
 
 ```sh
 codex plugin remove claudexx@claudexx-local
 codex plugin marketplace remove claudexx-local
-codex plugin marketplace add /absolute/path/to/new-checkout
+codex plugin marketplace add https://github.com/alanperius/claudexx.git --ref v0.3.0-beta.3
 codex plugin add claudexx@claudexx-local
 ```
 
-To roll back to beta.1, use the same remove and reinstall steps with a verified checkout of the previous release as the marketplace. The local archive and links stay in place. To return to the Claude beta.6, obtain a verified copy of that plugin, remove the Codex component, and restore the older Claude plugin. For a pending 0.3 return, request `--show-receipt` from the beta.2 plugin before removing it and submit the recovery receipt in the original Claude tab. Claude beta.1 and beta.6 recognize the explicit receipt format.
+Use the same commands with `--ref main` to return to the update channel.
+A verified local checkout of a release also works in place of the Git URL.
+Keep the beta.4 lookup helper and archives available for beta.4 receipt IDs
+after rollback. Review hook trust in a fresh Codex tab.

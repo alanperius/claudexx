@@ -1,6 +1,6 @@
 # Architecture
 
-The personal Claude Code hook verifies the source UUID and physical transcript path, blocks the expansion before inference, and returns a command. An explicitly requested copy uses the macOS clipboard and contains only the command.
+The Claude Code Mod verifies the selected source UUID and physical transcript path, handles the transfer before inference, and returns a command. The marketplace enables copying by default when the macOS clipboard is available. Only the resume command is copied.
 
 The CLI streams JSONL, filters and indexes eligible evidence locally, preserves lineage and eligible prior compacted context, and retains per-excerpt fingerprints in a per-profile binding. An existing native thread ID is reused on successful imports. The marketplace Mod delegates preparation to the same Python CLI and displays the resume command only after it verifies the destination. App Server requests use JSON-RPC over local stdio or the native daemon's Unix WebSocket. The daemon transport validates the published socket, peer user and reported Codex home before exchanging context. An invalid existing endpoint fails closed. A retained pending marker blocks unsafe re-injection if the acknowledgement is uncertain. File locks prevent concurrent activity through codexp for that binding.
 
