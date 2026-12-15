@@ -10,7 +10,11 @@ Codex 0.177.4 uses this native heading when the trusted hook stops the shortcut 
 
 ## The Claude shortcut is missing
 
-The skill and hooks must be available to the isolated Claude profile. Check version compatibility and open a fresh Claude tab if it still has the old definitions. The terminal picker can select an existing transcript without calling Claude.
+The skill and hooks must be available to the isolated Claude profile. Check version compatibility and open a fresh Claude tab if it still has the old definitions. If a different component owns `/to-codex`, use `/claudexx:to-codex` with the Claudexx Mod loaded. The standalone picker can select an existing transcript without calling Claude.
+
+## Codex asks the model about the shortcut
+
+Open `/hooks` and review the Claudexx hook, then submit `$claudexx:to-claude` by itself. A new plugin version can require a new trust review. The Codex plugin beta.1 handles the plain shortcut. Use the Claude beta.2 plugin's `/to-claude --show-receipt` for recovery until you also update Codex to beta.2.
 
 ## Return waits or the receipt remains pending
 

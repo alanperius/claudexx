@@ -30,9 +30,17 @@ class Distribution(unittest.TestCase):
             archive = folder / "plugin.zip"
             with patch.object(build_plugin, "PACKAGE", package):
                 build_plugin.build(archive)
+                for rel in package_files.PLUGIN:
+                    (package / rel).chmod(0o700 if rel == Path("bin/codexp") else 0o600)
+                rebuild = folder / "plugin-rebuilt.zip"
+                build_plugin.build(rebuild)
+            self.assertEqual(archive.read_bytes(), rebuild.read_bytes())
             with zipfile.ZipFile(archive) as output:
                 self.assertEqual(set(output.namelist()), {p.as_posix() for p in package_files.PLUGIN})
                 self.assertIsNone(output.testzip())
+                for info in output.infolist():
+                    mode = 0o100755 if info.filename == "bin/codexp" else 0o100644
+                    self.assertEqual(info.external_attr >> 16, mode)
             with patch.object(install, "SOURCE", package), zipfile.ZipFile(io.BytesIO(install.bundle())) as output:
                 self.assertEqual(set(output.namelist()), {"__main__.py", *(p.as_posix() for p in package_files.BACKEND)})
 

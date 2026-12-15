@@ -1,6 +1,31 @@
 # Installation and updates
 
-The Claude and Codex marketplaces use the same packaged Python bridge. Follow the [paired plugin installation guide](codex-plugin.md) for installing, updating or removing the Codex component. The standalone installer below is an alternative for using the CLI and its managed Claude hooks.
+## Install the plugins
+
+Use macOS on Apple Silicon, Python 3.10+ and both native CLIs on your `PATH`. The tested versions are Claude Code 2.1.347 with Mods enabled and Codex CLI 0.177.4. The Claude plugin requires 2.1.346 or later. You need repository read access while the channel is private.
+
+Open the Claude Code profile you use for Claudexx. For a new profile, set `CLAUDE_CONFIG_DIR` to a separate directory. If you set it with `export` in one terminal, repeat that setup in new terminals before running `claude --resume`. An existing profile alias can select it for you. The bridge needs a real transcript under that profile's `projects` directory. Send a message and wait for the turn to finish before the first transfer.
+
+In the terminal configured for that profile, install the Claude plugin:
+
+```sh
+claude plugin install claudexx --marketplace alanperius/claudexx#main
+```
+
+In a terminal that uses the Codex configuration you want to use, install the companion:
+
+```sh
+codex plugin marketplace add git@github.com:alanperius/claudexx.git --ref main
+codex plugin add claudexx@claudexx-local
+```
+
+The Git source above uses your existing GitHub SSH setup. You can also use an HTTPS Git URL or a verified local checkout of the official commit as the source for `codex plugin marketplace add`. With a local checkout, omit `--ref`. Start a new Codex tab, run `/hooks` and review the Claudexx hook through the native trust screen. Start a new Claude tab to load its commands. Follow the [two-tab quick start](../README.md#quick-start).
+
+For version checks, run `claude plugin list` in the same profile and `codex plugin list --marketplace claudexx-local`. Review the native commands in the new tabs before transferring. For updates, removal and rollback from a plugin marketplace, see the [Claude guide](marketplace.md#update-or-roll-back) and [Codex guide](codex-plugin.md#update-or-roll-back).
+
+## Standalone installer
+
+The two marketplaces use the same packaged Python bridge. The standalone installer below is an alternative for using the CLI and its managed Claude hooks.
 
 Use Python 3.10+ and a Codex CLI executable on PATH. This candidate was tested on Apple Silicon with Codex CLI 0.177.4. Choose a separate physical Claude Code profile that already has a projects directory. The default profile and symbolic-link paths are excluded.
 
@@ -34,6 +59,6 @@ if it stops partway through a group.
 ## Build a plugin archive
 
 From a clean checkout, run `python3 -B tools/build_plugin.py /path/to/claudexx.zip`.
-The script uses the exact package inventory and preserves executable modes.
+The script uses the exact package inventory and sets canonical file modes independent of the checkout's permissions. Rebuild with the same Python and compression library for a byte-for-byte comparison.
 Both marketplaces load from `plugins/claudexx` in the reviewed checkout. The
 standalone installer builds a separate zipapp with the backend and license.

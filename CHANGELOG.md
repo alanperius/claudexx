@@ -4,8 +4,9 @@
 
 - Show initial and incremental transfers, confirmed excerpt counts and earlier unconfirmed deliveries. Explain when to switch tabs or use native resume.
 - Use `/to-claude` in the open Claude tab to select the pending return. A closed tab can queue the same update on native resume. The next ordinary Claude message receives the evidence.
-- Keep the receipt out of the default output and clipboard. Use `--show-receipt` for recovery or for a client running an older plugin.
+- Keep the receipt out of the default output and clipboard. Use the beta.2 plugin's `--show-receipt` for manual recovery.
 - Recheck the selected receipt under the session lock and confirm it only after Claude acknowledges it.
+- Distinguish an unchanged or unconfirmed forward transfer from a new delivery. Explain how to open the linked Claude conversation when no resume alias was saved.
 
 ## 0.3.0-beta.1
 

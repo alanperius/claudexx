@@ -72,11 +72,13 @@ def outcome(event, *, copy, show_receipt=False):
              f"Pending evidence records: {packet['record_count']}", f"Status: {status}",
              f"Claude: {packet['claude_alias'] or 'No resume alias'} ({packet['claude_alias_source']})",
              f"Codex: {packet['codex_alias']} ({packet['codex_alias_source']})", f"Clipboard: {clipboard}", "",
-             "Already open? Run /to-claude in the linked Claude tab, then continue there."]
+             "Already open? Switch to the linked Claude tab, run /to-claude, then send your next message."]
     if command:
-        lines += ["", "Session closed? Run this command in a terminal:", "", command]
+        lines += ["", "Session closed? Run this command in a terminal:", "", command, "",
+                  "Send your next message in the resumed Claude session to receive the update."]
     else:
-        lines += ["", "Session closed? Set a Claude resume alias on your next /to-codex transfer."]
+        lines += ["", "Session closed? Open the linked conversation with Claude Code's session picker.",
+                  "Set a resume alias with /to-codex --claude-alias in that conversation for future transfers."]
     if show_receipt:
         lines += ["", "Recovery receipt:", packet["receipt"]]
     return "\n".join(lines)

@@ -2,6 +2,17 @@
 
 ## 0.3.0-beta.2
 
+The authenticated acceptance used a session-local, instrumented Claude beta.2
+candidate and the installed Codex beta.1 plugin on macOS Apple Silicon. Both synthetic conversations were
+resumed at the start of the final attempt. From there, Claude retrieved the
+marker written in Codex and acknowledged the return receipt. The same open
+Codex tab retrieved a new marker written in Claude with no further resume. The
+final answer contained all three markers. The unchanged transfer preserved the
+delivery map, and there was no circular import in the records examined. The
+earlier Codex turns were verified from persisted history. New turns were
+verified with live and persisted evidence. Clipboard and visual display of the
+resume line were outside this authenticated check.
+
 The native Codex 0.177.4 harness kept the original TUI open across a reverse
 transfer and a second forward transfer. It checked the loopback provider's
 actual input: a newly randomized Claude marker was absent before transfer and
@@ -17,8 +28,8 @@ substitute and no hosted inference for transfer preparation.
 The ten-cycle fixture alternates Claude open-tab selection and resume, confirms
 the exact pending receipt, then verifies that its evidence is excluded from
 the next forward transfer. Separate tests cover lost acknowledgements and
-temporary SQLite archives. Hosted model recovery and the system clipboard are
-separate acceptance checks.
+temporary SQLite archives. Matching beta.2 components were tested in the
+laboratory with a loopback provider and simulated Claude hook input.
 
 ## 0.3.0-dev
 

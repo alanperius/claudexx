@@ -1,31 +1,64 @@
 # Claudexx
 
-Continue no Codex uma conversa do Claude Code e leve o progresso de volta à conversa original. O Claudexx guarda um histórico local filtrado para que você possa trocar de agente sem começar de novo.
+**Troque de agente. Mantenha o contexto.**
 
-O Claudexx é independente, sem afiliação, patrocínio ou manutenção pela Anthropic ou pela OpenAI. Os nomes dos dois agentes indicam compatibilidade.
+Leve decisões técnicas e o progresso recente do Claude Code para o OpenAI Codex e vice-versa. Se a cota interromper uma conversa, você pode continuar no outro agente e trazer as novidades de volta à sessão original.
 
-[English](README.md) · [Privacidade](docs/privacy.md) · [Comandos](docs/commands.md)
+[![Licença MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-blue.svg)](LICENSE) · [English](README.md)
 
-## Requisitos
+```text
+Claude Code   /to-codex  →  Codex
+Codex         $to-claude →  conversa vinculada no Claude Code
+```
 
-- macOS, Python 3.10+ e os dois CLIs nativos. A validação nativa usou Apple Silicon e Codex CLI 0.177.4.
-- Claude Code com Mods habilitado. O comando de ida foi exercitado no Claude Code 2.1.346. Use um perfil isolado que já exista.
-- Acesso ao marketplace selecionado. O hook do Codex usa a aprovação nativa do CLI.
+## Quando usar
+
+- Chegou ao limite de uso do Claude Code? Continue no Codex com as decisões já tomadas e o próximo passo.
+- Vai trocar de agente durante um projeto longo? Envie os trechos relevantes e depois traga as novidades.
+- Trabalha em vários repositórios? Cada transferência parte da conversa selecionada e mantém o identificador da sessão vinculada.
+
+O Claudexx guarda um histórico local filtrado para consultar trechos anteriores e reaproveita o vínculo nas próximas transferências.
+
+## Instalação
+
+O ambiente testado é macOS em Apple Silicon, Python 3.10+, Claude Code 2.1.347 com Mods habilitado e Codex CLI 0.177.4. O plugin Claude declara versão mínima 2.1.346. Instale os dois plugins pelo [canal oficial `main`](docs/install.md#install-the-plugins). Enquanto o repositório for privado, você precisa de acesso a ele.
 
 ## Primeira transferência
 
-1. Abra seu perfil isolado do Claude. Instale o plugin seguindo o [guia do marketplace](docs/marketplace.md).
-2. Na conversa que deseja transferir, execute `/to-codex --claude-alias claude-work`. Substitua o exemplo pelo alias que você já usa. Cole `codex resume <CODEX_UUID>` em outra aba. Se aparecer a escolha de diretório, use **Use session directory** para manter o projeto da conversa.
-3. Com o [plugin complementar](docs/codex-plugin.md), use `$to-claude` depois do turno do Codex. Se a aba original do Claude estiver aberta, volte a ela, rode `/to-claude` e envie a próxima mensagem. Se estiver fechada, execute o comando de retomada exibido e envie a próxima mensagem.
+1. Na conversa do Claude que deseja transferir, envie uma primeira mensagem e aguarde o fim do turno. Execute `/to-codex --claude-alias claude` se `claude` abrir o mesmo perfil isolado. Se você já usa um alias para esse perfil, informe o nome dele.
+2. Execute o `codex resume <CODEX_UUID>` exibido em outra aba. Se o Codex perguntar, escolha **Use session directory**.
+3. Depois do turno no Codex, envie `$claudexx:to-claude` sozinho. Isso prepara a atualização para a conversa vinculada.
 
-Quando transferir do Claude novamente, volte à aba vinculada do Codex se ela estiver aberta no mesmo servidor local. Caso contrário, use o comando de retomada. As novidades ficam disponíveis no próximo turno do Codex. As mensagens antigas exibidas na tela podem continuar iguais.
+### Se as abas estiverem abertas
 
-Os aliases ficam associados ao vínculo. É possível escolher outro com `--claude-alias` ou `--codex-alias`. Nas próximas trocas, o Claudexx mantém os IDs e adiciona as novidades elegíveis. O [guia de comandos](docs/commands.md) cobre o seletor e a consulta de histórico.
+Volte à aba original do Claude, execute `/to-claude` e envie a próxima mensagem. Para mandar novas mudanças ao Codex, use `/to-codex` e volte à aba vinculada se ela ainda estiver conectada ao mesmo servidor local. A próxima resposta do Codex pode usar as novidades. As mensagens antigas na tela podem continuar iguais.
+
+### Se uma aba estiver fechada
+
+Para o Codex, use `codex resume <CODEX_UUID>`. Para o Claude, execute o `<alias-claude> --resume <CLAUDE_UUID>` exibido no mesmo perfil com o plugin habilitado e envie a próxima mensagem. Os plugins copiam o comando de retomada quando o clipboard está disponível.
+
+## Comandos e contexto
+
+| Comando | O que faz |
+| --- | --- |
+| `/to-codex` | Prepara a transferência com o maior orçamento de contexto disponível. |
+| `/claudexx:to-codex` | Usa o comando com namespace se o nome curto estiver ocupado. |
+| `$claudexx:to-claude` | Prepara o retorno na aba vinculada do Codex. O autocomplete pode expandir `$to-claude`. |
+| `/to-claude` | Prepara a atualização para a próxima mensagem da conversa original. |
+| `codexp sessions` / `codexp status` | Consulta vínculos e trabalho pendente com o launcher independente ou o do pacote. |
+
+Passe `--deep`, `--standard` ou `--light` no `/to-codex` para reduzir a seleção. `--claude-alias` e `--codex-alias` registram comandos existentes para cada vínculo. Use `--no-copy` para preservar o clipboard. O [guia de comandos](docs/commands.md) explica aliases, recuperação e consultas locais.
 
 ## Privacidade e armazenamento
 
-O arquivo local preserva mais conteúdo elegível que o contexto inicial enviado à sessão. Trechos escolhidos, metadados de Git e resultados de consultas posteriores podem chegar ao provedor do modelo. O arquivo filtrado pode continuar disponível após apagar o JSONL original ou desinstalar o plugin.
+O arquivo local preserva histórico elegível e filtrado. Trechos escolhidos, metadados de arquivos e Git e resultados de consultas posteriores podem chegar ao provedor do modelo. O arquivo pode continuar disponível após apagar o JSONL original ou desinstalar o plugin.
 
-Confira o [ciclo de vida dos dados](docs/privacy.md) e a [prévia de remoção](docs/commands.md#local-storage-and-retention). O [guia de instalação](docs/install.md) explica a instalação alternativa pelo terminal, atualização, reversão e desinstalação.
+Use `codexp storage --details` para consultar o espaço ocupado e [a prévia de remoção](docs/commands.md#local-storage-and-retention) para examinar arquivos órfãos elegíveis. [Privacidade e retenção](docs/privacy.md)
 
-O [relatório de validação](docs/development-validation.md) distingue CLI nativo, provedores simulados e testes pendentes. Veja também [contribuição](CONTRIBUTING.md), [segurança](SECURITY.md) e [licença MIT](LICENSE).
+## Compatibilidade e suporte
+
+A troca entre abas usa sessões locais vinculadas. Aguarde o turno atual e resolva avisos de permissão quando necessário. No Codex 0.177.4, **Hook stopped** é o cabeçalho do host para o atalho local de retorno. O resultado do Claudexx aparece logo abaixo. Veja [o escopo da validação](docs/development-validation.md) e o [guia de solução de problemas](docs/troubleshooting.md).
+
+[Roadmap](ROADMAP.md) · [Histórico de mudanças](CHANGELOG.md) · [Contribuição](CONTRIBUTING.md) · [Segurança](SECURITY.md) · [Licença MIT](LICENSE)
+
+O Claudexx é um projeto independente. A Anthropic e a OpenAI não mantêm, patrocinam ou endossam o projeto. Os nomes dos dois agentes indicam compatibilidade.

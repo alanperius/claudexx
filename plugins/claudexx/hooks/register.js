@@ -91,8 +91,14 @@ async function transfer($, event) {
     const command = `${details.alias} resume ${details.thread_id}`;
     const copied = await copyCommand($, command, details.copy);
     const clipboard = copied ? "Copied" : details.copy ? "Manual copy needed" : "Skipped";
+    let heading = "✓ Claudexx — Transfer ready";
+    if (details.prior_delivery_uncertain) {
+      heading = "Claudexx — Previous transfer unconfirmed";
+    } else if (details.transfer === "reuse" || details.transfer === "no-excerpts") {
+      heading = "Claudexx — No new excerpts sent";
+    }
     return display([
-      "✓ Claudexx — Transfer ready", "",
+      heading, "",
       "Direction: Claude → Codex",
       `Transfer: ${TRANSFERS[details.transfer]}`,
       `${details.transfer === "initial" ? "Excerpts transferred" : "New excerpts"}: ${details.excerpt_count}`,
@@ -108,6 +114,7 @@ async function transfer($, event) {
       ...(details.transfer === "initial" ? ["", "Open Codex in another terminal tab:"]
         : ["", "Already open on the same local Codex server?",
           "Continue in the linked Codex tab after its current turn finishes.",
+          "No need to run the resume command again.",
           "", "Session closed? Run this command in a terminal:"]),
       "", command, "",
       "If Codex asks which working directory to use, choose Use session directory.",
@@ -145,11 +152,15 @@ async function returnToClaude($, event) {
       "",
       `Codex evidence records: ${details.record_count}`,
       details.current_session ? "Continue in this Claude conversation. Delivery is confirmed after Claude acknowledges the update."
-        : "Run /to-claude in the linked Claude tab.",
+        : "Already open? Run /to-claude in the linked Claude tab.",
       ...(details.command && (details.copy_return || !details.current_session)
         ? ["", ...(details.copy_return
           ? [copied ? "Resume command copied." : "Clipboard unavailable. Copy the resume command manually."] : []),
         details.command]
+        : []),
+      ...(!details.current_session && !details.command
+        ? ["", "Session closed? Open the linked conversation with Claude Code's session picker.",
+          "Set a resume alias with /to-codex --claude-alias in that conversation for future transfers."]
         : []),
       ...(details.receipt ? ["", "Recovery receipt:", details.receipt] : []),
     ].join("\n"));

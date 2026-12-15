@@ -21,7 +21,8 @@ def build(destination):
         for relative, content in members:
             info = zipfile.ZipInfo(relative.as_posix())
             info.create_system = 3
-            info.external_attr = (PACKAGE / relative).stat().st_mode << 16
+            mode = 0o100755 if relative == Path("bin/codexp") else 0o100644
+            info.external_attr = mode << 16
             output.writestr(info, content, compress_type=zipfile.ZIP_DEFLATED)
 
 

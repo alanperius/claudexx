@@ -32,6 +32,19 @@ The [Codex plugin](codex-plugin.md) can prepare the same pending return from the
 
 ## Compatibility and rollback
 
-The package requires Claude Code 2.1.346 or newer. Check `/plugin` for the active Mods list if `/to-codex` is missing. Claude Code policy can disable Mods. Use the external selector to choose a saved session if you cannot use the Mod.
+The package requires Claude Code 2.1.346 or newer. Check `/plugin` for the active Mods list if `/to-codex` is missing. If another component owns the short name, use `/claudexx:to-codex`. That command still requires the Claudexx Mod. Claude Code policy can disable Mods. Use the standalone selector to choose a saved session if you cannot use the Mod.
+
+## Update or roll back
+
+For a marketplace already registered at `main`, refresh the official catalog and update the plugin in the same isolated profile:
+
+```sh
+claude plugin marketplace update claudexx-marketplace
+claude plugin update claudexx@claudexx-marketplace
+```
+
+Open a new tab in that profile after updating. To change the marketplace source, review the currently registered source and its plugins before removing the old catalog and adding the new one. Use `claude plugin uninstall claudexx@claudexx-marketplace` to remove the plugin from that profile. The [privacy guide](privacy.md) describes the local state retained after removal.
+
+If you tested an earlier build labeled `0.3.0-beta.2`, the Claude installer can reuse its versioned cache. To evaluate the final bits side by side, use a fresh isolated profile or start a new session with `--plugin-dir` pointing to `plugins/claudexx` in the verified final checkout. The session-only option keeps the existing marketplace installation available.
 
 For a session-only rollback, open Claude Code with `--plugin-dir` pointing to a verified copy of the previous release. Claude Code uses that copy in place of the installed plugin of the same name for that session. The private archive and bindings stay in the same location.

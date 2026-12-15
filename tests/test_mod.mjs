@@ -245,8 +245,10 @@ test("reports the transferred excerpts and labels an existing tab only condition
   const second = await run("to-codex", "");
   assert.match(second.text, /Transfer: Incremental\nNew excerpts: 1/);
   assert.match(second.text, /Already open on the same local Codex server\?/);
+  assert.match(second.text, /No need to run the resume command again/);
   assert.match(second.text, /Session closed\?/);
   const third = await run("to-codex", "");
+  assert.match(third.text, /^Claudexx — No new excerpts sent/);
   assert.match(third.text, /Transfer: Existing link\nNew excerpts: 0/);
   const clip = { text: `codex resume ${destination}`, surface: "terminal" };
   assert.deepEqual(taps.copies, [clip, clip]);
@@ -257,6 +259,7 @@ test("reports the transferred excerpts and labels an existing tab only condition
   state.unverified_deliveries = [{ records: [], instructions_version: 3 }];
   writeFileSync(binding, JSON.stringify(state));
   const uncertain = await run("to-codex", "--no-copy");
+  assert.match(uncertain.text, /^Claudexx — Previous transfer unconfirmed/);
   assert.match(uncertain.text, /New excerpts: 0\nWarning: a previous delivery is unconfirmed/);
 });
 

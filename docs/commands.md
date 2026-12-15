@@ -7,7 +7,7 @@
 | Prepare a return from inside the linked Codex tab with the 0.3 plugin | `$to-claude` |
 | Prepare the same return without copying | `$to-claude --no-copy` |
 | Queue the linked Codex update for the next Claude message | `/to-claude` in the original Claude tab |
-| Show the recovery receipt for an older plugin or manual recovery | `$to-claude --show-receipt` in Codex or `/to-claude --show-receipt` in Claude |
+| Show the recovery receipt for an older plugin or manual recovery | `$claudexx:to-claude --show-receipt` with the beta.2 Codex plugin or `/to-claude --show-receipt` with the beta.2 Claude plugin |
 | Prepare a return from another Claude tab in the same profile | `/to-claude <Codex UUID>` |
 | Transfer the current Claude conversation with the standalone installer | `/to-codex --max --copy` |
 | Prepare the return when the Codex TUI exits with the standalone installer | `/to-codex --max --copy --offer-return` |
