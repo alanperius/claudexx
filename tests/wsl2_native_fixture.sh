@@ -1,0 +1,91 @@
+#!/bin/sh
+set -eu
+umask 077
+
+payload=$1
+case "$payload" in
+    /mnt/[a-z]/*/ClaudexxFixture*/payload) ;;
+    *) exit 2 ;;
+esac
+test "$(id -u)" -eq 0
+test -r "$payload/SHA256SUMS"
+
+# Install only the fixture prerequisites before entering the isolated namespace.
+if ! (apt-get -qq update &&
+      DEBIAN_FRONTEND=noninteractive apt-get -qq install --no-install-recommends \
+          git iproute2 passwd python3 util-linux) >/tmp/claudexx-fixture-apt.log 2>&1; then
+    echo "The disposable Ubuntu distribution could not install the fixture prerequisites." >&2
+    exit 1
+fi
+groupadd --gid 1000 fixture
+useradd --uid 1000 --gid 1000 --no-create-home --shell /bin/sh fixture
+
+stage=$(mktemp -d /var/tmp/claudexx-wsl.XXXXXXXX)
+test "$(findmnt -rn -o FSTYPE --target "$stage")" = ext4
+install -d "$stage/repo" "$stage/codex" "$stage/claude" "$stage/wheels" "$stage/home" "$stage/tmp"
+for artifact in SHA256SUMS product.tar codex.tar.gz claude.bin pyte.whl wcwidth.whl; do
+    install -m 0600 "$payload/$artifact" "$stage/$artifact"
+done
+(
+    cd "$stage"
+    sha256sum --check --strict --status SHA256SUMS
+)
+tar --extract --file "$stage/product.tar" --directory "$stage/repo"
+tar --extract --gzip --file "$stage/codex.tar.gz" --directory "$stage/codex"
+install -m 0755 "$stage/claude.bin" "$stage/claude/claude"
+install -m 0644 "$stage/pyte.whl" "$stage/wcwidth.whl" "$stage/wheels/"
+chown -R 1000:1000 "$stage"
+
+unshare --mount --propagation private --net --pid --fork --mount-proc \
+    /bin/sh -eu -s -- "$stage" <<'ISOLATED'
+stage=$1
+ip link set lo up
+
+# WSL's host drives are attached with DrvFs or 9p. Detach those mounts only
+# from this private namespace. The distribution and its Windows host retain them.
+mounts=$(findmnt --raw --noheadings --output TARGET,FSTYPE)
+printf '%s\n' "$mounts" | while read -r target type; do
+    case "$type" in
+        9p|drvfs|virtiofs)
+            case "$target" in
+                /mnt/[a-z]|/mnt/[a-z]/*|/mnt/wslg*|/usr/lib/wsl/*)
+                    if findmnt --mountpoint "$target" >/dev/null; then
+                        umount --recursive "$target"
+                    fi ;;
+                *) echo "Unexpected Windows-backed mount in the fixture namespace." >&2; exit 1 ;;
+            esac ;;
+    esac
+done
+if findmnt --raw --noheadings --output FSTYPE | grep -Eq '^(9p|drvfs|virtiofs)$'; then
+    echo "A Windows-backed mount is still present in the fixture namespace." >&2
+    exit 1
+fi
+
+cd "$stage/repo"
+exec setpriv --reuid=1000 --regid=1000 --clear-groups --no-new-privs \
+    env -i PATH="$stage/codex/bin:/usr/bin:/bin" HOME="$stage/home" TMPDIR="$stage/tmp" \
+    XDG_CONFIG_HOME="$stage/home/.config" XDG_STATE_HOME="$stage/home/.local/state" \
+    GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=file \
+    PYTHONPATH="plugins/claudexx:.:$stage/wheels/pyte.whl:$stage/wheels/wcwidth.whl" \
+    python3 -B - "$stage/claude/claude" <<'PYTHON'
+from pathlib import Path
+import os
+import socket
+import subprocess
+import sys
+
+assert os.geteuid() == os.getegid() == 1000 and not os.getgroups()
+assert [name for _, name in socket.if_nameindex()] == ["lo"]
+with socket.socket() as probe:
+    probe.settimeout(1)
+    if probe.connect_ex(("192.0.2.1", 443)) == 0:
+        raise RuntimeError("The fixture can reach a non-loopback address.")
+with socket.socket() as probe:
+    probe.bind(("127.0.0.1", 0))
+mount_types = {line.split(" - ", 1)[1].split()[0] for line in Path("/proc/self/mountinfo").read_text().splitlines()}
+assert not mount_types.intersection({"9p", "drvfs", "virtiofs"})
+print("WSL2 fixture verified an unprivileged user, loopback isolation and no Windows drive mounts.", flush=True)
+for arguments in (["tests/run_regression.py"], ["tests/native_agent_pair.py", "--claude", sys.argv[1]]):
+    subprocess.run([sys.executable, "-B", *arguments], stdin=subprocess.DEVNULL, close_fds=True, check=True)
+PYTHON
+ISOLATED
