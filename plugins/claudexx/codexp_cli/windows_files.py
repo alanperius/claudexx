@@ -49,6 +49,7 @@ DUPLICATE_SAME_ACCESS = 2
 FILE_BASIC_INFO = 0
 FILE_RENAME_INFO = 3
 FILE_DISPOSITION_INFO = 4
+FILE_ID_INFO = 18
 
 
 class FileInformation(ctypes.Structure):
@@ -81,6 +82,10 @@ class AceHead(ctypes.Structure):
 class BasicInformation(ctypes.Structure):
     _fields_ = [("creation", ctypes.c_longlong), ("access", ctypes.c_longlong),
                 ("write", ctypes.c_longlong), ("change", ctypes.c_longlong), ("attributes", wintypes.DWORD)]
+
+
+class FileIdInformation(ctypes.Structure):
+    _fields_ = [("volume", ctypes.c_uint64), ("file_id", ctypes.c_ubyte * 16)]
 
 
 class FileRename(ctypes.Structure):
@@ -206,6 +211,15 @@ def pinned_directory(path):
         for directory in (*reversed(path.parents), path):
             handle, identity = stack.enter_context(opened(directory, directory=True))
         yield handle, identity
+
+
+def directory_identity(handle):
+    info = FileIdInformation()
+    require_ok(get_file_info(handle, FILE_ID_INFO, ctypes.byref(info), ctypes.sizeof(info)))
+    index = int.from_bytes(info.file_id, "little")
+    if not info.volume or not index:
+        raise ValueError("The Windows directory did not provide a stable file identity.")
+    return Identity(info.volume, index)
 
 
 @contextmanager
@@ -338,9 +352,18 @@ def binary_stream(handle, *, writable=False):
 
 
 @contextmanager
-def source_stream(path):
+def source_stream(path, *, projects_root=None):
     path = local_ntfs(path)
-    with pinned_directory(path.parent), opened(path) as (handle, identity):
+    with ExitStack() as stack:
+        if projects_root is None:
+            stack.enter_context(pinned_directory(path.parent))
+        else:
+            allowed, _ = stack.enter_context(pinned_directory(projects_root))
+            actual, _ = stack.enter_context(pinned_directory(path.parent.parent))
+            if directory_identity(allowed) != directory_identity(actual):
+                raise PermissionError("The Windows transcript is outside the selected Claude projects directory.")
+            stack.enter_context(opened(path.parent, directory=True))
+        handle, identity = stack.enter_context(opened(path))
         require_private(handle, owner_only=True)
         with binary_stream(handle) as stream:
             yield stream, identity

@@ -45,9 +45,20 @@ def plugin_profile(profile):
     if not configured:
         raise h.TransferError("Abra a skill em um perfil explícito e isolado do Claude Code.")
     selected = h.require_profile(configured)
-    if profile is not None and h.require_profile(profile) != selected:
+    if profile is not None and not platform_paths.same_profile(h.require_profile(profile), selected):
         raise h.TransferError("O perfil do plugin não corresponde ao perfil da sessão do Claude.")
     return selected
+
+
+def profile_matches(recorded):
+    if sys.platform != "win32":
+        return recorded == str(h.PROFILE)
+    if not recorded or h.PROFILE_IDENTITY is None:
+        return False
+    try:
+        return platform_paths.windows_profile_identity(h.require_profile(recorded)) == h.PROFILE_IDENTITY
+    except (h.TransferError, OSError, ValueError):
+        return False
 
 
 def clipboard_matches(reader, expected, *, timeout=1):
@@ -104,7 +115,7 @@ def launch_details(payload, profile=None, *, plugin_launcher=None, default_alias
         profile = plugin_profile(profile)
     configure(profile=profile)
     configured = os.environ.get("CLAUDE_CONFIG_DIR")
-    if configured and h.require_profile(configured) != h.PROFILE:
+    if configured and not profile_matches(configured):
         raise h.TransferError("The configured Claude profile does not match the session.")
     h.validate_source(Path(payload["transcript_path"]), sid, h.profile_projects())
     command = platform_paths.launcher_command(plugin_launcher) + ["--from-claude", sid, "--profile-dir", str(h.PROFILE)]
@@ -761,7 +772,7 @@ def resolve_return_alias(command, state, configured=None):
     configured = configured or os.environ.get("CODEXP_CLAUDE_COMMAND")
     if not (command or saved or configured):
         settings = saved_settings(platform_paths.private_state())
-        if str(h.PROFILE) == settings.get("profile"):
+        if profile_matches(settings.get("profile")):
             configured = settings.get("claude_command")
     return resolve_alias(command, saved, configured)
 
@@ -783,7 +794,7 @@ def prepare_return(thread_id, command, *, codex_command=None, lock_wait=0, hook_
     with h.locked(directory, wait=lock_wait,
                   on_wait=lambda: print("Waiting for another transfer to finish…", file=sys.stderr)):
         state = load_binding(path, sid, thread_id)
-        if hook_turn and state.get("origin_profile") != str(h.PROFILE):
+        if hook_turn and not profile_matches(state.get("origin_profile")):
             raise h.TransferError("The Claude profile was not confirmed. Run /to-codex in the original Claude tab.")
         command, alias_source = resolve_return_alias(command, state)
         executable = codex_executable(codex_command or state.get("codex_command"))
@@ -937,7 +948,7 @@ def current_hook_binding(payload, profile, *, plugin=False):
         profile = plugin_profile(profile)
     configure(profile=profile)
     configured = os.environ.get("CLAUDE_CONFIG_DIR")
-    if configured and h.require_profile(configured) != h.PROFILE:
+    if configured and not profile_matches(configured):
         raise h.TransferError("The configured Claude profile does not match the return hook.")
     h.validate_source(Path(payload["transcript_path"]), sid, h.profile_projects())
     h.private(h.ROOT.parent, directory=True)
@@ -1427,7 +1438,7 @@ def load_binding(path, sid, retry, *, allow_pending=False):
         state = json.loads(path.read_text(encoding="utf-8"))
         if (not isinstance(state, dict) or state.get("uuid") != sid
                 or state.get("profile_id", h.ROOT.name) != h.ROOT.name
-                or state.get("origin_profile", str(h.PROFILE)) != str(h.PROFILE)):
+                or not profile_matches(state.get("origin_profile", str(h.PROFILE)))):
             raise h.TransferError("The binding does not match the selected Claude session and profile.")
         if state.get("pending_injection") and not allow_pending:
             raise h.TransferError("A previous transfer is unconfirmed. Its context was not sent again. "
@@ -1770,7 +1781,14 @@ def configure(*, profile=None, write=False):
     native_home = codex_home()
     if any(base.is_relative_to(other) or other.is_relative_to(base) for other in (h.PROFILE, native_home)):
         raise h.TransferError("codexp state must be separate from agent profiles.")
-    h.ROOT = platform_paths.profile_state(base, h.PROFILE)
+    try:
+        identity = platform_paths.windows_profile_identity(h.PROFILE) if sys.platform == "win32" else None
+        root = platform_paths.profile_state(base, h.PROFILE, identity=identity)
+    except OSError as exc:
+        raise h.TransferError("The local Windows profile identity could not be verified.") from exc
+    except ValueError as exc:
+        raise h.TransferError(str(exc)) from exc
+    h.PROFILE_IDENTITY, h.ROOT = identity, root
     if write:
         base.parent.mkdir(parents=True, exist_ok=True)
         h.private_dir(base)

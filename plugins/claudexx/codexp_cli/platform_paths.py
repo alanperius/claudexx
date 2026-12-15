@@ -97,9 +97,37 @@ def private_state():
     return authorized_path(os.environ.get("CODEXP_HOME") or default_state())
 
 
-def profile_state(root, profile):
-    profile_key = os.path.normcase(profile) if sys.platform == "win32" else profile
-    key = hashlib.sha256(os.fsencode(profile_key)).hexdigest()[:32]
+def windows_profile_identity(profile):
+    from . import windows_files as win
+
+    with win.pinned_directory(profile) as (handle, _):
+        win.require_private(handle, owner_only=True)
+        return win.directory_identity(handle)
+
+
+def same_profile(first, second):
+    if sys.platform == "win32":
+        from . import windows_files as win
+
+        with win.pinned_directory(first) as (left, _), win.pinned_directory(second) as (right, _):
+            return win.directory_identity(left) == win.directory_identity(right)
+    return first == second
+
+
+def profile_state(root, profile, *, identity=None):
+    if sys.platform == "win32":
+        previous = hashlib.sha256(os.fsencode(os.path.normcase(profile))).hexdigest()[:32]
+        try:
+            (root / "profiles" / previous).lstat()
+        except FileNotFoundError:
+            pass
+        else:
+            raise ValueError("Experimental Windows profile state needs explicit recovery. Its files were preserved.")
+        volume, index = identity if identity is not None else windows_profile_identity(profile)
+        profile_key = f"windows:{volume:016x}:{index:032x}".encode("ascii")
+    else:
+        profile_key = os.fsencode(profile)
+    key = hashlib.sha256(profile_key).hexdigest()[:32]
     return root / "profiles" / key
 
 

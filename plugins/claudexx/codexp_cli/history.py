@@ -27,6 +27,7 @@ else:
 ROOT = default_state()
 PROJECTS = Path.home()
 PROFILE = None
+PROFILE_IDENTITY = None
 
 
 def require_profile(profile):
@@ -129,14 +130,16 @@ def profile_projects(profile=None):
 
 
 def validate_source(source, sid, root):
-    if source.name != f"{sid}.jsonl" or source.parent.parent != root:
+    if source.name != f"{sid}.jsonl" or (not win and source.parent.parent != root):
         raise TransferError("A transcrição não corresponde ao UUID e ao perfil autorizados.")
-    require_profile(source)
+    source = require_profile(source)
     try:
         if win:
-            with win.source_stream(source):
+            with win.source_stream(source, projects_root=root):
                 return source
         mode = source.lstat()
+    except PermissionError as exc:
+        raise TransferError("The transcript does not match the selected Claude profile.") from exc
     except FileNotFoundError:
         raise TransferError("A transcrição da sessão ainda não está disponível.") from None
     if not stat.S_ISREG(mode.st_mode) or mode.st_uid != user_id() or mode.st_nlink != 1:
@@ -173,14 +176,19 @@ class SourceSnapshot(NamedTuple):
 @contextlib.contextmanager
 def source_file(source, sid, profile):
     profile = require_profile(profile if profile is not None else PROFILE)
+    if win:
+        with win.pinned_directory(profile) as (handle, _):
+            if PROFILE_IDENTITY is not None and win.directory_identity(handle) != PROFILE_IDENTITY:
+                raise TransferError("The selected Windows profile changed before reading its transcript.")
+            root = profile_projects(profile)
+            source = validate_source(source, sid, root)
+            with win.source_stream(source, projects_root=root) as (file, identity):
+                info = os.fstat(file.fileno())
+                yield file, SourceSnapshot(identity.volume, identity.index, info.st_size,
+                                           info.st_mtime_ns, info.st_ctime_ns)
+        return
     root = profile_projects(profile)
     validate_source(source, sid, root)
-    if win:
-        with win.source_stream(source) as (file, identity):
-            info = os.fstat(file.fileno())
-            yield file, SourceSnapshot(identity.volume, identity.index, info.st_size,
-                                       info.st_mtime_ns, info.st_ctime_ns)
-        return
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
     root_fd = os.open(root, flags)
     try:
@@ -637,12 +645,13 @@ def replace_archive(temporary, archive, identity):
 
 
 def ingest(source, archive, sid, profile=None, progress=None):
-    prior = archive_report(archive, sid, recover=True)
     if source is None:
+        prior = archive_report(archive, sid, recover=True)
         if prior:
             return prior
         raise TransferError("No transcript or private archive is available for this UUID.")
     with source_file(source, sid, profile) as (file, inode):
+        prior = archive_report(archive, sid, recover=True)
         if progress:
             progress.counts["archive_exists"] = int(prior is not None)
         checkpoint = prior.get("checkpoint") if prior else None
