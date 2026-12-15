@@ -28,7 +28,9 @@ Start a new Codex tab and review the Claudexx hook through Codex's native hook t
 
 Run `/to-codex` in the original Claude conversation once with the 0.3 plugin to register the profile in the existing link. A second transfer is sufficient for a link made with beta.6. A validated link retains its UUID and archive.
 
-In the linked Codex session, submit `$to-claude` by itself. The composer can expand it to `$claudexx:to-claude`; then submit the selected skill. The hook prepares a receipt against finalized native turns and keeps the Codex tab open. In Codex 0.177.4 the terminal shows the result under the native **Hook stopped** notice because the hook ends the submission before a model request. This is separate from shell approval. Add `--no-copy` to keep the current clipboard.
+With both linked beta.2 tabs open, wait for the Codex turn to finish and run `/to-claude` directly in the original Claude tab. Send your next message after the update notice.
+
+To prepare the return from Codex instead, especially when the Claude tab is closed, submit `$claudexx:to-claude` by itself after the turn finishes. Some hosts expand `$to-claude` to this name. The hook prepares a receipt against finalized native turns and keeps the Codex tab open. In Codex 0.177.4 the terminal shows the result under the native **Hook stopped** notice because the hook ends the submission before a model request. This is separate from shell approval. Add `--no-copy` to keep the current clipboard.
 
 The in-session hook has a short local deadline. Codex shows the status, pending record count and resume command. The private return packet can include file and tool evidence from finalized turns. Live Git inspection is deferred to the receiving agent. For a return that exceeds the hook deadline, use the existing return from Claude or the standalone CLI after the Codex turn. A normal prompt passes through without reading the archive.
 

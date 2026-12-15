@@ -31,8 +31,8 @@ With the marketplace, configure the existing aliases through the plugin options 
 ## Two terminal tabs
 
 1. In Claude tab A, use `/to-codex`. Open the linked Codex session in tab B with the printed resume command.
-2. After the Codex turn finishes, submit `$to-claude` with the trusted [Codex plugin](codex-plugin.md). The autocomplete can expand it to `$claudexx:to-claude`. Leave tab B open.
-3. In the original Claude tab, use `/to-claude` and send your next message. If that tab is closed, run the generated Claude resume command and send your next message there. The beta.2 Claude plugin queues the exact pending update on resume.
+2. Wait for the Codex turn to finish. With both beta.2 tabs open, switch directly to tab A and run `/to-claude`. When **Updates ready for your next message** appears, ask your next question.
+3. If tab A is closed, use the optional `$claudexx:to-claude` shortcut in tab B with the trusted [Codex plugin](codex-plugin.md). Run the printed Claude resume command in another terminal tab using the linked profile. The beta.2 plugin queues the update on resume, so ask your question immediately.
 4. To send changes to Codex again, use `/to-codex` and switch back to tab B if it is still open on the same local server. Use the printed resume command if it is closed.
 
 The transfer output reports excerpt counts on the forward path and pending evidence record counts on the return. When a previous delivery is uncertain, it is flagged separately. An open Codex tab connected to the same local server reads added evidence on the next turn. Its earlier displayed transcript may remain unchanged.
