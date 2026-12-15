@@ -95,14 +95,15 @@ def peer_uid(connection):
 class UnixWebSocket:
     def __init__(self, path):
         self.lock = threading.Lock()
-        self.socket = socket.socket(socket.AF_UNIX)
+        family = windows_peer.AF_UNIX if windows_peer else socket.AF_UNIX
+        self.socket = socket.socket(family)
         self.stream = None
         try:
             self.socket.settimeout(4)
             if windows_peer:
                 with windows_peer.endpoint_guard(path):
                     started = windows_peer.time_before_connect()
-                    self.socket.connect(os.fspath(path))
+                    windows_peer.connect(self.socket, path)
                     windows_peer.verify_peer(self.socket, started)
             else:
                 self.socket.connect(os.fspath(path))

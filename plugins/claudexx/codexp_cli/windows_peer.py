@@ -3,9 +3,15 @@
 from contextlib import contextmanager
 import ctypes
 from ctypes import wintypes
+import os
+import select
+import socket
 
 from . import windows_files as win
 
+AF_UNIX = 1
+UNIX_PATH_BYTES = 108
+WSAEWOULDBLOCK = 10035
 SIO_AF_UNIX_GETPEERPID = 0x58000100
 IO_REPARSE_TAG_AF_UNIX = 0x80000023
 FILE_ATTRIBUTE_TAG_INFO = 9
@@ -17,6 +23,7 @@ network = ctypes.WinDLL("ws2_32")
 peer_ioctl = win.api(network, "WSAIoctl", ctypes.c_int, ctypes.c_size_t, win.DWORD,
                      win.PTR, win.DWORD, win.PTR, win.DWORD, win.OUT_DWORD, win.PTR, win.PTR)
 socket_error = win.api(network, "WSAGetLastError", ctypes.c_int)
+connect_socket = win.api(network, "connect", ctypes.c_int, ctypes.c_size_t, win.PTR, ctypes.c_int)
 open_process = win.api(win.kernel, "OpenProcess", win.HANDLE, win.DWORD, win.BOOL, win.DWORD)
 exit_code = win.api(win.kernel, "GetExitCodeProcess", win.BOOL, win.HANDLE, win.OUT_DWORD)
 precise_time = win.api(win.kernel, "GetSystemTimePreciseAsFileTime", None, ctypes.POINTER(wintypes.FILETIME))
@@ -24,6 +31,33 @@ process_times = win.api(win.kernel, "GetProcessTimes", win.BOOL, win.HANDLE,
                         *[ctypes.POINTER(wintypes.FILETIME)] * 4)
 file_info_ex = win.api(win.kernel, "GetFileInformationByHandleEx", win.BOOL, win.HANDLE,
                        ctypes.c_int, win.PTR, win.DWORD)
+
+
+class UnixAddress(ctypes.Structure):
+    _fields_ = [("family", wintypes.USHORT), ("path", ctypes.c_char * UNIX_PATH_BYTES)]
+
+
+def unix_address(path):
+    encoded = os.fsencode(path)
+    if len(encoded) >= UNIX_PATH_BYTES or b"\x00" in encoded:
+        raise ValueError("The Windows Codex home is too long for its native control socket.")
+    return UnixAddress(AF_UNIX, encoded)
+
+
+def connect(connection, path):
+    # Windows provides AF_UNIX even when Python was built without sockaddr_un support.
+    address = unix_address(path)
+    if connect_socket(connection.fileno(), ctypes.byref(address), ctypes.sizeof(address)) == 0:
+        return
+    error = socket_error()
+    if error != WSAEWOULDBLOCK:
+        raise ctypes.WinError(error)
+    _, writable, failed = select.select([], [connection], [connection], connection.gettimeout())
+    if not writable and not failed:
+        raise TimeoutError("The Windows control socket did not connect in time.")
+    error = connection.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
+    if error or failed:
+        raise ctypes.WinError(error or WSAEWOULDBLOCK)
 
 
 class AttributeTag(ctypes.Structure):
