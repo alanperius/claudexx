@@ -80,6 +80,41 @@ class DraftProbe(unittest.TestCase):
                 self.assertTrue(terminal.shows_return_receipt(after=0))
 
 
+class ClaudeDraftProbe(unittest.TestCase):
+    def test_idle_uses_the_last_composer_and_rejects_an_active_turn(self):
+        screen = "❯ previous prompt\nfictional answer\n❯\nauto mode on"
+        self.assertTrue(fixture.WindowsClaude.idle(screen))
+        self.assertFalse(fixture.WindowsClaude.idle(screen + "\nesc to interrupt"))
+        self.assertFalse(fixture.WindowsClaude.idle(screen + "\n❯ unsent input"))
+
+    def test_history_a_late_dialog_and_an_active_turn_do_not_allow_submit(self):
+        command = "/to-codex --no-copy"
+        ready = "❯\nauto mode on"
+        draft = f"❯  {command}\nauto mode on"
+        for observed, current, expected in (
+            (draft, draft, [command.encode(), b"\r"]),
+            (f"❯ {command}\nfictional prior result\n{ready}", ready, [command.encode()]),
+            (draft, draft + "\nDo you want to use this API key?", [command.encode()]),
+            (draft, draft + "\nesc to interrupt", [command.encode()]),
+        ):
+            with self.subTest(observed=observed, current=current):
+                terminal = object.__new__(fixture.WindowsClaude)
+                terminal.send = MagicMock()
+                terminal.return_view = MagicMock(return_value=current)
+
+                def verify_screen(predicate, stage, **_):
+                    if not predicate(ready if stage == "ready composer" else observed):
+                        raise fixture.ClaudeScreenTimeout(stage)
+
+                terminal.wait_screen = verify_screen
+                if expected[-1] == b"\r":
+                    terminal.submit(command)
+                else:
+                    with self.assertRaises(fixture.ClaudeScreenTimeout):
+                        terminal.submit(command)
+                self.assertEqual([call.args[0] for call in terminal.send.call_args_list], expected)
+
+
 class HookFailureProbe(unittest.TestCase):
     def test_instrumentation_only_changes_the_fixture_copy_of_the_windows_hook(self):
         repository = Path(__file__).resolve().parents[1]

@@ -1,10 +1,11 @@
 """ConPTY adapters for shared, synthetic native-agent assertions."""
 
+import re
 import time
 
 import pyte
 
-from native_console_fixture import ClaudeConsole
+from native_console_fixture import ClaudeConsole, ClaudeScreenTimeout
 from windows_conpty import PseudoTerminal
 
 MODAL_HEADINGS = (
@@ -141,4 +142,27 @@ class WindowsTerminal:
 
 
 class WindowsClaude(ClaudeConsole, WindowsTerminal):
-    pass
+    input_blockers = ("quick safety check", "do you want to use this api key?", "esc to interrupt")
+
+    @staticmethod
+    def composer_lines(screen):
+        return [match[1].rstrip() for line in screen.splitlines()
+                if (match := re.fullmatch(r"[ \t]*❯[ \t]*(.*)", line))]
+
+    @classmethod
+    def idle(cls, screen):
+        return cls.ready(screen) and cls.has_draft(screen, "")
+
+    @classmethod
+    def has_draft(cls, screen, text):
+        lowered = screen.lower()
+        return (cls.composer_lines(screen)[-1:] == [text]
+                and not any(blocker in lowered for blocker in cls.input_blockers))
+
+    def submit(self, text):
+        self.wait_screen(self.idle, "ready composer", stable=0.3)
+        self.send(text.encode())
+        self.wait_screen(lambda view: self.has_draft(view, text), "visible draft")
+        if not self.has_draft(self.return_view(), text):
+            raise ClaudeScreenTimeout("visible draft")
+        self.send(b"\r")
