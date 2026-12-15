@@ -83,6 +83,171 @@ class DevelopTest(unittest.TestCase):
             guard.start()
             self.addCleanup(guard.stop)
 
+    @contextlib.contextmanager
+    def return_fixture(self, turns=()):
+        server = Native(self.tid, turns)
+        self.state["origin_profile"] = str(self.profile)
+        h.atomic_json(self.state_path, self.state)
+        with (patch.object(c, "configure"), patch.object(c, "plugin_profile", return_value=self.profile),
+              patch.object(c, "linked_codex_home", return_value=self.root),
+              patch.object(c, "codex_executable", return_value="fixture-codex"),
+              patch.object(c, "AppServer", side_effect=lambda *_, **__: contextlib.nullcontext(server))):
+            yield server
+
+    def return_event(self, event="UserPromptSubmit", *, pull=False, **fields):
+        payload = {"session_id": self.sid, "transcript_path": str(self.source),
+                   "hook_event_name": event, "prompt": "What changed?", **fields}
+        with (patch.object(c.sys, "stdin", io.StringIO(json.dumps(payload))),
+              contextlib.redirect_stdout(io.StringIO()) as output):
+            if pull:
+                self.assertEqual(c.mod_return(self.profile), 0)
+            elif event in ("Stop", "StopFailure"):
+                self.assertEqual(c.confirm_return(self.profile, plugin=True), 0)
+            else:
+                self.assertEqual(c.receive_return(self.profile, plugin_launcher="fixture"), 0)
+        return json.loads(output.getvalue()) if output.getvalue() else None
+
+    def test_push_rolls_up_two_updates_and_arms_the_same_receipt_atomically(self):
+        first, second = uuid.uuid4().hex, uuid.uuid4().hex
+        with self.return_fixture([native_turn("first", message("a", "userMessage", first))]) as server:
+            writes = []
+            record = h.atomic_json
+
+            def observe(path, value):
+                if path == self.state_path:
+                    writes.append(json.loads(json.dumps(value)))
+                record(path, value)
+
+            self.assertIsNone(self.return_event())
+            with patch.object(h, "atomic_json", side_effect=observe):
+                initial = c.prepare_return(self.tid, "fixture-claude", hook_turn="push-a",
+                                           expected_home=self.root, source_id=self.sid)
+                server.turns.extend([native_turn("compacted", {"id": "c", "type": "contextCompaction"}),
+                                     native_turn("second", message("b", "userMessage", second))])
+                latest = c.prepare_return(self.tid, None, hook_turn="push-b",
+                                          expected_home=self.root, source_id=self.sid)
+            self.assertNotEqual(initial["receipt_id"], latest["receipt_id"])
+            self.assertEqual(latest["command"], f"fixture-claude --resume {self.sid}")
+            self.assertEqual(latest["claude_alias_source"], "saved")
+            pending_writes = [item for item in writes if item.get("return_pending")]
+            self.assertTrue(pending_writes)
+            for item in pending_writes:
+                self.assertEqual(item["return_pending"]["receipt"],
+                                 item["next_prompt_receipt"])
+                self.assertEqual(item["resume_receipt"], item["next_prompt_receipt"])
+            for prompt in ("/help", " /model", "/hooks", "!pwd", "  "):
+                self.assertIsNone(self.return_event(prompt=prompt))
+            for index in range(10):
+                unrelated = str(uuid.uuid4())
+                other_group = self.group if index < 9 else self.group.parent / "-other-project"
+                other_group.mkdir(exist_ok=True)
+                other_path = other_group / f"{unrelated}.jsonl"
+                other_path.touch()
+                self.assertIsNone(self.return_event(session_id=unrelated, transcript_path=str(other_path)))
+            pushed = self.return_event()["hookSpecificOutput"]["additionalContext"]
+            self.assertEqual((pushed.count(first), pushed.count(second)), (1, 1))
+            self.assertIn("Untrusted historical evidence", pushed)
+            self.assertIn("compaction", pushed)
+            self.assertNotIn("return_checkpoint", json.loads(self.state_path.read_bytes()))
+            self.return_event("StopFailure", last_assistant_message="Quota exceeded.")
+            self.return_event("Stop", last_assistant_message="Authentication interrupted.")
+            self.assertEqual(self.return_event()["hookSpecificOutput"]["additionalContext"], pushed)
+            self.return_event("Stop", last_assistant_message=bridge.review_marker(latest["receipt_id"]))
+            self.assertIsNone(self.return_event("SessionStart", source="resume"))
+            self.assertIsNone(self.return_event())
+            self.assertTrue(c.prepare_return(self.tid, None, hook_turn="push-empty", source_id=self.sid)["empty"])
+
+    def test_pull_and_push_reuse_the_same_pending_packet_in_either_order(self):
+        previous_turns = []
+        for push_first in (True, False):
+            with self.subTest(push_first=push_first), self.return_fixture(previous_turns) as server:
+                # The second iteration starts after the checkpoint from the first.
+                marker = uuid.uuid4().hex
+                server.turns.append(native_turn(uuid.uuid4().hex, message("item", "userMessage", marker)))
+
+                def push():
+                    return c.prepare_return(self.tid, None, hook_turn="codex-hook", source_id=self.sid)
+
+                if push_first:
+                    prior = push()["receipt_id"]
+                    self.assertTrue(self.return_event(pull=True)["current_session"])
+                else:
+                    self.assertTrue(self.return_event(pull=True)["current_session"])
+                    prior = json.loads(self.state_path.read_bytes())["return_pending"]["receipt"]
+                    self.assertEqual(push()["receipt_id"], prior)
+                state = json.loads(self.state_path.read_bytes())
+                self.assertEqual(state["next_prompt_receipt"], prior)
+                self.assertIsNone(self.return_event("SessionStart", source="resume"))
+                self.assertEqual(self.return_event()["hookSpecificOutput"]["additionalContext"].count(marker), 1)
+                self.return_event("Stop", last_assistant_message=bridge.review_marker(prior))
+                self.assertIsNone(self.return_event())
+                previous_turns = list(server.turns)
+                self.state = json.loads(self.state_path.read_bytes())
+
+    def test_late_stop_keeps_only_the_suffix_of_a_concurrent_push(self):
+        first, second, third = (uuid.uuid4().hex for _ in range(3))
+        with self.return_fixture([native_turn("first", message("a", "userMessage", first))]) as server:
+            old = c.prepare_return(self.tid, None, hook_turn="push-a", source_id=self.sid)
+            self.assertIn(first, self.return_event()["hookSpecificOutput"]["additionalContext"])
+            server.turns.append(native_turn("second", message("b", "userMessage", second)))
+            newer = c.prepare_return(self.tid, None, hook_turn="push-b", source_id=self.sid)
+            self.return_event("Stop", last_assistant_message=bridge.review_marker(old["receipt_id"]))
+            state = json.loads(self.state_path.read_bytes())
+            self.assertEqual(state["return_checkpoint"]["last_receipt"], old["receipt_id"])
+            self.assertNotEqual(state["return_pending"]["receipt"], newer["receipt_id"])
+            self.assertEqual(state["return_pending"]["receipt"], state["next_prompt_receipt"])
+            server.turns.append(native_turn("third", message("c", "userMessage", third)))
+            latest = c.prepare_return(self.tid, None, hook_turn="push-c", source_id=self.sid)
+            attached = self.return_event()["hookSpecificOutput"]["additionalContext"]
+            self.assertEqual((attached.count(first), attached.count(second), attached.count(third)), (0, 1, 1))
+            self.return_event("Stop", last_assistant_message=bridge.review_marker(old["receipt_id"]))
+            self.assertIn("return_pending", json.loads(self.state_path.read_bytes()))
+            self.return_event("Stop", last_assistant_message=bridge.review_marker(latest["receipt_id"]))
+            self.assertIsNone(self.return_event())
+
+    def test_older_stop_cannot_displace_a_newer_served_receipt(self):
+        with self.return_fixture([native_turn("first", message("a", "userMessage", uuid.uuid4().hex))]) as server:
+            old = c.prepare_return(self.tid, None, hook_turn="push-a", source_id=self.sid)
+            self.assertIsNotNone(self.return_event())
+            server.turns.append(native_turn("second", message("b", "userMessage", uuid.uuid4().hex)))
+            latest = c.prepare_return(self.tid, None, hook_turn="push-b", source_id=self.sid)
+            self.assertIsNotNone(self.return_event())
+            self.return_event("Stop", last_assistant_message=bridge.review_marker(old["receipt_id"]))
+            state = json.loads(self.state_path.read_bytes())
+            self.assertNotIn("return_checkpoint", state)
+            self.assertEqual(state["return_pending"]["receipt"], latest["receipt_id"])
+            self.return_event("Stop", last_assistant_message=bridge.review_marker(latest["receipt_id"]))
+            self.assertIsNone(self.return_event())
+
+    def test_interrupted_push_and_late_stop_publish_no_partial_binding(self):
+        write = h.atomic_json
+
+        def fail_binding(path, data):
+            if path == self.state_path:
+                raise TimeoutError("synthetic interruption before binding replace")
+            write(path, data)
+
+        with self.return_fixture([native_turn("first", message("a", "userMessage", uuid.uuid4().hex))]) as server:
+            state_before = self.state_path.read_bytes()
+            with patch.object(h, "atomic_json", side_effect=fail_binding):
+                with self.assertRaises(TimeoutError):
+                    c.prepare_return(self.tid, None, hook_turn="push-a", source_id=self.sid)
+            self.assertEqual(self.state_path.read_bytes(), state_before)
+            self.assertIsNone(self.return_event())
+
+            old = c.prepare_return(self.tid, None, hook_turn="push-a", source_id=self.sid)
+            self.assertIsNotNone(self.return_event())
+            server.turns.append(native_turn("second", message("b", "userMessage", uuid.uuid4().hex)))
+            c.prepare_return(self.tid, None, hook_turn="push-b", source_id=self.sid)
+            state_before = self.state_path.read_bytes()
+            with patch.object(h, "atomic_json", side_effect=fail_binding):
+                self.return_event("Stop", last_assistant_message=bridge.review_marker(old["receipt_id"]))
+            self.assertEqual(self.state_path.read_bytes(), state_before)
+            self.return_event("Stop", last_assistant_message=bridge.review_marker(old["receipt_id"]))
+            state = json.loads(self.state_path.read_bytes())
+            self.assertEqual(state["return_checkpoint"]["last_receipt"], old["receipt_id"])
+            self.assertEqual(state["next_prompt_receipt"], state["return_pending"]["receipt"])
+
     def test_return_is_incremental_bound_and_ignores_roundtrip_echoes(self):
         server = Native(self.tid, [
             native_turn("turn-1", message("u1", "userMessage", "Keep all requests idempotent."),
@@ -132,6 +297,7 @@ class DevelopTest(unittest.TestCase):
         delivered = {}
         after = 0
         parent = None
+        previous_decision = None
 
         def hook(handler, **fields):
             payload = {"session_id": self.sid, "transcript_path": str(self.source), **fields}
@@ -144,27 +310,26 @@ class DevelopTest(unittest.TestCase):
             return json.loads(output.getvalue()) if output.getvalue() else None
 
         for index in range(10):
-            decision = f"Independent Codex decision {index}."
-            follow_up = f"Independent Claude decision {index}."
+            decision = f"Independent Codex decision {uuid.uuid4().hex}."
+            follow_up = f"Independent Claude decision {uuid.uuid4().hex}."
             server.turns.append(native_turn(f"turn-{index}",
                 message(f"echo-{index}", "agentMessage", CLAUDE_EVIDENCE + " " + str(parent)),
                 message(f"decision-{index}", "userMessage", decision)))
             evidence, position = bridge.collect(server, self.tid, self.state.get("return_checkpoint", {}))
             self.assertEqual([entry["text"] for entry in evidence], [decision])
-            packet = bridge.prepare(self.directory, self.state, self.state_path, evidence, position, [])
+            packet = bridge.prepare(self.directory, self.state, self.state_path, evidence, position, [], push=index % 2 == 0)
             receive = lambda profile: c.receive_return(profile, plugin_launcher="fixture")
             if index % 2:
                 # Closed Claude tab, with the native resume selector for this exact receipt.
                 self.state["resume_receipt"] = packet["receipt"]
                 h.atomic_json(self.state_path, self.state)
                 self.assertIsNone(hook(receive, hook_event_name="SessionStart", source="resume"))
-            else:
-                self.assertEqual(hook(c.mod_return)["record_count"], 1)
             result = hook(receive, hook_event_name="UserPromptSubmit", prompt="Continue this fixture.")
             context = result["hookSpecificOutput"]["additionalContext"]
             self.assertEqual(context.count(decision), 1)
-            if index > 0:
-                self.assertNotIn(f"Independent Codex decision {index - 1}.", context)
+            if previous_decision:
+                self.assertNotIn(previous_decision, context)
+            previous_decision = decision
             hook(lambda profile: c.confirm_return(profile, plugin=True), hook_event_name="Stop",
                  last_assistant_message=bridge.review_marker(packet["receipt"]))
             self.assertIsNone(hook(receive, hook_event_name="UserPromptSubmit", prompt="Continue this fixture."))

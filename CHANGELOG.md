@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0-beta.3
+
+- Push from the linked Codex session and continue chatting in the original Claude tab. The same update is ready after a normal resume if Claude was closed.
+- Pull directly from the original Claude tab with `/to-claude` after the Codex turn finishes.
+- Preserve unconfirmed updates and keep the newer records pending if Claude acknowledges an earlier update while a new Push is queued.
+
 ## 0.3.0-beta.2
 
 - Show initial and incremental transfers, confirmed excerpt counts and earlier unconfirmed deliveries. Explain when to switch tabs or use native resume.

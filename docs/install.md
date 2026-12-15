@@ -2,7 +2,7 @@
 
 ## Install the plugins
 
-Use macOS on Apple Silicon, Python 3.10+ and both native CLIs on your `PATH`. The tested versions are Claude Code 2.1.347 with Mods enabled and Codex CLI 0.177.4. The Claude plugin requires 2.1.346 or later. You need repository read access while the channel is private.
+Use macOS on Apple Silicon, Python 3.10+ and both native CLIs on your `PATH`. The tested versions are Claude Code 2.1.347 with Mods enabled and Codex CLI 0.177.4. The Claude plugin requires 2.1.346 or later.
 
 Open the Claude Code profile you use for Claudexx. For a new profile, set `CLAUDE_CONFIG_DIR` to a separate directory. If you set it with `export` in one terminal, repeat that setup in new terminals before running `claude --resume`. An existing profile alias can select it for you. The bridge needs a real transcript under that profile's `projects` directory. Send a message and wait for the turn to finish before the first transfer.
 

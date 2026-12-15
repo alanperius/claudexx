@@ -67,17 +67,16 @@ def outcome(event, *, copy, show_receipt=False):
     command = packet.get("command")
     copied = bool(command and copy and codexp.copy_launch_command(command))
     clipboard = "Copied" if copied else "Manual copy needed" if command and copy else "Skipped"
-    status = "Already prepared; awaiting Claude" if packet["reused"] else "Prepared; awaiting Claude"
-    lines = ["✓ Claudexx — Transfer ready", "", "Direction: Codex → Claude", "Transfer: Incremental",
-             f"Pending evidence records: {packet['record_count']}", f"Status: {status}",
+    status = "Already prepared for your next message" if packet["reused"] else "Ready for your next message"
+    lines = ["✓ Claudexx — Transfer ready", "", "Direction: Codex → Claude", "Context: Incremental",
              f"Claude: {packet['claude_alias'] or 'No resume alias'} ({packet['claude_alias_source']})",
-             f"Codex: {packet['codex_alias']} ({packet['codex_alias_source']})", f"Clipboard: {clipboard}", "",
-             "Already open? Switch to the linked Claude tab, run /to-claude, then send your next message."]
+             f"Status: {status}", f"Clipboard: {clipboard}", "",
+             "Claude already open? Switch to the original Claude tab and continue chatting."]
     if command:
-        lines += ["", "Session closed? Run this command in a terminal:", "", command, "",
+        lines += ["", "Claude closed? Run this command in another terminal:", "", command, "",
                   "Send your next message in the resumed Claude session to receive the update."]
     else:
-        lines += ["", "Session closed? Open the linked conversation with Claude Code's session picker.",
+        lines += ["", "Claude closed? Open the linked conversation with Claude Code's session picker.",
                   "Set a resume alias with /to-codex --claude-alias in that conversation for future transfers."]
     if show_receipt:
         lines += ["", "Recovery receipt:", packet["receipt"]]

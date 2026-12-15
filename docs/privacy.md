@@ -39,7 +39,12 @@ requests, decisions, command status, paths and bounded eligible test output.
 The initial return page is limited to 8,000 UTF-8 bytes by default. The private
 JSON can hold the larger eligible delta, which is available in pages.
 
-The open Claude tab attaches return evidence only after the user runs `/to-claude` or submits the explicit legacy receipt. Resuming the linked Claude UUID can queue a prepared update for the next ordinary prompt. A prepared or displayed receipt does not mark its records delivered.
+A Push from the linked Codex tab or a Pull with `/to-claude` in the original
+Claude tab queues return evidence for the next ordinary Claude message.
+Resuming the linked Claude session also queues a prepared update. The evidence
+is attached when you send that message and may reach the Claude provider.
+Manual recovery still supports an explicit receipt. A receipt is confirmed
+only after Claude acknowledges its evidence.
 
 Selected context, subsequent history consultations and the return context
 can reach your configured providers when the agents use them. The optional
