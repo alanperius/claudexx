@@ -28,7 +28,7 @@ useradd --uid 1000 --gid 1000 --no-create-home --shell /bin/sh fixture
 stage=$(mktemp -d /var/tmp/claudexx-wsl.XXXXXXXX)
 test "$(findmnt -rn -o FSTYPE --target "$stage")" = ext4
 install -d "$stage/repo" "$stage/codex" "$stage/claude" "$stage/wheels" "$stage/home" "$stage/tmp"
-for artifact in SHA256SUMS product.bundle codex.tar.gz claude.bin pyte.whl wcwidth.whl; do
+for artifact in SHA256SUMS product.bundle codex.tar.gz claude.bin pyte.whl wcwidth.whl fixture.sh observer.py; do
     install -m 0600 "$payload/$artifact" "$stage/$artifact"
 done
 (
@@ -87,8 +87,8 @@ exec setpriv --reuid=1000 --regid=1000 --clear-groups --no-new-privs \
     env -i PATH="$stage/codex/bin:/usr/bin:/bin" HOME="$stage/home" TMPDIR="$stage/tmp" \
     XDG_CONFIG_HOME="$stage/home/.config" XDG_STATE_HOME="$stage/home/.local/state" \
     GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=file \
-    PYTHONPATH="plugins/claudexx:.:$stage/wheels/pyte.whl:$stage/wheels/wcwidth.whl" \
-    python3 -B - "$stage/claude/claude" <<'PYTHON'
+    PYTHONPATH="plugins/claudexx:tests:.:$stage/wheels/pyte.whl:$stage/wheels/wcwidth.whl" \
+    python3 -B - "$stage/claude/claude" "$stage/observer.py" <<'PYTHON'
 from pathlib import Path
 import os
 import socket
@@ -106,7 +106,7 @@ with socket.socket() as probe:
 mount_types = {line.split(" - ", 1)[1].split()[0] for line in Path("/proc/self/mountinfo").read_text().splitlines()}
 assert not mount_types.intersection({"9p", "drvfs", "virtiofs"})
 print("WSL2 fixture verified an unprivileged user, loopback isolation and no Windows drive mounts.", flush=True)
-for arguments in (["tests/run_regression.py"], ["tests/native_agent_pair.py", "--claude", sys.argv[1]]):
+for arguments in (["tests/run_regression.py"], [sys.argv[2], "--claude", sys.argv[1]]):
     subprocess.run([sys.executable, "-B", *arguments], stdin=subprocess.DEVNULL, close_fds=True, check=True)
 PYTHON
 ISOLATED
