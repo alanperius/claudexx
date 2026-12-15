@@ -33,8 +33,7 @@ class WindowsCommand(unittest.TestCase):
             shutil.copytree(ROOT / "plugins" / "claudexx", package, ignore=shutil.ignore_patterns("__pycache__"))
             config = json.loads((package / "hooks" / "codex.json").read_text(encoding="utf-8"))
             command = config["hooks"]["UserPromptSubmit"][0]["hooks"][0]["commandWindows"]
-            env = {**os.environ, "PLUGIN_ROOT": str(package)}
-            env.pop("PATHEXT", None)
+            env = {**os.environ, "PLUGIN_ROOT": str(package), "PATHEXT": ".COM;.EXE;.BAT;.CMD"}
             self.assertTrue(command.startswith("python.exe "))
             event = json.dumps({"hook_event_name": "UserPromptSubmit", "prompt": "$claudexx:to-claude"})
             commands = {"PowerShell": ["pwsh", "-NoProfile", "-NonInteractive", "-Command", command],

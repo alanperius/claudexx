@@ -119,19 +119,29 @@ def check_fixture_hook_launcher(hook, workspace, env, progress):
     }
     hook_env = {**env, "PLUGIN_ROOT": str(hook.parent.parent)}
     probe = b'{"hook_event_name":"UserPromptSubmit","prompt":"$claudexx:to-claude"}'
-    for shell, invocation in invocations.items():
-        code, output, errors = run_launcher_probe(invocation, workspace, hook_env, probe)
-        details = errors.decode("utf-8", errors="replace").lower()
-        causes = [label for text, label in HOOK_ERRORS.items() if text in details]
-        progress(f"Installed hook launcher {shell} exit: {code}, JSON: {launcher_verdict(output)}, "
-                 f"stderr: {', '.join(causes) or ('unclassified' if errors else 'empty')}")
+    clean_env = {key: value for key, value in hook_env.items() if key.upper() != "PATHEXT"}
+    for label, probe_env in (("standard PATHEXT", hook_env), ("no PATHEXT", clean_env)):
+        for shell, invocation in invocations.items():
+            code, output, errors = run_launcher_probe(invocation, workspace, probe_env, probe)
+            details = errors.decode("utf-8", errors="replace").lower()
+            causes = [name for message, name in HOOK_ERRORS.items() if message in details]
+            progress(f"Installed hook launcher {shell} ({label}) exit: {code}, JSON: {launcher_verdict(output)}, "
+                     f"stderr: {', '.join(causes) or ('unclassified' if errors else 'empty')}")
 
     check_pipe = 'python.exe -I -B -c "import sys; print(sys.stdin.buffer.read().hex())"'
+    shell_marker = b"fixture-shell-output"
+    shell_check = "[Console]::WriteLine('fixture-shell-output')\n" + check_pipe
     expected_input = {(probe + ending).hex().encode(): verdict for ending, verdict in
                       ((b"", "exact"), (b"\n", "appended-newline"), (b"\r\n", "appended-newline"))}
-    for label, script in (("native standard input", check_pipe), ("explicit pipeline", "$input | " + check_pipe)):
+    expected_input[b""] = "empty-input"
+    for label, script in (("native standard input", shell_check),
+                          ("explicit pipeline", "$input | " + check_pipe)):
         code, output, errors = run_launcher_probe([*shell_args, script + wrapper], workspace, hook_env, probe)
-        verdict = expected_input.get(output.strip(), "missing-or-changed")
+        lines = output.splitlines()
+        if label == "native standard input":
+            progress(f"PowerShell console output observed: {bool(lines and lines[0] == shell_marker)}")
+            lines = lines[1:] if lines and lines[0] == shell_marker else lines
+        verdict = expected_input.get(lines[0], "changed") if len(lines) == 1 else "unexpected-output"
         progress(f"PowerShell {label} exit: {code}, input: {verdict}, stderr: {bool(errors)}")
 
 

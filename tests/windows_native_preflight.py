@@ -121,7 +121,8 @@ trust_level = "trusted"
 ''', encoding="utf-8")
         env = {**os.environ, "CLAUDE_CONFIG_DIR": str(profile), "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
                "DISABLE_AUTOUPDATER": "1", "CODEXP_HOME": str(work / "bridge"), "CODEXP_WORKSPACE": str(workspace),
-               "GIT_ALLOW_PROTOCOL": "file", "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{anthropic_port}"}
+               "GIT_ALLOW_PROTOCOL": "file", "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{anthropic_port}",
+               "PATHEXT": ".COM;.EXE;.BAT;.CMD"}
         if rounds:
             env.update(ANTHROPIC_API_KEY="fixture-not-a-credential", CLAUDE_CODE_DISABLE_THINKING="1",
                        TERM="xterm-256color")
