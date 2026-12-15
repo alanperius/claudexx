@@ -81,3 +81,30 @@ jobs:
                 PYTHONPATH=plugins/claudexx:.:/wheels/pyte.whl:/wheels/wcwidth.whl \
                 python3 -B tests/native_agent_pair.py --claude /native-claude/claude
             '
+
+      - name: Verify the public HTTPS marketplaces from main
+        if: github.ref == 'refs/heads/main'
+        shell: bash
+        run: |
+          lab="$RUNNER_TEMP/claudexx-native"
+          docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --user 1000:1000 --tmpfs /tmp:rw,exec,mode=1777 --tmpfs /fixture:rw,exec,mode=1777 \
+            --mount "type=bind,source=$lab/current,target=/repo,readonly" \
+            --mount "type=bind,source=$lab/codex,target=/native-codex,readonly" \
+            --mount "type=bind,source=$lab/claude,target=/native-claude,readonly" \
+            --workdir /repo \
+            docker.io/library/node@sha256:a9d1a8d55c021ed343f07bf360b214da01a663c00e1ea1ab925e64b296611a31 \
+            sh -eu -c '
+              fixture_root="$(mktemp -d /fixture/marketplaces.XXXXXXXX)"
+              mkdir "$fixture_root/home" "$fixture_root/claude" "$fixture_root/codex"
+              exec env -i PATH="/native-codex/bin:/native-claude:$PATH" HOME="$fixture_root/home" \
+                TMPDIR=/tmp CLAUDE_CONFIG_DIR="$fixture_root/claude" CODEX_HOME="$fixture_root/codex" \
+                GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 \
+                GIT_ALLOW_PROTOCOL=https GIT_SSH_COMMAND=false CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
+                DISABLE_AUTOUPDATER=1 sh -eu -c '"'"'
+                  claude plugin install claudexx --marketplace https://github.com/alanperius/claudexx.git#main
+                  codex plugin marketplace add https://github.com/alanperius/claudexx.git --ref main
+                  codex plugin add claudexx@claudexx-local
+                  python3 -B tools/check_marketplace_install.py
+                '"'"'
+            '

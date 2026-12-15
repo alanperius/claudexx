@@ -8,7 +8,8 @@ agent or exercise Windows session handling.
 | --- | --- | --- |
 | macOS Apple Silicon | Tested with both official CLIs and simulated providers | POSIX regressions, package |
 | macOS Intel | Not yet verified end to end | POSIX regressions, package |
-| Ubuntu 22.04 and 24.04 x64 | Experimental until native validation | POSIX regressions, package, native integration on Ubuntu 24.04 |
+| Ubuntu 22.04 x64 | Partially tested (synthetic POSIX regression) | POSIX regressions, package |
+| Linux x64 on the Ubuntu 24.04 runner | Tested with both official CLIs and simulated providers in a Debian container | POSIX regressions, package, native integration |
 | Linux ARM64 | Tested with both official CLIs and simulated providers in a virtualized Debian container | Ubuntu 24.04 ARM64 POSIX regressions and package |
 | Windows Server 2022 and 2025 x64 | Runtime unsupported | Package in PowerShell, plus Git Bash on 2025 |
 | Windows 11 ARM64 | Runtime unsupported | Package in PowerShell |
