@@ -96,7 +96,9 @@ async function transfer($, event) {
       return display(`Claudexx: ${typeof details.error === "string" ? details.error : "could not prepare the transfer."}`);
     }
     const command = `${details.alias} resume ${details.thread_id}`;
-    const copied = await copyCommand($, command, details.copy);
+    const copied = details.copy && (typeof details.clipboard_copied === "boolean"
+      ? details.clipboard_copied
+      : await copyCommand($, command, true));
     const clipboard = copied ? "Copied" : details.copy ? "Manual copy needed" : "Skipped";
     let heading = "✓ Claudexx — Transfer ready";
     if (details.prior_delivery_uncertain) {

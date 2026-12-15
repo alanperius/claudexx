@@ -164,6 +164,14 @@ def mod_command(profile, plugin_launcher):
         with Progress(args.mode, quiet=args.quiet, verbose=args.verbose, timings=args.timings, stream=summary,
                       on_update=lambda message: print(json.dumps({"progress": message}), flush=True)) as progress:
             details = prepare_and_launch(args, progress)
+        if sys.platform == "win32":
+            details["clipboard_copied"] = False
+            if details["copy"]:
+                command = f'{details["alias"]} resume {details["thread_id"]}'
+                try:
+                    details["clipboard_copied"] = copy_launch_command(command)
+                except (OSError, ValueError):
+                    pass  # The prepared session remains available for manual resume.
         if args.timings or args.verbose:
             details["summary"] = summary.getvalue()
     except h.TransferError as exc:

@@ -8,6 +8,7 @@ on:
     branches: [feature/beta6-windows]
     paths:
       - '.github/workflows/windows-native.yml'
+      - 'plugins/claudexx/**'
       - 'tests/native_console_fixture.py'
       - 'tests/native_fixture_providers.py'
       - 'tests/windows_native_preflight.py'

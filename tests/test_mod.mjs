@@ -82,6 +82,14 @@ function harness(t, opts = {}) {
     }, spawn: async function* (options) {
       const { argv } = options;
       taps.process.push({ argv, options });
+      if (opts.nativeClipboard !== undefined) {
+        yield { stream: "stdout", text: JSON.stringify({
+          alias: "codex", alias_source: "default", claude_alias: null, claude_alias_source: "default",
+          thread_id: destination, mode: "max", offer_return: true, copy: true,
+          transfer: "initial", excerpt_count: 1, clipboard_copied: opts.nativeClipboard,
+        }) + "\n" };
+        return { code: 0 };
+      }
       const { status, stdout, error } = spawnSync(argv[0], argv.slice(1), {
         cwd: options.cwd, encoding: "utf8", input: options.input,
         env: {
@@ -223,6 +231,16 @@ for (const copy of ["deny", "throw"]) {
     assert.ok(text.split("\n").includes(taps.copies[0].text));
   });
 }
+
+test("uses the native clipboard result without asking the terminal to copy again", async (t) => {
+  for (const nativeClipboard of [true, false]) {
+    const { run, taps } = harness(t, { nativeClipboard });
+    const { text } = await run("to-codex");
+    assert.ok(text.includes(nativeClipboard ? "Clipboard: Copied" : "Clipboard: Manual copy needed"));
+    assert.ok(text.split("\n").includes(`codex resume ${destination}`));
+    assert.equal(taps.copies.length, 0);
+  }
+});
 
 test("dispatches the namespaced command without next and keeps internal flags out of the resume command", async (t) => {
   const { run, taps } = harness(t, { configuredAlias: "unused-default" });

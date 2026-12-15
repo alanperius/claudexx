@@ -982,6 +982,27 @@ class DevelopTest(unittest.TestCase):
             settings["profile"] = str(self.root / "other-profile")
             self.assertEqual(c.resolve_return_alias(None, {}), (None, "default"))
 
+    def test_windows_mod_reports_native_copy_result_for_only_the_verified_command(self):
+        payload = {"session_id": self.sid, "transcript_path": str(self.source), "command_args": ""}
+        for requested, result in ((True, True), (True, False), (False, False), (True, OSError("fixture clipboard busy"))):
+            with self.subTest(requested=requested, result=result):
+                output = io.StringIO()
+                details = {"alias": "test-codex", "thread_id": self.tid, "copy": requested}
+                with (patch.object(c.sys, "stdin", io.StringIO(json.dumps(payload))),
+                      patch.object(c.sys, "platform", "win32"), contextlib.redirect_stdout(output),
+                      patch.object(c, "plugin_profile", return_value=self.profile), patch.object(c, "configure"),
+                      patch.object(h, "profile_projects", return_value=self.source.parent),
+                      patch.object(h, "validate_source"), patch.object(c, "prepare_and_launch", return_value=details),
+                      patch.object(c, "copy_launch_command", side_effect=[result]) as copy):
+                    self.assertEqual(c.mod_command(self.profile, self.root / "codexp.py"), 0)
+                outcome = json.loads(output.getvalue())
+                self.assertEqual(outcome["thread_id"], self.tid)
+                self.assertIs(outcome["clipboard_copied"], result is True)
+                if requested:
+                    copy.assert_called_once_with(f"test-codex resume {self.tid}")
+                else:
+                    copy.assert_not_called()
+
     def test_standalone_summary_does_not_poison_a_native_binding_for_the_mod(self):
         class Terminal(io.StringIO):
             def isatty(self):
