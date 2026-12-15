@@ -83,5 +83,5 @@ jobs:
           $lab = Join-Path $env:RUNNER_TEMP 'claudexx-windows-native'
           $candidate = @(Get-ChildItem (Join-Path $lab 'codex') -Filter codex.exe -File -Recurse)
           if ($candidate.Length -ne 1) { throw 'Expected one official Codex launcher.' }
-          python -B tests/windows_temporary_account.py --codex $candidate[0].FullName --claude (Join-Path $lab 'claude.exe') --rounds 10
+          python -B tests/windows_temporary_account.py --codex $candidate[0].FullName --claude (Join-Path $lab 'claude.exe') --rounds 10 --diagnose-hook
           exit $LASTEXITCODE

@@ -251,11 +251,14 @@ if __name__ == "__main__":
     parser.add_argument("--codex", type=Path)
     parser.add_argument("--claude", type=Path)
     parser.add_argument("--rounds", type=int, choices=range(11), default=0)
+    parser.add_argument("--diagnose-hook", action="store_true")
     arguments = parser.parse_args()
     if bool(arguments.codex) != bool(arguments.claude):
         parser.error("Provide both pinned official binaries or neither.")
     if arguments.rounds and not arguments.codex:
         parser.error("Round trips require both pinned official binaries.")
+    if arguments.diagnose_hook and not arguments.rounds:
+        parser.error("Hook diagnostics require the isolated round-trip fixture.")
     binaries = []
     script = Path(__file__).with_name("windows_transport_probe.py")
     if arguments.codex:
@@ -274,6 +277,8 @@ if __name__ == "__main__":
                     parser.error("Round trips require the two staged fixture wheels.")
                 env["PYTHONPATH"] += os.pathsep + os.pathsep.join(map(str, wheels))
                 inputs += ["--rounds", str(arguments.rounds)]
+            if arguments.diagnose_hook:
+                inputs.append("--diagnose-hook")
             deadline = 480_000 if arguments.rounds else 180_000
             code = run_on_desktop(account, script, inputs, env, desktop, deadline_ms=deadline)
             if not report.is_file():

@@ -5,15 +5,18 @@ import ctypes
 import json
 from pathlib import Path
 import re
+import stat
 import subprocess
 import tempfile
 import time
 
-from codexp_cli import history
+from codexp_cli import history, package_files
 from codexp_cli import windows_clipboard as clipboard
 from native_console_fixture import exercise_rounds, fixture_transcript
 from windows_native_console import ReturnCommandNotDisplayed, WindowsClaude, WindowsTerminal
 
+HOOK_STDERR = "claudexx-fixture-hook.stderr"
+STDERR_REDIRECT = " 2>" + HOOK_STDERR
 HOOK_ERRORS = {
     "access is denied": "access-denied",
     "permission denied": "permission-denied",
@@ -29,7 +32,48 @@ HOOK_ERRORS = {
     "traceback": "python-error",
     "os error 2": "os-error-2",
     "os error 5": "os-error-5",
+    "unexpected token": "shell-unexpected-token",
+    "missing the terminator": "shell-missing-terminator",
+    "was unexpected at this time": "shell-unexpected-argument",
+    "the syntax of the command is incorrect": "cmd-invalid-syntax",
+    "can't open file": "cannot-open-python-file",
+    "python was not found": "python-not-found",
 }
+
+
+def diagnostic_marketplace(repository, work):
+    """Create an instrumented copy of the exact fixture package and catalogs."""
+    catalog = work / "hook diagnostic marketplace"
+    package = Path("plugins/claudexx")
+    for relative in (Path(".agents/plugins/marketplace.json"), Path(".claude-plugin/marketplace.json"),
+                     *(package / file for file in package_files.PLUGIN)):
+        target = catalog / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(package_files.read_member(repository, relative))
+    hook = catalog / package / "hooks/codex.json"
+    settings = json.loads(hook.read_bytes())
+    settings["hooks"]["UserPromptSubmit"][0]["hooks"][0]["commandWindows"] += STDERR_REDIRECT
+    hook.write_text(json.dumps(settings), encoding="utf-8")
+    return catalog
+
+
+def report_stderr(workspace, progress):
+    output = workspace / HOOK_STDERR
+    try:
+        info = output.lstat()
+    except FileNotFoundError:
+        progress("Hook stderr file was not created.")
+        return
+    if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+            or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+            or output.resolve(strict=True) != output):
+        raise ValueError("Unexpected diagnostic file identity")
+    with output.open("rb") as stream:
+        bounded = stream.read(4096)
+    encoding = "utf-16" if bounded.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8"
+    details = bounded.decode(encoding, errors="replace").lower()
+    causes = [label for text, label in HOOK_ERRORS.items() if text in details]
+    progress(f"Hook stderr sampled bytes: {len(bounded)}, classified result: {', '.join(causes) or 'none'}")
 
 
 def fixture_hook_command(hook):
@@ -37,9 +81,9 @@ def fixture_hook_command(hook):
     return settings["hooks"]["UserPromptSubmit"][0]["hooks"][0]["commandWindows"]
 
 
-def check_fixture_hook_launcher(hook, workspace, env):
+def check_fixture_hook_launcher(hook, workspace, env, progress):
     """Prove the installed launcher can read synthetic input under the guest account."""
-    command = fixture_hook_command(hook)
+    command = fixture_hook_command(hook).removesuffix(STDERR_REDIRECT)
     shell = env["COMSPEC"]
     invocation = f'"{shell}" /D /S /C "{command}"'
     hook_env = {**env, "PLUGIN_ROOT": str(hook.parent.parent)}
@@ -49,8 +93,10 @@ def check_fixture_hook_launcher(hook, workspace, env):
                                 stderr=subprocess.STDOUT, timeout=10)
         output.seek(0)
         summary = output.read(2049)
+    progress(f"Installed hook launcher exit code: {result.returncode}")
     assert result.returncode == 0 and len(summary) <= 2048, "Unexpected direct hook command result"
-    assert json.loads(summary).get("continue") is False
+    verdict = json.loads(summary)
+    assert verdict.get("continue") is False and "UUID" in verdict.get("systemMessage", "")
 
 
 def report_hook_failure(server, thread, workspace, expected_hook, progress):
@@ -103,9 +149,11 @@ def report_hook_failure(server, thread, workspace, expected_hook, progress):
         progress(f"App Server diagnostic stopped: {type(error).__name__}")
 
 
-def describe_failed_push(failure, server, thread, workspace, expected_hook, progress):
+def describe_failed_push(failure, server, thread, workspace, expected_hook, progress, *, diagnose_hook=False):
     with suppress(Exception):
         progress("Return indicators: " + (", ".join(failure.indicators) or "none"))
+        if diagnose_hook:
+            report_stderr(workspace, progress)
         report_hook_failure(server, thread, workspace, expected_hook, progress)
 
 
@@ -128,10 +176,11 @@ def isolated_clipboard():
         clipboard.close_clipboard()
 
 
-def start_round_trips(claude, codex, work, workspace, env, server, codex_cache, anthropic, openai, rounds, progress):
+def start_round_trips(claude, codex, work, workspace, env, server, codex_cache, anthropic, openai, rounds, progress,
+                      *, diagnose_hook=False):
     hook = codex_cache / "hooks" / "codex.json"
     progress("Checking the installed Windows hook launcher with synthetic input")
-    check_fixture_hook_launcher(hook, workspace, env)
+    check_fixture_hook_launcher(hook, workspace, env, progress)
     profile = Path(env["CLAUDE_CONFIG_DIR"])
     (profile / ".claude.json").write_text(json.dumps({"hasCompletedOnboarding": True, "theme": "dark"}), encoding="utf-8")
     sid, source = fixture_transcript(profile, workspace, "2.1.347")
@@ -157,5 +206,5 @@ def start_round_trips(claude, codex, work, workspace, env, server, codex_cache, 
                 exercise_rounds(claude_terminal, codex_terminal, anthropic, openai, binding, isolated_clipboard,
                                 sid, thread, rounds, progress=progress)
         except ReturnCommandNotDisplayed as exc:
-            describe_failed_push(exc, server, thread, workspace, hook, progress)
+            describe_failed_push(exc, server, thread, workspace, hook, progress, diagnose_hook=diagnose_hook)
             raise

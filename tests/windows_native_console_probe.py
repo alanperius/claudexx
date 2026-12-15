@@ -1,11 +1,13 @@
 """Verify that ConPTY drafts cannot accidentally submit a history line or modal."""
 
-import unittest
 from pathlib import Path
+import tempfile
+import unittest
 from unittest.mock import MagicMock, patch
 
 import windows_native_console as fixture
-from windows_native_roundtrip import describe_failed_push, report_hook_failure
+from windows_native_roundtrip import (HOOK_STDERR, STDERR_REDIRECT, describe_failed_push,
+                                     diagnostic_marketplace, fixture_hook_command, report_hook_failure, report_stderr)
 
 
 class DraftProbe(unittest.TestCase):
@@ -79,6 +81,28 @@ class DraftProbe(unittest.TestCase):
 
 
 class HookFailureProbe(unittest.TestCase):
+    def test_instrumentation_only_changes_the_fixture_copy_of_the_windows_hook(self):
+        repository = Path(__file__).resolve().parents[1]
+        relative = Path("plugins/claudexx/hooks/codex.json")
+        original = (repository / relative).read_bytes()
+        with tempfile.TemporaryDirectory() as work:
+            copy = diagnostic_marketplace(repository, Path(work).resolve())
+            self.assertEqual(fixture_hook_command(copy / relative),
+                             fixture_hook_command(repository / relative) + STDERR_REDIRECT)
+            for path in copy.rglob("*"):
+                if path.is_file() and path != copy / relative:
+                    self.assertEqual(path.read_bytes(), (repository / path.relative_to(copy)).read_bytes())
+        self.assertEqual((repository / relative).read_bytes(), original)
+
+    def test_stderr_classifier_reads_bounded_utf16_without_echoing_content(self):
+        with tempfile.TemporaryDirectory() as work:
+            workspace = Path(work).resolve()
+            error = "Unexpected token fictional marker with project-like text"
+            (workspace / HOOK_STDERR).write_bytes((error + ("X" * 5000)).encode("utf-16"))
+            result = []
+            report_stderr(workspace, result.append)
+        self.assertEqual(result, ["Hook stderr sampled bytes: 4096, classified result: shell-unexpected-token"])
+
     def test_only_the_expected_turn_contributes_allowlisted_hook_diagnostics(self):
         source = Path("fixture-plugin/hooks/codex.json")
         installed = {"eventName": "userPromptSubmit", "trustStatus": "trusted",

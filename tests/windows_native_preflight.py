@@ -45,8 +45,7 @@ def run(command, cwd, env, timeout=30, *, version_output=False):
     return last_output
 
 
-def assert_package(cache):
-    plugin = ROOT / "plugins" / "claudexx"
+def assert_package(cache, plugin):
     expected = {relative: package_files.read_member(plugin, relative) for relative in package_files.PLUGIN}
     installed = {path.relative_to(cache): path.read_bytes() for path in cache.rglob("*") if path.is_file()}
     if installed != expected:
@@ -77,7 +76,7 @@ def console_probe(root, env):
         wait(b"PTY ECHO:" + marker.encode())
 
 
-def preflight(codex_binary, claude_binary, work, progress, *, rounds=0):
+def preflight(codex_binary, claude_binary, work, progress, *, rounds=0, diagnose_hook=False):
     profile = work / "claude synthetic"
     workspace = work / "workspace résumé"
     python = work / "python"
@@ -93,7 +92,7 @@ def preflight(codex_binary, claude_binary, work, progress, *, rounds=0):
         if rounds:
             from native_console_fixture import assert_request_budget
             from native_fixture_providers import loopback_pair
-            from windows_native_roundtrip import start_round_trips
+            from windows_native_roundtrip import diagnostic_marketplace, start_round_trips
 
             anthropic, openai = stack.enter_context(loopback_pair())
             anthropic_port, openai_port = anthropic.server_port, openai.server_port
@@ -140,9 +139,10 @@ trust_level = "trusted"
         assert codex_reported in (codex_version, f"codex-cli {codex_version}"), "Unexpected Codex CLI version."
         assert claude_reported in (claude_version, f"{claude_version} (Claude Code)"), "Unexpected Claude CLI version."
         progress("Installing both official plugins from the fixture marketplace")
-        for binary, action, name in ((claude_binary, "install", "claudexx@claudexx-marketplace"),
-                                     (codex_binary, "add", "claudexx@claudexx-local")):
-            run([binary, "plugin", "marketplace", "add", str(ROOT)], workspace, env)
+        codex_market = diagnostic_marketplace(ROOT, work) if diagnose_hook else ROOT
+        for binary, action, name, marketplace in ((claude_binary, "install", "claudexx@claudexx-marketplace", ROOT),
+                                                  (codex_binary, "add", "claudexx@claudexx-local", codex_market)):
+            run([binary, "plugin", "marketplace", "add", str(marketplace)], workspace, env)
             run([binary, "plugin", action, name], workspace, env)
         version = (ROOT / "plugins" / "claudexx" / "codexp_cli" / "VERSION").read_text(encoding="utf-8").strip()
         if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[a-z]+\.[0-9]+)?", version):
@@ -150,17 +150,20 @@ trust_level = "trusted"
         claude_cache = profile / "plugins" / "cache" / "claudexx-marketplace" / "claudexx" / version
         codex_cache = codex_root / "plugins" / "cache" / "claudexx-local" / "claudexx" / version
         progress("Checking both installed plugin packages")
-        digest = assert_package(claude_cache)
-        assert digest == assert_package(codex_cache)
+        digest = assert_package(claude_cache, ROOT / "plugins" / "claudexx")
+        codex_digest = assert_package(codex_cache, codex_market / "plugins" / "claudexx")
+        if not diagnose_hook:
+            assert digest == codex_digest
         progress("Checking the official foreground App Server on its protected control socket")
         with foreground_app_server(codex_binary, workspace, env, codex_root) as server:
             if rounds:
                 start_round_trips(claude_binary, codex_binary, work, workspace, env, server, codex_cache,
-                                  anthropic, openai, rounds, progress)
+                                  anthropic, openai, rounds, progress, diagnose_hook=diagnose_hook)
         if rounds:
             assert_request_budget(anthropic, openai, rounds)
         return {"codex": codex_version, "claude": claude_version, "plugin_packages": version,
-                "package_digest": digest, "conpty": True, "foreground_app_server": True,
+                "claude_package_digest": digest, "codex_package_digest": codex_digest,
+                "instrumented_codex_hook": diagnose_hook, "conpty": True, "foreground_app_server": True,
                 "verified_round_trips": rounds, "codex_loopback_requests": len(openai.received) if rounds else 0,
                 "claude_loopback_requests": len(anthropic.captured) if rounds else 0}
 
@@ -245,12 +248,16 @@ def main():
     parser.add_argument("codex", type=Path)
     parser.add_argument("claude", type=Path)
     parser.add_argument("--rounds", type=int, choices=range(11), default=0)
+    parser.add_argument("--diagnose-hook", action="store_true")
     args = parser.parse_args()
+    if args.diagnose_hook and not args.rounds:
+        parser.error("Hook diagnostics require the isolated round-trip fixture.")
     home = disposable_codex_home(args.report)
     with args.report.open("x", encoding="utf-8", buffering=1) as report:
         try:
             result = preflight(args.codex.resolve(strict=True), args.claude.resolve(strict=True), home.parent,
-                               lambda stage: print(stage, file=report, flush=True), rounds=args.rounds)
+                               lambda stage: print(stage, file=report, flush=True), rounds=args.rounds,
+                               diagnose_hook=args.diagnose_hook)
             if args.rounds:
                 shutil.rmtree(home.parent / "bridge")
             # Only the disposable account can enter the server's private control
