@@ -103,15 +103,42 @@ def profile_state(root, profile):
     return root / "profiles" / key
 
 
-def shell_command(arguments):
-    if sys.platform != "win32":
-        return shlex.join(arguments)
-    if any(any(ord(character) < 32 or ord(character) == 127 for character in arg) for arg in arguments):
+def powershell_word(value):
+    if any(ord(character) < 32 or ord(character) == 127 for character in value):
         raise ValueError("The command contains a value that cannot be printed safely on one line.")
-    words = [arg if re.fullmatch(r"[a-zA-Z0-9_./-]+", arg)
-             else "'" + re.sub(r"['‘’‚‛]", lambda match: match[0] * 2, arg) + "'"
-             for arg in arguments]
-    return ("& " if words[0].startswith("'") else "") + " ".join(words)
+    escaped = re.sub(r"['‘’‚‛]", lambda match: match[0] * 2, value)
+    return f"'{escaped}'"
+
+
+def shell_command(arguments, *, state_home=None):
+    if sys.platform != "win32":
+        line = shlex.join(arguments)
+        return f"CODEXP_HOME={shlex.quote(str(state_home))} {line}" if state_home else line
+    words = [arg if re.fullmatch(r"[a-zA-Z0-9_./-]+", arg) else powershell_word(arg) for arg in arguments]
+    line = ("& " if words[0].startswith("'") else "") + " ".join(words)
+    if state_home:
+        state = powershell_word(str(state_home))
+        line = (f"& {{ $prior = $env:CODEXP_HOME; try {{ $env:CODEXP_HOME = {state}; {line} }} "
+                "finally { $env:CODEXP_HOME = $prior } }")
+    return line
+
+
+def native_executable(name):
+    if sys.platform != "win32":
+        return shutil.which(name)
+    if not name.lower().endswith(".exe"):
+        name += ".exe"
+    current = Path.cwd()
+    for component in os.get_exec_path():
+        directory = Path(component.strip('"'))
+        if not directory.is_absolute() or directory == current:
+            continue
+        candidate = directory / name
+        if candidate.is_file():
+            target = candidate.resolve(strict=True)
+            if target.suffix.lower() == ".exe":
+                return str(candidate)
+    return None
 
 
 def launcher_command(launcher):

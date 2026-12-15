@@ -228,6 +228,17 @@ class DevelopTest(unittest.TestCase):
             self.assertIn(marker_b, recovery)
             self.assertIsNone(self.return_event())
 
+    def test_rejects_partial_turn_items_before_preparing_a_return(self):
+        missing = native_turn("older", message("answer", "agentMessage", "An incomplete synthetic response"))
+        newer = native_turn("newer", message("answer2", "agentMessage", "A newer synthetic response"))
+        for view in ("summary", "notLoaded", None):
+            with self.subTest(view=view), self.return_fixture([dict(missing, itemsView=view), newer]):
+                original = self.state_path.read_bytes()
+                with self.assertRaisesRegex(h.TransferError, "did not provide full turn items"):
+                    c.prepare_return(self.tid, None, source_id=self.sid)
+                self.assertEqual(self.state_path.read_bytes(), original)
+                self.assertEqual(list(self.directory.glob("*.return.json")), [])
+
     def test_return_archive_keeps_old_ids_and_a_backward_compatible_active_receipt(self):
         evidence, receipts = [], []
         with self.return_fixture():

@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from codexp_cli import platform_paths
 
@@ -54,6 +55,32 @@ class WindowsCommand(unittest.TestCase):
             self.assertEqual(json.loads(actual), args)
             with self.assertRaises(ValueError):
                 platform_paths.shell_command([sys.executable, "line\nbreak"])
+
+
+    def test_scoped_state_path_reaches_the_child_without_changing_the_shell(self):
+        state = r"C:\work\résumé's $state"
+        line = platform_paths.shell_command(
+            [sys.executable, "-I", "-c", "import json,os; print(json.dumps(os.environ.get('CODEXP_HOME')))"],
+            state_home=state,
+        )
+        script = f"$env:CODEXP_HOME = 'old'; {line}; if ($env:CODEXP_HOME -ne 'old') {{ exit 1 }}"
+        result = subprocess.check_output(["pwsh", "-NoProfile", "-NonInteractive", "-Command", script],
+                                         text=True, timeout=10)
+        self.assertEqual(json.loads(result), state)
+
+    def test_native_discovery_ignores_batch_shims_and_the_working_directory(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary).resolve()
+            installed = base / "bin"
+            installed.mkdir()
+            (installed / "codex.cmd").touch()
+            (base / "codex.exe").touch()
+            path = os.pathsep.join(map(str, (Path('.'), base, installed)))
+            with patch.dict(os.environ, {"PATH": path}), patch.object(Path, "cwd", return_value=base):
+                self.assertIsNone(platform_paths.native_executable("codex"))
+                executable = installed / "codex.exe"
+                executable.touch()
+                self.assertEqual(platform_paths.native_executable("codex"), str(executable))
 
 
 if __name__ == "__main__":

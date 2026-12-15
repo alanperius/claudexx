@@ -466,7 +466,7 @@ def restore_permissions(binary, cwd, env, state, state_path, *, use_daemon=False
 
 
 def run_git(root, *args):
-    executable = shutil.which("git")
+    executable = platform_paths.native_executable("git")
     if not executable:
         return None
     env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
@@ -672,13 +672,11 @@ def needs_native_reference(state, native):
 def reference(sid, launcher=None, *, native=False):
     argv = platform_paths.launcher_command(launcher)
     profile = ["--profile-dir", str(h.PROFILE)] if native else []
+    state_home = platform_paths.private_state() if native else None
     search = platform_paths.shell_command(argv + ["history", sid] + profile
-        + ["--text", "TEMA", "--text", "DECISÃO", "--any", "--rank", "--around", "2", "--budget", "6000"])
-    return_command = platform_paths.shell_command(argv + profile + ["--to-claude"])
-    if native and sys.platform != "win32":
-        state = f"CODEXP_HOME={shlex.quote(str(platform_paths.private_state()))}"
-        search = f"{state} {search}"
-        return_command = f"{state} {return_command}"
+        + ["--text", "TEMA", "--text", "DECISÃO", "--any", "--rank", "--around", "2", "--budget", "6000"],
+        state_home=state_home)
+    return_command = platform_paths.shell_command(argv + profile + ["--to-claude"], state_home=state_home)
     return (
         f"Instruções de continuidade codexp v{INSTRUCTIONS_VERSION} para a sessão Claude Code {sid}. "
         "Use esta versão para atualizar as orientações de continuidade anteriores do codexp. "
@@ -733,8 +731,10 @@ def source_for_thread(thread_id):
 def codex_executable(command=None):
     name = command or "codex"
     bridge.validate_command(name)
-    executable = shutil.which(name)
+    executable = platform_paths.native_executable(name)
     if not executable:
+        if sys.platform == "win32":
+            raise h.TransferError("Put the native Codex .exe on PATH. A batch or PowerShell alias can only be used as the resume command.")
         raise h.TransferError("The Codex command must be an executable on PATH. "
                               "Shell-only aliases cannot be launched by codexp.")
     return executable

@@ -72,7 +72,7 @@ def native_turns(server, thread_id, anchor=None, *, omit_turn=None):
                 continue
             if turn.get("status") not in {"completed", "interrupted", "failed"}:
                 raise h.TransferError("Wait until the current Codex turn has stopped.")
-            if not isinstance(turn.get("items"), list):
+            if turn.get("itemsView", "full") != "full" or not isinstance(turn.get("items"), list):
                 raise h.TransferError("This App Server did not provide full turn items.")
             yield turn
             if turn_id == anchor:

@@ -1,5 +1,6 @@
 """Experimental ordinary-user test harness for GitHub-hosted disposable runners."""
 
+import argparse
 from contextlib import contextmanager
 import ctypes
 from ctypes import wintypes
@@ -242,11 +243,25 @@ def guest_directories(guest_sid):
 
 
 if __name__ == "__main__":
+    require_hosted_fixture()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--codex", type=Path)
+    parser.add_argument("--claude", type=Path)
+    arguments = parser.parse_args()
+    if bool(arguments.codex) != bool(arguments.claude):
+        parser.error("Provide both pinned official binaries or neither.")
+    binaries = []
+    script = Path(__file__).with_name("windows_transport_probe.py")
+    if arguments.codex:
+        fixture_root = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
+        binaries = [path.resolve(strict=True) for path in (arguments.codex, arguments.claude)]
+        if any(not path.is_relative_to(fixture_root) or path.suffix.lower() != ".exe" for path in binaries):
+            parser.error("Only official executable fixtures staged in runner temp may be used.")
+        script = script.with_name("windows_native_preflight.py")
     with temporary_account() as account, guest_directories(account[2]) as (root, env):
         with fixture.fixture_desktop(account[2]) as desktop:
             report = root / "result.txt"
-            code = run_on_desktop(account, Path(__file__).with_name("windows_transport_probe.py"),
-                                  [str(report)], env, desktop)
+            code = run_on_desktop(account, script, [str(report), *map(str, binaries)], env, desktop, deadline_ms=180_000)
             if not report.is_file():
                 raise RuntimeError(f"The ordinary-user fixture did not report a result (exit 0x{code:08x}).")
             print(report.read_text(encoding="utf-8"), end="")

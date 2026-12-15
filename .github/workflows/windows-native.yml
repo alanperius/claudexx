@@ -1,0 +1,64 @@
+name: Windows native agent preflight
+
+# Diagnostic only. Runtime changes use windows-integration.yml until the
+# official-agent Windows suite is ready to act as a release check.
+
+on:
+  push:
+    branches: [feature/beta6-windows]
+    paths:
+      - '.github/workflows/windows-native.yml'
+      - 'tests/windows_native_preflight.py'
+      - 'tests/windows_conpty.py'
+      - 'tests/windows_temporary_account.py'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-native-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/feature/beta6-windows'
+    runs-on: windows-2025
+    timeout-minutes: 12
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: '3.12'
+      - name: Fetch and verify official Windows binaries
+        shell: pwsh
+        run: |
+          $lab = Join-Path $env:RUNNER_TEMP 'claudexx-windows-native'
+          New-Item -ItemType Directory -Force -Path (Join-Path $lab 'codex') | Out-Null
+          function Get-VerifiedFile($url, $out, $expected) {
+            curl.exe --fail --silent --show-error --location --retry 2 --max-time 120 $url --output $out
+            if ($LASTEXITCODE -ne 0) { throw 'Official download failed.' }
+            if ((Get-FileHash -Algorithm SHA256 $out).Hash.ToLowerInvariant() -ne $expected) {
+              throw 'Official download checksum mismatch.'
+            }
+          }
+          $archive = Join-Path $lab 'codex.tar.gz'
+          Get-VerifiedFile 'https://github.com/openai/codex/releases/download/rust-v0.177.4/codex-package-x86_64-pc-windows-msvc.tar.gz' `
+            $archive '16e5d6075f1df947e1df994eef322f18b5fadba095ea61ad60b70d4553c8526a'
+          tar.exe -xzf $archive -C (Join-Path $lab 'codex')
+          if ($LASTEXITCODE -ne 0) { throw 'Could not extract the official Codex package.' }
+          Get-VerifiedFile 'https://downloads.claude.ai/claude-code-releases/2.1.347/win32-x64/claude.exe' `
+            (Join-Path $lab 'claude.exe') 'b5a0a64845ce97f00069a31c10278ac5eb66dab56f186e53cd33a12ff66ea7d6'
+      - name: Run real Windows agent and marketplace preflight without inference
+        shell: pwsh
+        env:
+          PYTHONPATH: plugins/claudexx
+        run: |
+          $lab = Join-Path $env:RUNNER_TEMP 'claudexx-windows-native'
+          $candidate = @(Get-ChildItem (Join-Path $lab 'codex') -Filter codex.exe -File -Recurse)
+          if ($candidate.Length -ne 1) { throw 'Expected one official Codex launcher.' }
+          python -B tests/windows_temporary_account.py --codex $candidate[0].FullName --claude (Join-Path $lab 'claude.exe')
+          exit $LASTEXITCODE
