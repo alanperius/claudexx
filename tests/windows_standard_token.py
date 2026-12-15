@@ -56,7 +56,7 @@ set_desktop = win.api(user, "SetThreadDesktop", win.BOOL, win.HANDLE)
 
 
 @contextmanager
-def ui_attributes():
+def ui_attributes(other_sid=None):
     with win.current_user() as user_sid:
         text, descriptor = win.PTR(), win.PTR()
         win.require_ok(win.sid_as_string(user_sid, ctypes.byref(text)))
@@ -64,7 +64,8 @@ def ui_attributes():
             sid = ctypes.wstring_at(text)
         finally:
             win.local_free(text)
-        win.require_ok(win.make_descriptor(f"O:{sid}D:P(A;;GA;;;{sid})", 1, ctypes.byref(descriptor), None))
+        extra = f"(A;;GA;;;{other_sid})" if other_sid else ""
+        win.require_ok(win.make_descriptor(f"O:{sid}D:P(A;;GA;;;{sid}){extra}", 1, ctypes.byref(descriptor), None))
         try:
             attributes = win.SecurityAttributes(ctypes.sizeof(win.SecurityAttributes), descriptor, False)
             yield ctypes.byref(attributes)
@@ -100,12 +101,12 @@ def restore_ui(station, desktop):
 
 
 @contextmanager
-def fixture_desktop():
+def fixture_desktop(other_sid=None):
     name = f"ClaudexxFixture-{uuid4().hex}"
     previous_station = current_station()
     previous_desktop = current_desktop(thread_id())
     win.require_ok(previous_station and previous_desktop)
-    with ui_attributes() as attributes, ExitStack() as cleanup:
+    with ui_attributes(other_sid) as attributes, ExitStack() as cleanup:
         station = create_station(name, 0, GENERIC_ALL, attributes)
         cleanup.enter_context(close_after(station, close_station))
         try:

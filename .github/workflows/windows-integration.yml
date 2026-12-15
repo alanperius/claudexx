@@ -7,7 +7,7 @@ on:
     paths:
       - '.github/workflows/windows-integration.yml'
       - 'plugins/claudexx/**'
-      - 'tests/windows_*_probe.py'
+      - 'tests/windows_*.py'
   workflow_dispatch:
 
 permissions:
@@ -55,8 +55,15 @@ jobs:
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             python -B tests/windows_standard_token_probe.py
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            python -B tests/windows_standard_token.py
+            python -B tests/windows_temporary_account_probe.py
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           } finally {
             Remove-Item -LiteralPath $fixture -Force -Recurse
           }
+
+      - name: Test native AF_UNIX as a disposable ordinary user
+        if: github.event_name == 'push' && github.ref == 'refs/heads/feature/beta6-windows'
+        shell: pwsh
+        env:
+          PYTHONPATH: plugins/claudexx
+        run: python -B tests/windows_temporary_account.py
