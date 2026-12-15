@@ -24,7 +24,7 @@ The tested setup is macOS on Apple Silicon with Python 3.10+, Claude Code 2.1.34
 
 ## Quick start
 
-With both plugins on **0.3.0-beta.3**, create the first link from Claude Code.
+With both plugins on **0.3.0-beta.4**, create the first link from Claude Code.
 
 1. In the original Claude conversation, wait for the turn to finish and run `/to-codex`. To save a resume command, use `/to-codex --claude-alias claude` if `claude` opens that same profile. Otherwise substitute your profile alias.
 2. Paste the displayed `codex resume <CODEX_UUID>` command in another terminal tab. If prompted, select **Use session directory**.
@@ -39,6 +39,8 @@ With both plugins on **0.3.0-beta.3**, create the first link from Claude Code.
 ### Switching between open sessions
 
 [Watch Push from Codex (16-second GIF)](docs/assets/claudexx-demo-push.gif). Once Codex shows **Ready for your next message**, ask your question directly in the linked Claude tab. You can skip `/to-claude`.
+
+Claudexx offers each new return preview once by default, so normal replies can stay in the format you asked for. Unconfirmed updates remain available in the private archive. If you need the earlier context again, run `/to-claude --retry` in the linked tab. See [return recovery](docs/troubleshooting.md#recover-an-unconfirmed-claude-update).
 
 To send new decisions to Codex, run `/to-codex` in Claude and switch back to the same Codex tab if it is still connected to the same local server. Ask your next question there. Earlier messages on screen may look unchanged.
 

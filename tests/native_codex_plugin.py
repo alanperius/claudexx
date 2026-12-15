@@ -216,24 +216,28 @@ def round_trip(root, env, cwd, binary, provider, baseline):
         assert evidence.count(marker) == 1 and "$claudexx:to-claude" not in evidence
         original_receipt = json.loads(binding.read_bytes())["return_pending"]["receipt"]
         ready = claude_hook("_mod-return", command_args="")[-1]
-        assert ready["current_session"] and ready["record_count"] and "receipt" not in ready
+        assert ready["current_session"] and ready["delivery_uncertain"] and ready["record_count"] == 0
         screen_offset = len(tui.output)
         tui.prompt("$to-claude")
         tui.wait(b"$claudexx:to-claude", after=screen_offset)
         tui.send(b"\r")
-        tui.wait(b"Already prepared", after=screen_offset)
+        tui.wait(b"Previous delivery unconfirmed", after=screen_offset)
         tui.wait(b"state=done:app=codex", after=screen_offset)
         repeated = json.loads(binding.read_bytes())
         assert repeated["return_pending"]["receipt"] == repeated["next_prompt_receipt"] == original_receipt
         assert len(provider.received) == after_codex
-        # A resume before the next prompt still delivers once through UserPromptSubmit.
+        # A resumed tab preserves the receipt without replaying what was already offered.
         assert not claude_hook("_plugin-return-hook", hook_event_name="SessionStart", source="resume")
-        assert claude_hook("_plugin-return-hook", hook_event_name="UserPromptSubmit", prompt="What changed?")[-1] == attached
+        assert not claude_hook("_plugin-return-hook", hook_event_name="UserPromptSubmit", prompt="What changed?")
         assert origin_marker not in evidence and delta_marker not in evidence
-        receipt, = re.findall(r"\[codexp:return-review\] ([0-9a-f-]{36})", evidence)
-        # A retry remains available until this exact receipt is acknowledged.
-        assert claude_hook("_plugin-return-hook", hook_event_name="UserPromptSubmit", prompt="What changed?")[-1] == attached
-        claude_hook("_plugin-return-stop", hook_event_name="Stop", last_assistant_message=f"[codexp:return-review] {receipt}")
+        assert "[codexp:return-review]" not in evidence
+        assert not claude_hook("_plugin-return-hook", hook_event_name="UserPromptSubmit", prompt="What changed?")
+        # Receipt acknowledgement is tested through explicit recovery, with the original prompt ID.
+        review_id = str(uuid.uuid4())
+        recovery = claude_hook("_plugin-return-hook", hook_event_name="UserPromptSubmit", prompt_id=review_id,
+                               prompt=bridge.prompt(source, original_receipt))[-1]["hookSpecificOutput"]["additionalContext"]
+        response, = re.findall(r"\[codexp:return-review\] [0-9a-f-]{36} [0-9a-f]{32}", recovery)
+        claude_hook("_plugin-return-stop", hook_event_name="Stop", prompt_id=review_id, last_assistant_message=response)
         assert not claude_hook("_plugin-return-hook", hook_event_name="SessionStart", source="resume")
         assert len(provider.received) == after_codex
 
@@ -305,14 +309,17 @@ if __name__ == "__main__":
     previous.add_argument("--beta6", type=Path, help="Disposable snapshot of the reviewed 0.2.0-beta.6 plugin")
     previous.add_argument("--beta1", type=Path, help="Disposable snapshot of the reviewed 0.3.0-beta.1 plugin")
     previous.add_argument("--beta2", type=Path, help="Disposable snapshot of the reviewed 0.3.0-beta.2 plugin")
+    previous.add_argument("--beta3", type=Path, help="Disposable snapshot of the reviewed 0.3.0-beta.3 plugin")
     args = parser.parse_args()
     baseline = None
     if args.beta6:
         selected, expected = args.beta6, "0.2.0-beta.6"
     elif args.beta1:
         selected, expected = args.beta1, "0.3.0-beta.1"
-    else:
+    elif args.beta2:
         selected, expected = args.beta2, "0.3.0-beta.2"
+    else:
+        selected, expected = args.beta3, "0.3.0-beta.3"
     if selected:
         root = selected.resolve(strict=True)
         if (root / "codexp_cli" / "VERSION").read_text().strip() != expected:

@@ -24,7 +24,7 @@ O ambiente testado é macOS em Apple Silicon, Python 3.10+, Claude Code 2.1.347 
 
 ## Primeira transferência
 
-Com os dois plugins na **0.3.0-beta.3**, o primeiro vínculo começa no Claude Code.
+Com os dois plugins na **0.3.0-beta.4**, o primeiro vínculo começa no Claude Code.
 
 1. Na conversa original do Claude, aguarde o fim do turno e execute `/to-codex`. Para salvar o comando de retomada, use `/to-codex --claude-alias claude` se `claude` abrir esse mesmo perfil. Caso contrário, substitua `claude` pelo alias do perfil.
 2. Em outra aba do terminal, cole o comando `codex resume <CODEX_UUID>` exibido. Se o Codex perguntar, escolha **Use session directory**.
@@ -39,6 +39,8 @@ Com os dois plugins na **0.3.0-beta.3**, o primeiro vínculo começa no Claude C
 ### Se as abas estiverem abertas
 
 [Veja o Push a partir do Codex (GIF de 16 segundos)](docs/assets/claudexx-demo-push.gif). Quando o Codex mostrar **Ready for your next message**, faça sua pergunta diretamente na aba vinculada do Claude. Pode pular o `/to-claude`.
+
+Por padrão, o Claudexx oferece cada nova prévia de retorno uma vez. As respostas seguem o formato que você pediu, e as atualizações sem confirmação ficam no arquivo privado. Para reapresentar esse contexto, execute `/to-claude --retry` na aba vinculada. Veja [como recuperar um retorno](docs/troubleshooting.md#recover-an-unconfirmed-claude-update).
 
 Para enviar novas decisões ao Codex, execute `/to-codex` no Claude e volte à mesma aba do Codex se ela continuar conectada ao mesmo servidor local. Envie a próxima pergunta ali. As mensagens antigas na tela podem continuar iguais.
 

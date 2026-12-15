@@ -148,11 +148,14 @@ async function returnToClaude($, event) {
     if (details.empty) return display("Claudexx — No new eligible Codex evidence.");
     const copied = details.command && await copyCommand($, details.command, details.copy_return);
     return display([
-      details.current_session ? "✓ Claudexx — Updates ready for your next message" : "✓ Claudexx — Updates prepared for the linked conversation",
+      details.delivery_uncertain && !details.record_count ? "Claudexx — Earlier updates still unconfirmed"
+        : details.current_session ? "✓ Claudexx — Updates ready for your next message" : "✓ Claudexx — Updates prepared for the linked conversation",
       "",
       `Codex evidence records: ${details.record_count}`,
-      details.current_session ? "Continue in this Claude conversation. Delivery is confirmed after Claude acknowledges the update."
-        : "Already open? Run /to-claude in the linked Claude tab.",
+      ...(details.record_count ? [details.current_session ? "Continue in this Claude conversation."
+        : "Already open? Switch to the linked Claude tab."] : []),
+      ...(details.delivery_interrupted ? ["The previous turn stopped. Run /to-claude --retry in the linked conversation to recover the update."]
+        : details.delivery_uncertain ? ["Use /to-claude --retry in the linked conversation if you need to resend the earlier updates."] : []),
       ...(details.command && (details.copy_return || !details.current_session)
         ? ["", ...(details.copy_return
           ? [copied ? "Resume command copied." : "Clipboard unavailable. Copy the resume command manually."] : []),
@@ -194,7 +197,7 @@ async function startSession($, event, next) {
   }
   try {
     await $.command.register({ name: "to-claude", description: "Receive the latest updates from your linked Codex session.",
-      argumentHint: "[Codex UUID] [--copy-return] [--show-receipt]", isTerminalOnly: true });
+      argumentHint: "[Codex UUID] [--copy-return] [--show-receipt] [--retry]", isTerminalOnly: true });
   } catch {
     $.ui.log("Claudexx could not register /to-claude. Check whether another component owns the name.");
   }
@@ -212,8 +215,45 @@ async function commandFailed($, event, next) {
 }
 
 export function register(on) {
+  let mainTurn;
   on("session.start", startSession);
   on("command.run", { command: "to-codex" }, runOwnedCommand).catch(commandFailed);
   on("command.run", { command: "claudexx:to-codex" }, runOwnedCommand).catch(commandFailed);
   on("command.run", { command: "to-claude" }, runOwnedCommand).catch(commandFailed);
+  on("turn.start", async ($, event, next) => {
+    if (!event.agentId) {
+      const observed = { turnId: event.turnId };
+      mainTurn = observed;
+      try {
+        const info = await $.session.info();
+        if (event.turnId && info.promptId && info.transcriptPath && !info.isHosted && !info.isWorkspaceRemote) {
+          Object.assign(observed, { promptId: info.promptId, transcript: info.transcriptPath,
+            sessionId: await $.session.id() });
+        }
+      } catch {
+        // A missing observation leaves delivery uncertain.
+      }
+    }
+    return next(event);
+  });
+  on("turn.complete", async ($, event, next) => {
+    if (event.agentId || !mainTurn || mainTurn.turnId !== event.turnId) return next(event);
+    const observed = mainTurn;
+    mainTurn = undefined;
+    if (observed.promptId && (event.reason === "error" || event.reason === "aborted")) {
+      try {
+        if (observed.sessionId === await $.session.id()) {
+          await $.process.run([`${$.plugin.root}/bin/codexp`, "_plugin-return-stop"], {
+            cwd: $.plugin.root,
+            stdin: JSON.stringify({ hook_event_name: event.reason === "error" ? "StopFailure" : "Interrupt",
+              session_id: observed.sessionId, prompt_id: observed.promptId, transcript_path: observed.transcript }),
+            timeoutMs: 2000,
+          });
+        }
+      } catch {
+        // Leave the pending receipt intact if local observation fails.
+      }
+    }
+    return next(event);
+  });
 }

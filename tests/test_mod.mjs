@@ -70,13 +70,16 @@ function harness(t, opts = {}) {
     },
     session: {
       id: async () => sessionId,
-      info: async () => ({ transcriptPath: transcript, isHosted }),
+      info: async () => ({ transcriptPath: transcript, isHosted, promptId: opts.promptId }),
     },
     settings: { read: async (query) => {
       assert.deepEqual(query, { key: "pluginConfigs" });
       return { [pluginId]: { options: { claude_alias: configuredAlias, codex_alias: opts.defaultCodexAlias } } };
     } },
-    process: { spawn: async function* (options) {
+    process: { run: async (argv, options) => {
+      taps.process.push({ argv, options });
+      return { exitCode: 0 };
+    }, spawn: async function* (options) {
       const { argv } = options;
       taps.process.push({ argv, options });
       const { status, stdout, error } = spawnSync(argv[0], argv.slice(1), {
@@ -114,6 +117,7 @@ function harness(t, opts = {}) {
   return {
     taps, hooks, paths, home,
     start: () => hooks.find((hook) => hook.name === "session.start").run(engine, {}, next),
+    event: (name, value) => hooks.find((hook) => hook.name === name).run(engine, value, next),
     run: (command, args = "", origin = "composer") => {
       const hook = hooks.find((item) => item.name === "command.run" && item.matcher.command === command);
       return hook?.run(engine, { command, args, origin: { kind: origin } }, next);
@@ -130,9 +134,29 @@ test("registers ordinary terminal commands with exact command matchers", async (
   assert.equal(taps.commands[0].isTerminalOnly, true);
   assert.equal(Object.hasOwn(taps.commands[0], "immediate"), false);
   assert.equal(taps.next, 1);
-  assert.deepEqual(hooks.map((h) => h.name), ["session.start", "command.run", "command.run", "command.run"]);
+  assert.deepEqual(hooks.map((h) => h.name), ["session.start", "command.run", "command.run", "command.run", "turn.start", "turn.complete"]);
   assert.equal(await run("unrelated"), undefined);
   assert.equal(taps.process.length, 0);
+});
+
+test("reports only a matched main-conversation failure to the private backend", async (t) => {
+  const promptId = "synthetic-prompt-id";
+  const { event, taps, paths } = harness(t, { promptId });
+  await event("turn.start", { turnId: "main" });
+  await event("turn.start", { turnId: "subagent", agentId: "agent" });
+  await event("turn.complete", { turnId: "subagent", agentId: "agent", reason: "error" });
+  await event("turn.complete", { turnId: "older", reason: "aborted" });
+  assert.equal(taps.process.length, 0);
+  await event("turn.complete", { turnId: "main", reason: "aborted" });
+  assert.equal(taps.process.length, 1);
+  assert.equal(taps.process[0].argv[1], "_plugin-return-stop");
+  assert.deepEqual(JSON.parse(taps.process[0].options.stdin), {
+    hook_event_name: "Interrupt", session_id: sid, prompt_id: promptId, transcript_path: paths[0],
+  });
+  await event("turn.complete", { turnId: "main", reason: "error" });
+  await event("turn.start", { turnId: "next" });
+  await event("turn.complete", { turnId: "next", reason: "answer" });
+  assert.equal(taps.process.length, 1);
 });
 
 test("keeps a conflicting /to-codex owned by its original plugin", async (t) => {

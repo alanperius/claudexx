@@ -1,5 +1,6 @@
 """Contract checks for the Claude marketplace without opening any agent profile."""
 
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -176,17 +177,29 @@ class MarketplaceTest(unittest.TestCase):
         packet = bridge.prepare(directory, binding, binding_file, [record],
                                 ({"id": "test-turn", "digest": "test"}, []), [])
         submitted = self.event | {"hook_event_name": "UserPromptSubmit",
+                                  "prompt_id": str(uuid4()),
                                   "prompt": bridge.prompt(self.sid, packet["receipt"])}
         wrong_scope = self.event_result("_plugin-return-hook", submitted, CLAUDE_CONFIG_DIR="")
         self.assertEqual(wrong_scope["decision"], "block")
         context = self.event_result("_plugin-return-hook", submitted)["hookSpecificOutput"]["additionalContext"]
         self.assertIn("fictitious decision", context)
-        self.assertIn(shlex.quote(str(self.launcher)) + " return-history", context)
+        helper = shlex.split(next(line.removeprefix("Full evidence: ") for line in context.splitlines()
+                                  if line.startswith("Full evidence: ")))[0]
+        self.assertTrue(Path(helper).is_relative_to(Path(self.env["CODEXP_HOME"]) / "lookup"))
+        self.assertEqual(Path(helper).read_bytes(), self.launcher.read_bytes())
+        response = context.rsplit(": ", 1)[-1]
+        self.assertTrue(response.startswith(bridge.review_marker(packet["receipt"]) + " "))
         completion = self.event | {"hook_event_name": "Stop",
-                                   "last_assistant_message": bridge.review_marker(packet["receipt"])}
-        self.assertIsNone(self.event_result("_plugin-return-stop", completion))
+                                   "prompt_id": submitted["prompt_id"],
+                                   "last_assistant_message": response}
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            attempts = [workers.submit(self.event_result, "_plugin-return-stop", completion) for _ in range(2)]
+            self.assertEqual([attempt.result() for attempt in attempts], [None, None])
         checkpoint = json.loads(binding_file.read_text())["return_checkpoint"]
         self.assertEqual(checkpoint["last_receipt"], packet["receipt"])
+        confirmed = binding_file.read_bytes()
+        self.assertIsNone(self.event_result("_plugin-return-stop", completion))
+        self.assertEqual(binding_file.read_bytes(), confirmed)
 
 
 if __name__ == "__main__":
