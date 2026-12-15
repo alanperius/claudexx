@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 import windows_native_console as fixture
-from windows_native_roundtrip import (HOOK_STDERR, STDERR_REDIRECT, describe_failed_push,
+from windows_native_roundtrip import (HOOK_STDERR, STDERR_REDIRECT, describe_claude_timeout, describe_failed_push,
                                      diagnostic_marketplace, fixture_hook_command, report_hook_failure, report_stderr)
 
 
@@ -81,6 +81,19 @@ class DraftProbe(unittest.TestCase):
 
 
 class ClaudeDraftProbe(unittest.TestCase):
+    def test_timeout_diagnoses_incremental_draft_without_dumping_the_screen(self):
+        terminal = object.__new__(fixture.WindowsClaude)
+        terminal.checking_incremental_draft = True
+        prefix = "/to-codex --no"
+        private = " fictional hint not printed"
+        terminal.return_view = MagicMock(return_value=f"❯ {prefix}{private}\nauto mode on")
+        result = []
+        describe_claude_timeout(terminal, fixture.ClaudeScreenTimeout("visible draft"),
+                                MagicMock(captured=[None] * 3), result.append)
+        self.assertIn(f"composer_length={len(prefix + private)}, matching_prefix={len(prefix)}", result[1])
+        self.assertIn("command_visible=False, blocked=False", result[1])
+        self.assertNotIn(private, "\n".join(result))
+
     def test_initial_forward_retains_the_original_terminal_contract(self):
         terminal = object.__new__(fixture.WindowsClaude)
         command = "/to-codex --claude-alias claude"

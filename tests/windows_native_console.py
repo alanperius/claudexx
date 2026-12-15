@@ -143,6 +143,7 @@ class WindowsTerminal:
 
 class WindowsClaude(ClaudeConsole, WindowsTerminal):
     input_blockers = ("quick safety check", "do you want to use this api key?", "esc to interrupt")
+    incremental_command = "/to-codex --no-copy"
 
     @staticmethod
     def composer_lines(screen):
@@ -160,7 +161,8 @@ class WindowsClaude(ClaudeConsole, WindowsTerminal):
                 and not any(blocker in lowered for blocker in cls.input_blockers))
 
     def submit(self, text):
-        if text != "/to-codex --no-copy":
+        self.checking_incremental_draft = text == self.incremental_command
+        if not self.checking_incremental_draft:
             return super().submit(text)
         self.wait_screen(self.idle, "ready composer", stable=0.3)
         self.send(text.encode())

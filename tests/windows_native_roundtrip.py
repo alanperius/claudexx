@@ -138,6 +138,18 @@ def describe_claude_timeout(claude, exc, anthropic, progress):
     composer = bool(re.search(r"^\s*❯\s*$", screen, re.M))
     progress(f"Claude fixture timeout at {stage}: empty composer={composer}, "
              f"hints={','.join(hints) or 'none'}, loopback_requests={len(anthropic.captured)}")
+    if stage == "visible draft" and getattr(claude, "checking_incremental_draft", False):
+        rows = claude.composer_lines(screen)
+        last = rows[-1] if rows else ""
+        expected = claude.incremental_command
+        shared = 0
+        for observed, required in zip(last, expected):
+            if observed != required:
+                break
+            shared += 1
+        blocked = any(indicator in screen.lower() for indicator in claude.input_blockers)
+        progress(f"Incremental draft diagnostic: composer_length={len(last)}, matching_prefix={shared}, "
+                 f"command_visible={expected in screen}, blocked={blocked}")
 
 
 def check_fixture_hook_launcher(hook, workspace, env, progress):
