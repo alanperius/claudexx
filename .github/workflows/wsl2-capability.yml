@@ -104,7 +104,10 @@ jobs:
             }
             & git -c tar.umask=0022 archive --format=tar --output (Join-Path $payload 'product.tar') $product
             if ($LASTEXITCODE -ne 0) { throw 'The pinned Git export failed.' }
-            Confirm-Artifact 'product.tar' '309856c1379ff1a5886d0ae7f4e60e61d489750d474da24177f682aed9312d14'
+            # The guest verifies the extracted tree. This hash covers the transport
+            # of the Windows-generated tar, whose headers can differ across Git builds.
+            $archiveHash = (Get-FileHash -LiteralPath (Join-Path $payload 'product.tar') -Algorithm SHA256).Hash.ToLowerInvariant()
+            $manifest.Add("$archiveHash  product.tar")
             Get-VerifiedArtifact 'https://github.com/openai/codex/releases/download/rust-v0.177.4/codex-package-x86_64-unknown-linux-musl.tar.gz' 'codex.tar.gz' '5723c51c71532ed4b14f842a1378b1662ec893164613f639aa61a6bdb13248e9'
             Get-VerifiedArtifact 'https://downloads.claude.ai/claude-code-releases/2.1.347/linux-x64/claude' 'claude.bin' '4e4eea994ca6eb684ac161b897e1871aa286d900b57cd7a0a813c96cdc394fb9'
             Get-VerifiedArtifact 'https://files.pythonhosted.org/packages/59/d0/bb522283b90853afbf506cd5b71c650cf708829914efd0003d615cf426cd/pyte-0.8.2-py3-none-any.whl' 'pyte.whl' '85db42a35798a5aafa96ac4d8da78b090b2c933248819157fc0e6f78876a0135'

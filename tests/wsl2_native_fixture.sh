@@ -31,6 +31,15 @@ done
     sha256sum --check --strict --status SHA256SUMS
 )
 tar --extract --file "$stage/product.tar" --directory "$stage/repo"
+git init --bare --quiet "$stage/tree-check.git"
+git --git-dir "$stage/tree-check.git" --work-tree "$stage/repo" \
+    -c core.bare=false -c core.fileMode=true -c core.autocrlf=false add --all --force
+archive_tree=$(git --git-dir "$stage/tree-check.git" write-tree)
+if [ "$archive_tree" != 152c23cd1f3c3098be19693f7dde5728c33f6bcd ]; then
+    echo "The extracted fixture does not match the pinned Git tree." >&2
+    exit 1
+fi
+echo "The extracted fixture matches the pinned Git tree and file modes."
 tar --extract --gzip --file "$stage/codex.tar.gz" --directory "$stage/codex"
 install -m 0755 "$stage/claude.bin" "$stage/claude/claude"
 install -m 0644 "$stage/pyte.whl" "$stage/wcwidth.whl" "$stage/wheels/"
