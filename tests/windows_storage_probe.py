@@ -44,19 +44,19 @@ class NativeWindowsStorage(unittest.TestCase):
         with self.assertRaises(ValueError), win.private_root(self.private):
             self.fail("A shared DACL must never be treated as private")
 
-    def test_rejects_junction_to_another_owned_directory(self):
-        with win.private_root(self.private, create=True):
-            pass
-        junction = self.directory / "fixture junction"
-        fixture_env = {
-            **os.environ,
-            "CLAUDEXX_JUNCTION": str(junction),
-            "CLAUDEXX_JUNCTION_TARGET": str(self.private),
-        }
+    def create_junction(self, junction, target):
+        fixture_env = {**os.environ, "CLAUDEXX_JUNCTION": str(junction),
+                       "CLAUDEXX_JUNCTION_TARGET": str(target)}
         subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
                         "New-Item -ItemType Junction -Path $env:CLAUDEXX_JUNCTION "
                         "-Target $env:CLAUDEXX_JUNCTION_TARGET -ErrorAction Stop | Out-Null"],
                        check=True, env=fixture_env, timeout=10)
+
+    def test_rejects_junction_to_another_owned_directory(self):
+        with win.private_root(self.private, create=True):
+            pass
+        junction = self.directory / "fixture junction"
+        self.create_junction(junction, self.private)
         try:
             with self.assertRaises(ValueError), win.private_root(junction):
                 self.fail("A junction must not redirect a private root")
@@ -130,6 +130,81 @@ class NativeWindowsStorage(unittest.TestCase):
         with win.locked_file(self.private / "lock"), patch.object(win, "rename_open_file", side_effect=try_swap):
             win.atomic_write(destination, b"committed")
         self.assertEqual(destination.read_bytes(), b"committed")
+        self.assertFalse(list(self.private.glob(".state-*")))
+
+    def test_publish_does_not_replace_a_destination_created_after_inspection(self):
+        with win.private_root(self.private, create=True):
+            pass
+        destination = self.private / "state.json"
+        publish = win.rename_open_file
+
+        def create_destination(handle, path, *, replace):
+            path.write_bytes(b"competing state")
+            publish(handle, path, replace=replace)
+
+        with win.locked_file(self.private / "lock"), patch.object(win, "rename_open_file", side_effect=create_destination):
+            with self.assertRaises(FileExistsError):
+                win.atomic_write(destination, b"new state")
+        self.assertEqual(destination.read_bytes(), b"competing state")
+        self.assertFalse(list(self.private.glob(".state-*")))
+
+    def test_late_hardlink_replacement_cannot_write_into_external_file(self):
+        with win.private_root(self.private, create=True):
+            pass
+        destination = self.private / "state.json"
+        outside = self.directory / "unrelated fixture"
+        outside.write_bytes(b"outside")
+        identity = outside.stat().st_ino
+        publish = win.rename_open_file
+
+        def late_hardlink(handle, path, *, replace):
+            path.rename(path.with_suffix(".prior"))
+            os.link(outside, path)
+            publish(handle, path, replace=replace)
+
+        with win.locked_file(self.private / "lock"):
+            win.atomic_write(destination, b"prior")
+            with patch.object(win, "rename_open_file", side_effect=late_hardlink):
+                try:
+                    win.atomic_write(destination, b"new state")
+                except PermissionError:
+                    self.assertEqual(destination.stat().st_ino, identity)
+                else:
+                    self.assertNotEqual(destination.stat().st_ino, identity)
+                    self.assertEqual(destination.read_bytes(), b"new state")
+        self.assertEqual(outside.stat().st_ino, identity)
+        self.assertEqual(outside.read_bytes(), b"outside")
+        self.assertEqual(destination.with_suffix(".prior").read_bytes(), b"prior")
+        self.assertFalse(list(self.private.glob(".state-*")))
+
+    def test_late_junction_cannot_redirect_publication(self):
+        with win.private_root(self.private, create=True):
+            pass
+        destination = self.private / "state.json"
+        outside = self.directory / "other project"
+        outside.mkdir()
+        sentinel = outside / "sentinel"
+        sentinel.write_bytes(b"outside")
+        identity = outside.stat().st_ino
+        publish = win.rename_open_file
+
+        def late_junction(handle, path, *, replace):
+            path.rename(path.with_suffix(".prior"))
+            self.create_junction(path, outside)
+            try:
+                publish(handle, path, replace=replace)
+            finally:
+                path.rmdir()
+
+        with win.locked_file(self.private / "lock"):
+            win.atomic_write(destination, b"prior")
+            with patch.object(win, "rename_open_file", side_effect=late_junction):
+                with self.assertRaises(PermissionError):
+                    win.atomic_write(destination, b"new state")
+        self.assertEqual(outside.stat().st_ino, identity)
+        self.assertEqual(list(outside.iterdir()), [sentinel])
+        self.assertEqual(sentinel.read_bytes(), b"outside")
+        self.assertEqual(destination.with_suffix(".prior").read_bytes(), b"prior")
         self.assertFalse(list(self.private.glob(".state-*")))
 
     def test_stream_reads_current_bytes_without_any_write_access(self):
