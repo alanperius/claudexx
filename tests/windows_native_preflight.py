@@ -155,7 +155,7 @@ trust_level = "trusted"
         progress("Checking the official foreground App Server on its protected control socket")
         with foreground_app_server(codex_binary, workspace, env, codex_root) as server:
             if rounds:
-                start_round_trips(claude_binary, codex_binary, work, workspace, env, server,
+                start_round_trips(claude_binary, codex_binary, work, workspace, env, server, codex_cache,
                                   anthropic, openai, rounds, progress)
         if rounds:
             assert_request_budget(anthropic, openai, rounds)

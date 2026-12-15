@@ -1,9 +1,11 @@
 """Verify that ConPTY drafts cannot accidentally submit a history line or modal."""
 
 import unittest
-from unittest.mock import patch
+from pathlib import Path
+from unittest.mock import MagicMock, patch
 
 import windows_native_console as fixture
+from windows_native_roundtrip import describe_failed_push, report_hook_failure
 
 
 class DraftProbe(unittest.TestCase):
@@ -74,6 +76,58 @@ class DraftProbe(unittest.TestCase):
                 terminal.drain()
                 self.assertNotIn(b"Codexp return receipt", terminal.output)
                 self.assertTrue(terminal.shows_return_receipt(after=0))
+
+
+class HookFailureProbe(unittest.TestCase):
+    def test_only_the_expected_turn_contributes_allowlisted_hook_diagnostics(self):
+        source = Path("fixture-plugin/hooks/codex.json")
+        installed = {"eventName": "userPromptSubmit", "trustStatus": "trusted",
+                     "source": "plugin", "sourcePath": str(source)}
+        server = MagicMock()
+        server.request.side_effect = [{"data": [{"hooks": [installed]}]}, {"thread": {"id": "test-thread"}},
+                                      {"turn": {"id": "test-turn"}}]
+        server.early_events = [
+            {"method": "hook/completed", "params": {"threadId": "test-thread", "turnId": "old-turn",
+             "run": {"eventName": "userPromptSubmit", "status": "failed", "statusMessage": "timed out"}}},
+            {"method": "hook/completed", "params": {"threadId": "test-thread", "turnId": "test-turn",
+             "run": {"eventName": "userPromptSubmit", "status": "failed", "source": "plugin", "sourcePath": str(source), "entries": [
+                 {"text": "Access is denied with a fictional private output marker"}]}}},
+        ]
+        result = []
+        report_hook_failure(server, "test-thread", Path("test-workspace"), source, result.append)
+        self.assertEqual(result, ["App Server submit hook status: failed, classified result: access-denied"])
+
+    def test_unrelated_hook_blocks_the_diagnostic_submission(self):
+        server = MagicMock()
+        server.request.return_value = {"data": [{"hooks": [{"eventName": "userPromptSubmit",
+            "trustStatus": "trusted", "source": "plugin", "sourcePath": "unrelated/hooks.json"}]}]}
+        result = []
+        report_hook_failure(server, "test-thread", Path("test-workspace"), Path("fixture-plugin/hooks.json"), result.append)
+        server.request.assert_called_once_with("hooks/list", {"cwds": ["test-workspace"]}, timeout=5)
+        self.assertEqual(result, ["Diagnostic skipped: expected one trusted fixture submit hook."])
+
+    def test_diagnostics_classify_transport_and_malformed_response_failures(self):
+        source = Path("fixture-plugin/hooks.json")
+        for error in (OSError("private path"), TimeoutError("private message"), AttributeError("private input")):
+            with self.subTest(error=type(error).__name__):
+                server = MagicMock()
+                server.request.side_effect = error
+                result = []
+                report_hook_failure(server, "test-thread", Path("test-workspace"), source, result.append)
+                self.assertEqual(result, [f"App Server diagnostic stopped: {type(error).__name__}"])
+
+    def test_failed_log_cannot_replace_the_original_terminal_error(self):
+        terminal_error = fixture.ReturnCommandNotDisplayed(["hook-failed"])
+        server = MagicMock()
+        logger = MagicMock(side_effect=OSError("private path"))
+        with self.assertRaises(fixture.ReturnCommandNotDisplayed) as captured:
+            try:
+                raise terminal_error
+            except fixture.ReturnCommandNotDisplayed as failure:
+                describe_failed_push(failure, server, "test-thread", Path("workspace"), Path("hooks.json"), logger)
+                raise
+        server.request.assert_not_called()
+        self.assertIs(captured.exception, terminal_error)
 
 
 if __name__ == "__main__":
