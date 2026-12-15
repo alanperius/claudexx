@@ -220,44 +220,81 @@ def packet(directory, sid, receipt):
     return value
 
 
-def prepare(directory, state, state_path, evidence, checkpoint, projects):
-    source = state["uuid"]
-    thread = state["thread_id"]
-    evidence_digest = stable_digest(evidence)
-    old = state.get("return_pending")
-    if old and old["digest"] == evidence_digest:
-        existing = packet(directory, source, old["receipt"])
-        if existing["thread"] != thread:
-            raise h.TransferError("The pending return does not match the linked Codex session.")
-        anchor, fingerprints = checkpoint
-        if old["anchor"] != anchor or old["text_fingerprints"] != fingerprints:
-            old.update(anchor=anchor, text_fingerprints=fingerprints)
-            h.atomic_json(state_path, state)
-        return existing
+def pending_packet(directory, state):
+    pending = state["return_pending"]
+    value = packet(directory, state["uuid"], pending["receipt"])
+    if value["thread"] != state["thread_id"] or stable_digest(value["records"]) != pending["digest"]:
+        raise h.TransferError("The pending return does not match the linked Codex session.")
+    return value
+
+
+def store_return(directory, state, evidence, checkpoint, projects):
     receipt = str(uuid.uuid4())
-    value = {"receipt": receipt, "source": source, "thread": thread,
+    source = state["uuid"]
+    value = {"receipt": receipt, "source": source, "thread": state["thread_id"],
              "task": state.get("task_id") or source, "records": evidence, "verified_projects": projects}
     value["checksum"] = stable_digest(value)
     h.atomic_json(directory / (receipt + ".return.json"), value)
-    state["return_pending"] = {"receipt": receipt, "digest": evidence_digest,
+    state["return_pending"] = {"receipt": receipt, "digest": stable_digest(evidence),
                                "anchor": checkpoint[0], "text_fingerprints": checkpoint[1]}
+    return value
+
+
+def prepare(directory, state, state_path, evidence, checkpoint, projects, *, push=False):
+    old = state.get("return_pending")
+    existing = pending_packet(directory, state) if old else None
+    if existing is not None and not evidence:
+        # Keep the verified snapshot available if the live history no longer exposes its records.
+        value = existing
+    elif existing is not None and existing["records"] == evidence:
+        value = existing
+        old.update(anchor=checkpoint[0], text_fingerprints=checkpoint[1])
+    else:
+        if existing is not None and evidence[:len(existing["records"])] != existing["records"]:
+            raise h.TransferError("The Codex history changed. The previous update is still pending in Claude.")
+        if old is not None and state.get("return_served") == old["receipt"]:
+            state["superseded_served_return"] = old
+        value = store_return(directory, state, evidence, checkpoint, projects)
+    if push:
+        state.update(next_prompt_receipt=value["receipt"], resume_receipt=value["receipt"])
     h.atomic_json(state_path, state)
     return value
 
 
 def acknowledge(state, state_path, value):
     pending = state.get("return_pending") or {}
-    if pending.get("receipt") != value["receipt"]:
+    receipt = value["receipt"]
+    if not pending or state.get("return_checkpoint", {}).get("last_receipt") == receipt:
         return
-    if state.get("thread_id") != value["thread"]:
-        raise h.TransferError("The return receipt is from a different Codex thread.")
-    state["return_checkpoint"] = {"anchor": pending["anchor"],
-                                  "text_fingerprints": pending["text_fingerprints"],
-                                  "last_receipt": value["receipt"]}
-    state.pop("return_pending")
+    if state.get("uuid") != value["source"] or state.get("thread_id") != value["thread"]:
+        raise h.TransferError("The return receipt is from a different linked session.")
+    confirmed = pending
+    if pending["receipt"] == receipt:
+        state.pop("return_pending")
+        state.pop("resume_receipt", None)
+        state.pop("next_prompt_receipt", None)
+    else:
+        confirmed = state.get("superseded_served_return") or {}
+        if state.get("return_served") != receipt or confirmed.get("receipt") != receipt:
+            return
+        current = pending_packet(state_path.parent, state)
+        records = value["records"]
+        if (stable_digest(records) != confirmed["digest"] or not records
+                or len(records) >= len(current["records"]) or current["records"][:len(records)] != records):
+            raise h.TransferError("The newer update could not be reconciled with the confirmed receipt.")
+        # Publish only the unconfirmed suffix. The original packets stay available for history lookup.
+        remaining = store_return(state_path.parent, state, current["records"][len(records):],
+                                 (pending["anchor"], pending["text_fingerprints"]), current["verified_projects"])
+        for selector in ("next_prompt_receipt", "resume_receipt"):
+            if state.get(selector) == pending["receipt"]:
+                state[selector] = remaining["receipt"]
+            elif state.get(selector) == receipt:
+                state.pop(selector)
+    state["return_checkpoint"] = {"anchor": confirmed["anchor"],
+                                  "text_fingerprints": confirmed["text_fingerprints"],
+                                  "last_receipt": receipt}
     state.pop("return_served", None)
-    state.pop("resume_receipt", None)
-    state.pop("next_prompt_receipt", None)
+    state.pop("superseded_served_return", None)
     delivery.note_sync(state, "codex-to-claude")
     h.atomic_json(state_path, state)
 

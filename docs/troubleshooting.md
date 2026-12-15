@@ -18,7 +18,9 @@ Open `/hooks` and review the Claudexx hook, then submit `$claudexx:to-claude` by
 
 ## Return waits or the receipt remains pending
 
-Wait for the Codex turn to finish. In the linked Claude tab, use `/to-claude` and submit your next message. An interrupted or unacknowledged return remains pending. If a newer update replaced the selected one, run `/to-claude` again before retrying. Use `--show-receipt` for the older paste-based flow, or `codexp return-history --help` for local recovery. Closing Codex is only needed if a legacy standalone wrapper is holding the binding.
+Wait for the Codex turn to finish. For Push, confirm **Ready for your next message** in Codex and send an ordinary message in the original Claude tab. For Pull, run `/to-claude` in that tab and then send your message. Close and reopen the affected tab if it still has the old plugin loaded.
+
+An interruption, authentication error, quota error or response without an acknowledgement leaves the update pending. Retry in the same Claude conversation. If a concurrent update changed the selected receipt, retry your message after the transfer finishes or use `/to-claude` to select the pending update explicitly. Use `--show-receipt` or `codexp return-history --help` for local recovery. Closing Codex is only needed if a legacy standalone wrapper is holding the binding.
 
 ## The App Server lost an injection acknowledgement
 

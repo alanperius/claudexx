@@ -753,12 +753,7 @@ def prepare_return(thread_id, command, *, codex_command=None, lock_wait=0, hook_
             evidence, checkpoint = bridge.collect(server, thread_id, state.get("return_checkpoint", {}),
                                                   omit_turn=hook_turn)
         save_commands(path, state, claude=command, codex=codex_command)
-        if not evidence:
-            if state.pop("return_pending", None):
-                state.pop("return_served", None)
-                state.pop("resume_receipt", None)
-                state.pop("next_prompt_receipt", None)
-                h.atomic_json(path, state)
+        if not evidence and not state.get("return_pending"):
             return {"empty": True}
         projects = []
         if not hook_turn:
@@ -770,11 +765,8 @@ def prepare_return(thread_id, command, *, codex_command=None, lock_wait=0, hook_
                                  "paths": json.dumps(record.get("paths", [])), "appearances": 1})
             _, projects = project_state(str(opening), rows)
         previous = (state.get("return_pending") or {}).get("receipt")
-        value = bridge.prepare(directory, state, path, evidence, checkpoint, projects)
         startup_receipt = bool(hook_turn)
-        if startup_receipt and state.get("resume_receipt") != value["receipt"]:
-            state["resume_receipt"] = value["receipt"]
-            h.atomic_json(path, state)
+        value = bridge.prepare(directory, state, path, evidence, checkpoint, projects, push=startup_receipt)
         saved_copy = state.get("copy_return", False)
         launcher = state.get("history_launcher") or "codexp"
         codex_alias, codex_alias_source = resolve_alias(None, state.get("codex_alias"), default="codex")
@@ -969,6 +961,8 @@ def receive_return(profile, *, plugin_launcher=None):
                 title = picker.safe_title(payload.get("session_title"))
                 if title:
                     state["claude_title"] = title
+                if state.get("return_served") != receipt:
+                    state.pop("superseded_served_return", None)
                 state["return_served"] = receipt
                 h.atomic_json(path, state)
             print(json.dumps({"hookSpecificOutput": {"hookEventName": event,
@@ -976,7 +970,7 @@ def receive_return(profile, *, plugin_launcher=None):
     except (OSError, ValueError, KeyError, AttributeError, h.TransferError):
         if not selection or (selection == "next_prompt_receipt" and selected_receipt):
             print(json.dumps({"decision": "block", "reason":
-                              "Claudexx could not attach the selected update. Run /to-claude and retry."}))
+                              "Claudexx could not attach the selected update. Retry your message, or run /to-claude to recover the update."}))
         elif selected_receipt:
             print(json.dumps({"systemMessage": "Claudexx could not queue the pending update. Run /to-claude to retry."}))
     return 0
@@ -995,7 +989,7 @@ def confirm_return(profile, *, plugin=False):
         path = directory / "binding.json"
         with h.locked(directory, wait=1):
             state = load_binding(path, sid, None)
-            if state.get("return_served") == receipt and state.get("return_pending", {}).get("receipt") == receipt:
+            if state.get("return_served") == receipt:
                 value = bridge.packet(directory, sid, receipt)
                 bridge.acknowledge(state, path, value)
     except (OSError, ValueError, KeyError, AttributeError, h.TransferError):

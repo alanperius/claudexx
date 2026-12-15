@@ -20,17 +20,21 @@ You decide when to transfer. Later transfers add eligible changes to the same li
 
 ## Installation
 
-The tested setup is macOS on Apple Silicon with Python 3.10+, Claude Code 2.1.347 with Mods enabled, and Codex CLI 0.177.4. The Claude plugin declares a minimum of 2.1.346. Install both plugins from [the official `main` channel](docs/install.md#install-the-plugins). Private repository access is required while that channel is private.
+The tested setup is macOS on Apple Silicon with Python 3.10+, Claude Code 2.1.347 with Mods enabled, and Codex CLI 0.177.4. The Claude plugin declares a minimum of 2.1.346. Install both plugins from [the official `main` channel](docs/install.md#install-the-plugins).
 
 ## Quick start
 
-With both plugins on **0.3.0-beta.2**, create the first link from Claude Code.
+With both plugins on **0.3.0-beta.3**, create the first link from Claude Code.
 
 1. In the original Claude conversation, wait for the turn to finish and run `/to-codex`. To save a resume command, use `/to-codex --claude-alias claude` if `claude` opens that same profile. Otherwise substitute your profile alias.
 2. Paste the displayed `codex resume <CODEX_UUID>` command in another terminal tab. If prompted, select **Use session directory**.
-3. In Codex, ask to add Prisma to the plan and **wait for the turn to finish**.
-4. Switch to the original Claude tab and run `/to-claude`. It fetches the latest changes directly. With both linked tabs open, you can skip `$claudexx:to-claude` in Codex.
-5. When you see **Updates ready for your next message**, send your question, for example, *What changed in Codex?* Claude uses the update in that reply.
+3. In Codex, ask to add Prisma to the plan and wait for the turn to finish. Choose how to return the update.
+
+| Scenario | Codex | Claude |
+| --- | --- | --- |
+| Both tabs open, **Push** | `$claudexx:to-claude` | Switch to the original tab and continue chatting. |
+| Both tabs open, **Pull** | No command | Run `/to-claude` in the original tab and send your next message. |
+| Claude closed | `$claudexx:to-claude` | Run the printed resume command, or open the linked conversation with the session picker. Then send your next message. |
 
 ### Switching between open sessions
 
@@ -38,7 +42,7 @@ To send new decisions to Codex, run `/to-codex` in Claude and switch back to the
 
 ### Resuming closed sessions
 
-- **Claude closed.** In the previously linked Codex session, wait for the turn to finish and submit `$claudexx:to-claude` by itself to prepare the return. In another terminal tab, run the displayed command, for example, `claude --resume <CLAUDE_UUID>`, using the linked profile with the plugin enabled. Resuming queues the update. Ask your question directly without running `/to-claude`.
+- **Claude closed.** In the previously linked Codex session, wait for the turn to finish and submit `$claudexx:to-claude` by itself to prepare the return. In another terminal tab, run the displayed command, for example, `claude --resume <CLAUDE_UUID>`, using the linked profile with the plugin enabled. If there is no saved alias, open the linked conversation in Claude Code’s session picker. Resuming queues the update. Ask your question in the resumed conversation.
 - **Codex closed.** Use the `codex resume <CODEX_UUID>` command printed by `/to-codex`.
 
 The plugins copy the resume command when the clipboard is available.
@@ -49,7 +53,7 @@ The plugins copy the resume command when the clipboard is available.
 | --- | --- |
 | `/to-codex` | Prepare the next transfer using the maximum available context budget. |
 | `/claudexx:to-codex` | Use the namespaced Claude command if the short name is taken. |
-| `$claudexx:to-claude` | Optionally prepare the return in Codex and get the Claude resume command. Some hosts accept `$to-claude` or expand it in autocomplete. |
+| `$claudexx:to-claude` | Queue the next Claude message from Codex and print the resume command when an alias is available. Some hosts accept `$to-claude` or expand it in autocomplete. |
 | `/to-claude` | Fetch the linked Codex update for the next message in the original Claude tab. |
 | `codexp sessions` / `codexp status` | Inspect local links and pending work with the standalone or packaged launcher. |
 

@@ -20,17 +20,21 @@ Você escolhe quando transferir. Cada nova transferência acrescenta as mudança
 
 ## Instalação
 
-O ambiente testado é macOS em Apple Silicon, Python 3.10+, Claude Code 2.1.347 com Mods habilitado e Codex CLI 0.177.4. O plugin Claude declara versão mínima 2.1.346. Instale os dois plugins pelo [canal oficial `main`](docs/install.md#install-the-plugins). Enquanto o repositório for privado, você precisa de acesso a ele.
+O ambiente testado é macOS em Apple Silicon, Python 3.10+, Claude Code 2.1.347 com Mods habilitado e Codex CLI 0.177.4. O plugin Claude declara versão mínima 2.1.346. Instale os dois plugins pelo [canal oficial `main`](docs/install.md#install-the-plugins).
 
 ## Primeira transferência
 
-Com os dois plugins na **0.3.0-beta.2**, o primeiro vínculo começa no Claude Code.
+Com os dois plugins na **0.3.0-beta.3**, o primeiro vínculo começa no Claude Code.
 
 1. Na conversa original do Claude, aguarde o fim do turno e execute `/to-codex`. Para salvar o comando de retomada, use `/to-codex --claude-alias claude` se `claude` abrir esse mesmo perfil. Caso contrário, substitua `claude` pelo alias do perfil.
 2. Em outra aba do terminal, cole o comando `codex resume <CODEX_UUID>` exibido. Se o Codex perguntar, escolha **Use session directory**.
-3. No Codex, peça para acrescentar Prisma ao plano e **aguarde o fim do turno**.
-4. Volte à aba original do Claude e execute `/to-claude`. O plugin busca as novidades diretamente. Com as duas abas vinculadas abertas, você pode pular o `$claudexx:to-claude` no Codex.
-5. Quando aparecer **Updates ready for your next message**, envie sua pergunta, por exemplo, *What changed in Codex?* O Claude usa a atualização nessa resposta.
+3. No Codex, peça para acrescentar Prisma ao plano e aguarde o fim do turno. Escolha como voltar ao Claude.
+
+| Cenário | Codex | Claude |
+| --- | --- | --- |
+| Ambas as abas abertas, **Push** | `$claudexx:to-claude` | Volte à aba original e continue a conversa. |
+| Ambas as abas abertas, **Pull** | Nenhum comando | Execute `/to-claude` na aba original e envie a próxima mensagem. |
+| Claude fechado | `$claudexx:to-claude` | Execute o comando exibido ou abra a conversa vinculada pelo seletor. Depois, envie a próxima mensagem. |
 
 ### Se as abas estiverem abertas
 
@@ -38,7 +42,7 @@ Para enviar novas decisões ao Codex, execute `/to-codex` no Claude e volte à m
 
 ### Se uma aba estiver fechada
 
-- **Claude fechado.** Na sessão já vinculada do Codex, aguarde o fim do turno e envie `$claudexx:to-claude` sozinho para preparar o retorno. Em outra aba do terminal, execute o comando exibido, por exemplo, `claude --resume <CLAUDE_UUID>`, com o perfil vinculado e o plugin ativo. A retomada já prepara a atualização. Envie sua pergunta diretamente, sem executar `/to-claude`.
+- **Claude fechado.** Na sessão já vinculada do Codex, aguarde o fim do turno e envie `$claudexx:to-claude` sozinho para preparar o retorno. Em outra aba do terminal, execute o comando exibido, por exemplo, `claude --resume <CLAUDE_UUID>`, com o perfil vinculado e o plugin ativo. Se não houver alias salvo, abra a conversa vinculada pelo seletor do Claude Code. A retomada já prepara a atualização para sua próxima mensagem.
 - **Codex fechado.** Execute o comando `codex resume <CODEX_UUID>` exibido pelo `/to-codex`.
 
 Os plugins copiam o comando de retomada quando a área de transferência está disponível.
@@ -49,7 +53,7 @@ Os plugins copiam o comando de retomada quando a área de transferência está d
 | --- | --- |
 | `/to-codex` | Prepara a transferência com o maior orçamento de contexto disponível. |
 | `/claudexx:to-codex` | Usa o comando com namespace se o nome curto estiver ocupado. |
-| `$claudexx:to-claude` | Opcional. Prepara o retorno no Codex e exibe o comando de retomada do Claude. O autocomplete pode expandir `$to-claude`. |
+| `$claudexx:to-claude` | Prepara a próxima mensagem do Claude a partir do Codex e exibe o comando de retomada se houver alias. O autocomplete pode expandir `$to-claude`. |
 | `/to-claude` | Busca as novidades do Codex para a próxima mensagem na aba original do Claude. |
 | `codexp sessions` / `codexp status` | Consulta vínculos e trabalho pendente com o launcher independente ou o do pacote. |
 

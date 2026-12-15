@@ -4,10 +4,10 @@
 | --- | --- |
 | Prepare native Codex resume through the marketplace | `/to-codex` |
 | Choose the shell names for this linked pair | `/to-codex --claude-alias my-profile --codex-alias team-codex` |
-| Prepare a return from inside the linked Codex tab with the 0.3 plugin | `$to-claude` |
+| Push a return to the next message in the linked Claude tab | `$to-claude` |
 | Prepare the same return without copying | `$to-claude --no-copy` |
 | Queue the linked Codex update for the next Claude message | `/to-claude` in the original Claude tab |
-| Show the recovery receipt for an older plugin or manual recovery | `$claudexx:to-claude --show-receipt` with the beta.2 Codex plugin or `/to-claude --show-receipt` with the beta.2 Claude plugin |
+| Show the recovery receipt for an older plugin or manual recovery | `$claudexx:to-claude --show-receipt` with Codex plugin beta.2 or newer, or `/to-claude --show-receipt` with Claude plugin beta.2 or newer |
 | Prepare a return from another Claude tab in the same profile | `/to-claude <Codex UUID>` |
 | Transfer the current Claude conversation with the standalone installer | `/to-codex --max --copy` |
 | Prepare the return when the Codex TUI exits with the standalone installer | `/to-codex --max --copy --offer-return` |
@@ -30,12 +30,17 @@ With the marketplace, configure the existing aliases through the plugin options 
 
 ## Two terminal tabs
 
-1. In Claude tab A, use `/to-codex`. Open the linked Codex session in tab B with the printed resume command.
-2. Wait for the Codex turn to finish. With both beta.2 tabs open, switch directly to tab A and run `/to-claude`. When **Updates ready for your next message** appears, ask your next question.
-3. If tab A is closed, use the optional `$claudexx:to-claude` shortcut in tab B with the trusted [Codex plugin](codex-plugin.md). Run the printed Claude resume command in another terminal tab using the linked profile. The beta.2 plugin queues the update on resume, so ask your question immediately.
-4. To send changes to Codex again, use `/to-codex` and switch back to tab B if it is still open on the same local server. Use the printed resume command if it is closed.
+Create the first link with `/to-codex` in the original Claude tab and open the linked Codex session with the printed resume command. After the Codex turn finishes, use one of these paths with the beta.3 plugins.
 
-The transfer output reports excerpt counts on the forward path and pending evidence record counts on the return. When a previous delivery is uncertain, it is flagged separately. An open Codex tab connected to the same local server reads added evidence on the next turn. Its earlier displayed transcript may remain unchanged.
+| Scenario | Codex | Claude |
+| --- | --- | --- |
+| Both tabs open, Push | `$claudexx:to-claude` | Continue chatting in the original tab. |
+| Both tabs open, Pull | No command | Run `/to-claude` in the original tab and send your next message. |
+| Claude closed | `$claudexx:to-claude` | Run the printed resume command, or open the linked conversation with Claude’s session picker. Then send your next message. |
+
+To send changes to Codex again, use `/to-codex` and switch back to the same Codex tab if it still uses the same local server. Use the printed resume command if it is closed.
+
+The forward transfer reports excerpt counts. The return reports whether the next Claude message can use the pending update. When a previous delivery is uncertain, it is flagged separately. An open Codex tab connected to the same local server reads added evidence on the next turn. Its earlier displayed transcript may remain unchanged.
 
 On the Claude-only beta.6, use `/to-claude` in the original Claude tab once the Codex turn finishes. From another Claude tab in the same profile, pass the Codex UUID to generate the resume command for the original conversation. With the standalone launcher, `/to-codex --max --copy --offer-return` starts the wrapper and prints the return instructions in tab B at exit.
 

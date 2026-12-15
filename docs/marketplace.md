@@ -1,6 +1,6 @@
 # Claude Code marketplace
 
-Install Claudexx from its marketplace on `main` for that channel's reviewed version. For a private 0.3.0-beta.2 validation on `develop`, use the same install command with `#develop` in a disposable profile first. A branch pin affects future updates. If switching an existing catalog to a different branch, review the listed plugins before removing the old catalog and adding the new one. A private candidate requires read access to its repository. You need Python 3.10+, a supported Claude Code terminal, an isolated profile and Codex CLI.
+Install Claudexx from its marketplace on `main` for the reviewed version. To test a different Git ref, select it in a disposable profile first. A branch pin affects future updates. If switching an existing catalog to a different branch, review the listed plugins before removing the old catalog and adding the new one. You need Python 3.10+, a supported Claude Code terminal, an isolated profile and Codex CLI.
 
 While in your isolated Claude Code profile, enter:
 
@@ -22,7 +22,7 @@ Your terminal resolves the names in the printed commands, including shell-only a
 
 ## Return from Codex
 
-After the Codex turn, submit `$to-claude` in the linked Codex tab with the [Codex plugin](codex-plugin.md) installed and its hook trusted. In the original Claude tab, run `/to-claude` and send a normal message. The same Claude-only command can prepare a return on demand after the Codex turn when no receipt is pending. The standalone wrapper still offers return after a normal exit. See the [command reference](commands.md).
+After the Codex turn finishes, choose Push or Pull. For Push, submit `$claudexx:to-claude` in the linked Codex tab with its [hook trusted](codex-plugin.md). Return to the original Claude tab and send your next message. If the tab is closed, use the printed resume command or reopen the linked conversation with Claude’s session picker, then send your message. For Pull, switch directly to the original Claude tab, run `/to-claude` and send your next message. The standalone wrapper still offers return after a normal exit. See the [command reference](commands.md).
 
 ## Local data
 
@@ -45,6 +45,6 @@ claude plugin update claudexx@claudexx-marketplace
 
 Open a new tab in that profile after updating. To change the marketplace source, review the currently registered source and its plugins before removing the old catalog and adding the new one. Use `claude plugin uninstall claudexx@claudexx-marketplace` to remove the plugin from that profile. The [privacy guide](privacy.md) describes the local state retained after removal.
 
-If you tested an earlier build labeled `0.3.0-beta.2`, the Claude installer can reuse its versioned cache. To evaluate the final bits side by side, use a fresh isolated profile or start a new session with `--plugin-dir` pointing to `plugins/claudexx` in the verified final checkout. The session-only option keeps the existing marketplace installation available.
+If you tested another build with the same version label, the Claude installer can reuse its versioned cache. To evaluate the final bits side by side, use a fresh isolated profile or start a new session with `--plugin-dir` pointing to `plugins/claudexx` in the verified final checkout. The session-only option keeps the existing marketplace installation available.
 
 For a session-only rollback, open Claude Code with `--plugin-dir` pointing to a verified copy of the previous release. Claude Code uses that copy in place of the installed plugin of the same name for that session. The private archive and bindings stay in the same location.
