@@ -6,6 +6,13 @@ copying uses the available clipboard interface. Only the resume command is copie
 
 The CLI streams JSONL, filters and indexes eligible evidence locally, preserves lineage and eligible prior compacted context, and retains per-excerpt fingerprints in a per-profile binding. An existing native thread ID is reused on successful imports. The marketplace Mod delegates preparation to the same Python CLI and displays the resume command only after it verifies the destination. App Server requests use JSON-RPC over local stdio or the native daemon's Unix WebSocket. The daemon transport validates the published socket, peer user and reported Codex home before exchanging context. An invalid existing endpoint fails closed. A retained pending marker blocks unsafe re-injection if the acknowledgement is uncertain. File locks prevent concurrent activity through codexp for that binding.
 
+Before publishing an imported archive or advancing its checkpoint, the
+bridge rereads and hashes the consumed bytes from the open transcript. An
+in-place edit can keep the same size and filesystem timestamps. If the bytes
+differ from what was parsed, the bridge aborts the write and preserves any
+previous archive. A later transfer can retry. The native agent may still
+append to its transcript independently of the bridge.
+
 The model window and local budget are in tokens. The local selection also uses a conservative UTF-8 byte limit. The displayed token estimate is approximately one token per three UTF-8 bytes and is intended for comparison. History queries use a separate byte budget. The model's own context management remains authoritative.
 
 
