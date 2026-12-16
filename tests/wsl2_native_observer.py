@@ -11,6 +11,7 @@ import native_agent_pair as fixture
 MODEL_SCREENS = ("marker recovery", "ordinary follow-up", "independent Claude decision")
 INPUT_SCREENS = ("ready composer", "visible draft")
 BLOCKERS = ("quick safety check", "do you want to use this api key?", "esc to interrupt")
+QUESTION = re.compile(r"Native Claude fixture question (\d+)\. What changed\?")
 
 
 def composer_state(view, expected):
@@ -23,7 +24,7 @@ def composer_state(view, expected):
 
 def classify_provider(captured, start, prompt):
     matching = [payload for payload in captured[start:] if prompt and prompt in json.dumps(payload)]
-    question = re.fullmatch(r"Native Claude fixture question (\d+)\. What changed\?", prompt)
+    question = QUESTION.fullmatch(prompt)
     expected = re.compile(rf"Codex-cycle-{question[1]}-[a-f0-9]{{24}}") if question else None
     evidence = expected is not None and any(expected.search(block) for payload in matching
                                             for block in fixture.text_blocks(payload))
@@ -44,14 +45,33 @@ def receipt_indicators(before, current):
     }
 
 
+def packet_indicators(path, receipt, prior, expected):
+    reused = bool(receipt and receipt == prior)
+    contains_marker = False
+    if expected and isinstance(receipt, str) and re.fullmatch(r"[a-f0-9-]{36}", receipt):
+        packet = json.loads((path.parent / f"{receipt}.return.json").read_bytes())
+        contains_marker = expected in json.dumps(packet.get("records", ()))
+    return {"same_receipt_as_previous_round": reused, "marker_in_active_packet": contains_marker}
+
+
 class ObservedClaude(fixture.ClaudeTerminal):
     def submit(self, text):
         self.observed_prompt = text
         self.observed_offset = len(getattr(self, "provider_requests", ()))
         self.before_turn = {}
+        self.packet_facts = {}
         if hasattr(self, "bridge_binding"):
             with suppress(OSError, ValueError):
                 self.before_turn = json.loads(self.bridge_binding.read_bytes())
+        if question := QUESTION.fullmatch(text):
+            with suppress(OSError, ValueError, AttributeError):
+                updates = self.codex_requests[-1:]
+                marker = re.search(rf"Codex-cycle-{question[1]}-[a-f0-9]{{24}}", json.dumps(updates))
+                receipt = (self.before_turn.get("return_pending") or {}).get("receipt")
+                prior = getattr(self, "previous_round_receipt", None)
+                self.previous_round_receipt = receipt
+                self.packet_facts = {"round": int(question[1])} | packet_indicators(
+                    self.bridge_binding, receipt, prior, marker[0] if marker else None)
         return super().submit(text)
 
     def wait_screen(self, predicate, label, timeout=18, stable=0):
@@ -71,8 +91,8 @@ class ObservedClaude(fixture.ClaudeTerminal):
                           flush=True)
                     if label == "marker recovery":
                         state = json.loads(self.bridge_binding.read_bytes())
-                        print("WSL2 return state on timeout: " + json.dumps(receipt_indicators(self.before_turn, state)),
-                              flush=True)
+                        facts = self.packet_facts | receipt_indicators(self.before_turn, state)
+                        print("WSL2 return state on timeout: " + json.dumps(facts), flush=True)
             raise
 
 
@@ -81,6 +101,7 @@ def main():
 
     def exercise(claude, codex, anthropic, openai, binding, *args):
         claude.provider_requests = anthropic.captured
+        claude.codex_requests = openai.received
         claude.bridge_binding = binding
         return original(claude, codex, anthropic, openai, binding, *args)
 
