@@ -104,7 +104,8 @@ jobs:
         run: |
           set -euo pipefail
           fixture="$RUNNER_TEMP/claudexx-native-ubuntu"
-          docker run --rm --platform "linux/$NATIVE_ARCH" --network none --read-only --cap-drop ALL \
+          result="$fixture/native-validation.log"
+          docker run --rm --interactive --platform "linux/$NATIVE_ARCH" --network none --read-only --cap-drop ALL \
             --security-opt no-new-privileges --user 1000:1000 \
             --tmpfs /tmp:rw,exec,mode=1777 --tmpfs /fixture:rw,exec,mode=1777 \
             --mount "type=bind,source=$fixture/product,target=/repo,readonly" \
@@ -114,7 +115,7 @@ jobs:
             --mount "type=bind,source=$GITHUB_WORKSPACE/tests/probe_native_managed_resume.py,target=/probe.py,readonly" \
             --workdir /repo \
             claudexx-native-ubuntu-fixture \
-            env -i PATH=/native-codex/bin:/usr/bin:/bin sh -eu -s -- "$UBUNTU_RELEASE" "$MACHINE" <<'FIXTURE'
+            env -i PATH=/native-codex/bin:/usr/bin:/bin sh -eu -s -- "$UBUNTU_RELEASE" "$MACHINE" <<'FIXTURE' | tee "$result"
           fixture_home=$(mktemp -d /fixture/home.XXXXXXXX)
           export HOME="$fixture_home" TMPDIR=/fixture
           export PYTHONPATH=plugins/claudexx:tests:.:/wheels/pyte.whl:/wheels/wcwidth.whl
@@ -141,5 +142,7 @@ jobs:
           python3 -B tests/run_regression.py
           python3 -B tools/build_plugin.py /fixture/candidate.zip
           printf '%s  %s\n' 9979617e44641f631a0b849646edfbba89195905a309d517b822d442dc80459d /fixture/candidate.zip | sha256sum --check
-          exec python3 -B /probe.py /native-claude/claude /native-codex/bin/codex 10
+          python3 -B /probe.py /native-claude/claude /native-codex/bin/codex 10
+          printf 'Native Ubuntu validation completed for %s on %s.\n' "$VERSION_ID" "$2"
           FIXTURE
+          test "$(grep -Fxc "Native Ubuntu validation completed for $UBUNTU_RELEASE on $MACHINE." "$result")" -eq 1
