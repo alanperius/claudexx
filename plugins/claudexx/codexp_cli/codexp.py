@@ -273,6 +273,8 @@ class AppServer:
         self.use_daemon = use_daemon
         self.deadline = deadline
         self.messages = queue.Queue()
+        self.stop_reader = threading.Event()
+        self.reader = None
         self.request_id = 0
 
     def __enter__(self):
@@ -290,9 +292,9 @@ class AppServer:
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                 encoding="utf-8", errors="replace", bufsize=1, env=self.env,
             )
-        self.reader = threading.Thread(target=self.read_stream, daemon=True)
-        self.reader.start()
         try:
+            self.reader = threading.Thread(target=self.read_stream, daemon=True)
+            self.reader.start()
             details = self.request("initialize", {"clientInfo": {"name": "codexp", "version": "1.0"},
                                                   "capabilities": {"experimentalApi": True}}, timeout=10)
             if self.web_socket:
@@ -308,32 +310,50 @@ class AppServer:
             raise
         return self
 
-    def __exit__(self, *_):
-        if self.web_socket:
-            self.web_socket.disconnect()
-            self.reader.join(timeout=2)
-            self.web_socket.close()
-            return
+    def __exit__(self, _exception_type, failure, _traceback):
+        self.stop_reader.set()
         try:
-            self.process.stdin.close()
-        except OSError:
-            pass
-        try:
-            self.process.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            self.process.terminate()
             try:
-                self.process.wait(timeout=3)
+                if self.web_socket:
+                    self.web_socket.disconnect()
+                else:
+                    self.stop_process()
+            finally:
+                if self.reader is None or self.reader.ident is None:
+                    self.close_output()
+                else:
+                    self.reader.join(timeout=2)
+            if self.reader is not None and self.reader.is_alive():
+                raise TimeoutError("The App Server output reader is still waiting for EOF.")
+        except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+            if failure is None:
+                raise h.TransferError("The local App Server connection did not shut down cleanly.") from exc
+
+    def stop_process(self):
+        # Only the stdio process started by this client belongs to it.
+        with contextlib.suppress(OSError):
+            self.process.stdin.close()
+        for timeout, stop in ((5, self.process.terminate), (3, self.process.kill)):
+            try:
+                self.process.wait(timeout=timeout)
+                return
             except subprocess.TimeoutExpired:
-                self.process.kill()
-                self.process.wait()
-        self.reader.join(timeout=2)
-        self.process.stdout.close()
+                stop()
+        self.process.wait(timeout=2)
+
+    def close_output(self):
+        with contextlib.suppress(OSError, ValueError):
+            if self.web_socket:
+                self.web_socket.close()
+            else:
+                self.process.stdout.close()
 
     def read_stream(self):
         try:
             lines = self.web_socket.messages() if self.web_socket else self.process.stdout
             for line in lines:
+                if self.stop_reader.is_set():
+                    break
                 try:
                     message = json.loads(line)
                 except ValueError:
@@ -345,6 +365,9 @@ class AppServer:
         except (OSError, EOFError, ValueError):
             pass
         finally:
+            # The reader owns its stream. Closing a pipe from another thread
+            # can block while readline is waiting for an inherited writer.
+            self.close_output()
             self.messages.put(None)
 
     def send(self, value):
