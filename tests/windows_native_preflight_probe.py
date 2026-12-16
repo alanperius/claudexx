@@ -119,6 +119,34 @@ class ForegroundPreflightTest(unittest.TestCase):
             with self.assertRaisesRegex(AssertionError, "changed=1, line_endings_only=1"):
                 fixture.assert_package(self.home, source)
 
+    def test_reinstall_verifies_archive_and_binding_after_each_operation(self):
+        bridge = self.work / "bridge"
+        bridge.mkdir()
+        binding = bridge / "binding.json"
+        binding.write_bytes(b'{"return_checkpoint":{"last_receipt":"fixture"}}')
+        archive = bridge / "history.sqlite3"
+        archive.write_bytes(b"stub for the fixture archive fingerprint")
+        args = ("claude", "codex", self.work, self.work, {}, self.work / "claude-cache",
+                self.work / "codex-cache", "fixture-digest")
+        with (patch.object(fixture, "run") as run,
+              patch.object(fixture, "assert_package", return_value="fixture-digest") as verify):
+            fixture.verify_reinstall(*args)
+            self.assertEqual([call.args[0] for call in run.call_args_list], [
+                ["claude", "plugin", "uninstall", "claudexx@claudexx-marketplace", "--keep-data"],
+                ["claude", "plugin", "install", "claudexx@claudexx-marketplace"],
+                ["codex", "plugin", "remove", "claudexx@claudexx-local"],
+                ["codex", "plugin", "add", "claudexx@claudexx-local"],
+            ])
+            self.assertEqual(verify.call_count, 2)
+
+        def mutate_archive(*_):
+            archive.write_bytes(b"unexpected change")
+
+        with patch.object(fixture, "run", side_effect=mutate_archive) as run:
+            with self.assertRaisesRegex(AssertionError, "changed during plugin removal"):
+                fixture.verify_reinstall(*args)
+            run.assert_called_once()
+
     def test_disappearing_endpoint_blocks_a_stdio_fallback(self):
         home = Path.cwd() / "fake-codex-home"
         server_endpoint = home / "app-server-control" / "app-server-control.sock"

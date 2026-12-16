@@ -68,6 +68,31 @@ def assert_package(cache, plugin):
     return digest.hexdigest()
 
 
+def verify_reinstall(claude, codex, work, workspace, env, claude_cache, codex_cache, digest):
+    bridge = work / "bridge"
+    binding, = bridge.rglob("binding.json")
+    archive = binding.with_name("history.sqlite3")
+    artifacts = (binding, archive)
+
+    def fingerprints():
+        return tuple(hashlib.sha256(path.read_bytes()).digest() for path in artifacts)
+
+    if not archive.stat().st_size or not json.loads(binding.read_bytes()).get("return_checkpoint"):
+        raise AssertionError("Reinstall requires an exercised fixture archive and checkpoint.")
+    before = fingerprints()
+    for binary, remove, install, name, cache, remove_options in (
+        (claude, "uninstall", "install", "claudexx@claudexx-marketplace", claude_cache, ("--keep-data",)),
+        (codex, "remove", "add", "claudexx@claudexx-local", codex_cache, ()),
+    ):
+        run([binary, "plugin", remove, name, *remove_options], workspace, env)
+        if fingerprints() != before:
+            raise AssertionError("The fixture binding or archive changed during plugin removal.")
+        run([binary, "plugin", install, name], workspace, env)
+        if (assert_package(cache, ROOT / "plugins" / "claudexx") != digest
+                or fingerprints() != before):
+            raise AssertionError("The installed package, fixture binding or archive changed during reinstall.")
+
+
 def verify_https_marketplaces(claude, codex, work, workspace, env, version, progress):
     root = work / "public HTTPS fixture"
     locations = {key: root / name for key, name in (
@@ -253,14 +278,20 @@ trust_level = "trusted"
                 start_round_trips(claude_binary, codex_binary, work, workspace, env, server, claude_cache, codex_cache,
                                   anthropic, openai, rounds, progress, diagnose_hook=diagnose_hook)
         marketplaces = None
+        reinstalled = False
         if rounds and not diagnose_hook:
+            progress("Verifying Windows reinstall after closing the fixture sessions")
+            before = len(openai.received), len(anthropic.captured)
+            verify_reinstall(claude_binary, codex_binary, work, workspace, env, claude_cache, codex_cache, digest)
+            assert before == (len(openai.received), len(anthropic.captured))
+            reinstalled = True
             progress("Checking official Windows marketplace clients over anonymous HTTPS")
             marketplaces = verify_https_marketplaces(claude_binary, codex_binary, work, workspace, env, version, progress)
         return {"codex": codex_version, "claude": claude_version, "plugin_packages": version,
                 "claude_package_digest": digest, "codex_package_digest": codex_digest,
                 "instrumented_codex_hook": diagnose_hook, "conpty": True, "foreground_app_server": True,
                 "verified_round_trips": rounds, "verified_closed_resume_and_retry": bool(rounds),
-                "verified_anonymous_marketplaces": marketplaces,
+                "verified_reinstall": reinstalled, "verified_anonymous_marketplaces": marketplaces,
                 "codex_loopback_requests": len(openai.received) if rounds else 0,
                 "claude_loopback_requests": len(anthropic.captured) if rounds else 0}
 
