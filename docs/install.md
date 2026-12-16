@@ -82,20 +82,32 @@ four unconfigured plugin options after installation. You can leave them blank
 for the first transfer. A reviewed local checkout also works as the Codex
 marketplace source. Omit `--ref` for a local path.
 
-If Claude Code on Windows reports a Git clone failure while adding the
-marketplace over HTTPS, clone the public catalog with Git and register the
-checkout as a local marketplace. Both installed packages were verified on
-Windows Server using this Claude route and the direct Codex route above.
+For a fresh Windows installation, use a local checkout if a marketplace
+cannot clone over HTTPS or if Git has converted the package's line endings.
+Clone `main` directly into a new directory. The Git option below applies
+only to that command and preserves your global settings.
 
 ```powershell
 $catalog = Join-Path $env:LOCALAPPDATA 'claudexx-market'
-git -c core.autocrlf=false clone --branch main --depth 1 https://github.com/alanperius/claudexx.git $catalog
+git -c core.autocrlf=false clone --single-branch --branch main --depth 1 https://github.com/alanperius/claudexx.git $catalog
+```
+
+Register the checkout with the CLI that needs the fallback. Run Claude's
+commands in the terminal with your selected `CLAUDE_CONFIG_DIR`.
+
+```powershell
 claude plugin marketplace add $catalog
 claude plugin install claudexx@claudexx-marketplace
 ```
 
+```powershell
+codex plugin marketplace add $catalog
+codex plugin add claudexx@claudexx-local
+```
+
 To update this local catalog, fetch its changes with
-`git -C $catalog pull --ff-only` before updating the plugin.
+`git -C $catalog -c core.autocrlf=false pull --ff-only` before updating the
+plugin.
 
 ### Start the first transfer
 
