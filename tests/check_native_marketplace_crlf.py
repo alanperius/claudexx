@@ -1,13 +1,17 @@
 """Install the verified package in a disposable Windows account with Git CRLF enabled."""
 
 import argparse
+from contextlib import contextmanager, nullcontext
+from functools import partial
 import hashlib
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from threading import Thread
 
 from codexp_cli.package_files import PLUGIN, read_member
 
@@ -86,25 +90,53 @@ def install(codex, claude, temporary, revision, *, offline_default):
             'GIT_CONFIG_KEY_2': 'core.eol', 'GIT_CONFIG_VALUE_2': 'crlf', 'OPENAI_BASE_URL': 'http://127.0.0.1:1/v1',
             'ANTHROPIC_BASE_URL': 'http://127.0.0.1:1', 'DISABLE_TELEMETRY': '1', 'DISABLE_AUTOUPDATER': '1'}
     assert command('Git CRLF policy', [git, 'config', '--type=bool', '--get', 'core.autocrlf'], workspace, env).strip() == b'true'
-    repository, branch = REPOSITORY, BRANCH
-    mode = 'native-https'
     if offline_default:
-        fixture = temporary / 'market-source.git'
-        bundle = temporary / 'market-source.bundle'
-        if fixture.exists() or not bundle.is_file() or bundle.resolve(strict=True) != bundle:
-            raise RuntimeError('The test requires its assigned disposable Git bundle.')
-        env['GIT_ALLOW_PROTOCOL'] = 'file'
-        command('Initialize disposable Git source', [git, 'init', '--bare', '--initial-branch=main', fixture], workspace, env)
-        command('Load verified fixture into the default branch', [git, '-C', fixture, 'fetch', '--no-tags', bundle,
-                                                                 f'refs/heads/{BRANCH}:refs/heads/main'], workspace, env)
-        repository, branch = 'https://marketplace-fixture.invalid/claudexx.git', 'main'
-        direct = command('Direct offline fixture branch check', [git, 'ls-remote', '--heads', fixture, 'refs/heads/main'], workspace, env)
-        assert direct.split(b'\t')[0].decode('ascii') == revision
-        env |= {'GIT_CONFIG_COUNT': '4', 'GIT_CONFIG_KEY_3': f'url.{fixture.as_posix()}.insteadOf',
-                'GIT_CONFIG_VALUE_3': repository}
-        effective = command('Git URL fixture policy', [git, 'config', '--get', env['GIT_CONFIG_KEY_3']], workspace, env)
-        assert effective.strip().decode('ascii') == repository
+        market = local_marketplace(temporary, workspace, env)
         mode = 'native-git-with-offline-default-main'
+    else:
+        market = nullcontext((REPOSITORY, BRANCH))
+        mode = 'native-https'
+    with market as (repository, branch):
+        return install_from_marketplace(claude, codex, work, workspace, env, revision, repository, branch, mode,
+                                        offline_default=offline_default)
+
+
+class QuietMarketplaceHandler(SimpleHTTPRequestHandler):
+    def log_message(self, _format, *args):
+        pass
+
+
+@contextmanager
+def local_marketplace(temporary, workspace, env):
+    public = temporary / 'market-source-http'
+    fixture = public / 'market-source.git'
+    bundle = temporary / 'market-source.bundle'
+    if public.exists() or not bundle.is_file() or bundle.resolve(strict=True) != bundle:
+        raise RuntimeError('The test requires its assigned disposable Git bundle.')
+    public.mkdir()
+    git = Path(env['PATH'].split(os.pathsep)[0]) / 'git.exe'
+    file_env = {**env, 'GIT_ALLOW_PROTOCOL': 'file'}
+    command('Initialize disposable Git source', [git, 'init', '--bare', '--initial-branch=main', fixture], workspace, file_env)
+    command('Load verified fixture into the default branch', [git, '-C', fixture, 'fetch', '--no-tags', bundle,
+                                                             f'refs/heads/{BRANCH}:refs/heads/main'], workspace, file_env)
+    command('Prepare read-only Git HTTP metadata', [git, '-C', fixture, 'update-server-info', '--force'], workspace, file_env)
+    assert (fixture / 'info/refs').is_file()
+    env['GIT_ALLOW_PROTOCOL'] = 'http'
+    handler = partial(QuietMarketplaceHandler, directory=public)
+    with ThreadingHTTPServer(('127.0.0.1', 0), handler) as server:
+        worker = Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            yield f'http://127.0.0.1:{server.server_port}/market-source.git', 'main'
+        finally:
+            server.shutdown()
+            worker.join(timeout=5)
+            if worker.is_alive():
+                raise RuntimeError('The loopback Git source did not stop.')
+
+
+def install_from_marketplace(claude, codex, work, workspace, env, revision, repository, branch, mode, *, offline_default):
+    git = Path(env['PATH'].split(os.pathsep)[0]) / 'git.exe'
     reference = command('Git branch check', [git, 'ls-remote', '--heads', repository, f'refs/heads/{branch}'], workspace, env)
     assert reference.split(b'\t')[0].decode('ascii') == revision
     codex_version = command('Codex version', [codex, '--version'], workspace, env).strip()
@@ -116,14 +148,15 @@ def install(codex, claude, temporary, revision, *, offline_default):
     codex_cache = Path(env['CODEX_HOME']) / 'plugins/cache/claudexx-local/claudexx' / VERSION
     codex_digest = verify_package(codex_cache)
 
-    claude_env = {**env, 'GIT_ALLOW_PROTOCOL': 'file' if offline_default else 'https:file'}
+    claude_env = {**env, 'GIT_ALLOW_PROTOCOL': 'http:file' if offline_default else 'https:file'}
     source = f'{repository}#{branch}'
     claude_mode = mode
     first = command('Claude HTTPS marketplace', [claude, 'plugin', 'marketplace', 'add', source], workspace, claude_env, optional=True)
     if first is None:
         checkout = work / 'direct-checkout'
-        command('Git clone for Claude', [git, 'clone', '--quiet', '--single-branch', '--depth', '1', '--no-tags',
-                                               '--branch', branch, repository, str(checkout)], workspace, env)
+        shallow = [] if offline_default else ['--depth', '1']
+        command('Git clone for Claude', [git, 'clone', '--quiet', '--single-branch', *shallow, '--no-tags',
+                                       '--branch', branch, repository, str(checkout)], workspace, env)
         commit = command('Claude catalog commit', [git, 'rev-parse', 'HEAD'], checkout, env)
         assert commit.strip().decode('ascii') == revision
         assert verify_package(checkout / 'plugins/claudexx') == DIGEST

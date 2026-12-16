@@ -54,7 +54,7 @@ if ([regex]::Matches($source, [regex]::Escape($pack)).Count -ne 1) {
   throw 'The fixture cleanup guard changed unexpectedly.'
 }
 $source = $source.Replace($pack, $pack + "`n" + '        checkout / "claude" / "plugins" / "marketplaces" / "claudexx-marketplace" / ".git" / "objects" / "pack",')
-$source = $source.Replace($pack, $pack + "`n" + '        root / "market-source.git" / "objects" / "pack",')
+$source = $source.Replace($pack, $pack + "`n" + '        root / "market-source-http" / "market-source.git" / "objects" / "pack",')
 [IO.File]::WriteAllText($launcher, $source)
 
 function Get-VerifiedFile($url, $out, $expected) {
