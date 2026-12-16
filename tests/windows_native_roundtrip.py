@@ -67,6 +67,19 @@ CLAUDE_SCREEN_HINTS = {
     "The transcript": "transcript-message",
     "App Server recusou": "app-server-refusal",
 }
+CLAUDE_BACKEND_ERRORS = {
+    "reports an active writer": "active-writer",
+    "is still in use": "transfer-in-use",
+    "app server recusou": "app-server-refusal",
+    "did not confirm the selected codex home": "app-server-identity",
+    "could not verify the linked codex session": "unverified-thread",
+    "the active conversation branch changed": "archive-branch-changed",
+    "the transcript changed": "transcript-changed",
+    "the transcript was replaced": "transcript-replaced",
+    "the transcript does not match": "transcript-profile-mismatch",
+    "no eligible messages": "no-eligible-messages",
+    "open the command in an isolated claude code profile": "generic-prepare-error",
+}
 
 
 def diagnostic_marketplace(repository, work):
@@ -168,8 +181,13 @@ def probe_incremental_backend(launcher, env, workspace, source, sid, providers, 
         result = {}
     transfer = result.get("transfer") if isinstance(result, dict) else None
     category = transfer if status == 0 and transfer in ("initial", "incremental", "reuse", "no-excerpts") else "unverified"
+    error = result.get("error") if isinstance(result, dict) else None
+    error = error.lower() if isinstance(error, str) else ""
+    labels = [label for text, label in CLAUDE_BACKEND_ERRORS.items() if text in error]
+    category_error = ",".join(labels) or ("unclassified" if status else "none")
     progress(f"Direct Claude backend after TUI timeout: exit={status}, transfer={category}, "
-             f"stderr_present={bool(stderr)}, new_loopback_requests={tuple(map(len, providers)) != counts}")
+             f"error={category_error}, stderr_present={bool(stderr)}, "
+             f"new_loopback_requests={tuple(map(len, providers)) != counts}")
 
 
 def check_fixture_hook_launcher(hook, workspace, env, progress):

@@ -86,11 +86,15 @@ class ClaudeDraftProbe(unittest.TestCase):
     def test_direct_backend_diagnostic_does_not_log_untrusted_result_or_stderr(self):
         private = "synthetic output not for logging"
         launcher, workspace, source = map(Path, ("cache/codexp.py", "workspace", "isolated-profile/fixture.jsonl"))
-        for status, result, category in ((0, "incremental", "incremental"), (0, private, "unverified"),
-                                         (1, "incremental", "unverified")):
+        for status, result, category, error in (
+            (0, {"transfer": "incremental"}, "incremental", "none"),
+            (0, {"transfer": private}, "unverified", "none"),
+            (1, {"error": "Codex reports an active writer. " + private}, "unverified", "active-writer"),
+            (1, {"error": private}, "unverified", "unclassified"),
+        ):
             with self.subTest(status=status, category=category):
                 logs = []
-                stdout = b'{"progress":"fictional"}\n' + json.dumps({"transfer": result}).encode()
+                stdout = b'{"progress":"fictional"}\n' + json.dumps(result).encode()
                 with patch("windows_native_roundtrip.run_launcher_probe",
                            return_value=(status, stdout, private.encode())) as probe:
                     probe_incremental_backend(launcher, {}, workspace, source, "synthetic-session", ([], []), logs.append)
@@ -100,7 +104,7 @@ class ClaudeDraftProbe(unittest.TestCase):
                     self.assertEqual(json.loads(event), {"session_id": "synthetic-session", "transcript_path": str(source),
                                                         "command_args": "--no-copy"})
                 self.assertEqual(logs, [f"Direct Claude backend after TUI timeout: exit={status}, transfer={category}, "
-                                        "stderr_present=True, new_loopback_requests=False"])
+                                        f"error={error}, stderr_present=True, new_loopback_requests=False"])
 
     def test_timeout_diagnoses_incremental_draft_without_dumping_the_screen(self):
         terminal = object.__new__(fixture.WindowsClaude)
