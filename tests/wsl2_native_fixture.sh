@@ -68,8 +68,12 @@ test "$(git -C "$stage/product.git" rev-parse --verify "${pair_fixture}^{tree}")
 mkdir "$stage/pair-fixture"
 git -C "$stage/product.git" archive --format=tar --output="$stage/pair-fixture.tar" "$pair_fixture" tests
 tar --extract --same-permissions --file "$stage/pair-fixture.tar" --directory "$stage/pair-fixture"
-git -C "$stage/pair-fixture/tests" apply --check "$stage/pair-diagnostics.patch"
-git -C "$stage/pair-fixture/tests" apply "$stage/pair-diagnostics.patch"
+# The ext4 managed probe normally imports the product's pair fixture. Overlay
+# only this diagnostic module after verifying the product export and its modes.
+mkdir "$stage/pair-diagnostic"
+cp "$stage/repo/tests/native_agent_pair.py" "$stage/pair-diagnostic/native_agent_pair.py"
+git -C "$stage/pair-diagnostic" apply --check "$stage/pair-diagnostics.patch"
+git -C "$stage/pair-diagnostic" apply "$stage/pair-diagnostics.patch"
 
 tar --extract --gzip --file "$stage/codex.tar.gz" --directory "$stage/codex"
 install -m 0755 "$stage/claude.bin" "$stage/claude/claude"
@@ -160,7 +164,10 @@ with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
     assert summary["native_codex"] is True and summary["same_thread_increment"] is True
     assert summary["return_through_claude_hooks"] == "simulated"
 print("WSL2 beta.4 rollback and reinstall passed with native Codex and simulated Claude hooks.", flush=True)
-result = run([str(stage / "managed_resume.py"), sys.argv[1], str(stage / "codex/bin/codex"), "10"])
+diagnostics = stage / "pair-diagnostic"
+pair_env = {**os.environ, "CLAUDEXX_WSL_PAIR_DIAGNOSTICS": str(diagnostics),
+            "PYTHONPATH": str(diagnostics) + os.pathsep + os.environ["PYTHONPATH"]}
+result = run([str(stage / "managed_resume.py"), sys.argv[1], str(stage / "codex/bin/codex"), "10"], env=pair_env)
 if result.returncode:
     print(f"The managed-resume fixture failed (exit {result.returncode}).", file=sys.stderr, flush=True)
     raise SystemExit(1)

@@ -102,6 +102,13 @@ def run(claude, binary, rounds):
     require(sys.platform == "linux" and os.geteuid() == 1000, "Expected the unprivileged Linux fixture.")
     require([name for _, name in socket.if_nameindex()] == ["lo"], "The fixture contains a non-loopback interface.")
 
+    diagnostics = os.environ.get("CLAUDEXX_WSL_PAIR_DIAGNOSTICS")
+    if diagnostics:
+        require(Path(pair.__file__).resolve().parent == Path(diagnostics).resolve(strict=True),
+                "The ext4 pairing diagnostic module was not loaded.")
+        pair.ROOT = Path.cwd().resolve(strict=True)
+        print("The ext4 pairing diagnostic module is active on the pinned product export.", flush=True)
+
     embedded_origin, managed_origin = uuid4().hex, uuid4().hex
     original_start = pair.start_clis
     original_claude_init = pair.ClaudeTerminal.__init__
