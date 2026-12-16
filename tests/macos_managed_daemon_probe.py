@@ -45,22 +45,32 @@ requires_openai_auth = false
     settings = {'remoteControlEnabled': False, 'shutdownGraceSeconds': 1, 'updater': {'autoUpdateEnabled': False}}
     (state / 'settings.json').write_text(json.dumps(settings), encoding='utf-8')
 
+    def command(action):
+        return subprocess.run([binary, 'app-server', 'daemon', action], check=False, env=env, cwd=workspace,
+                              stdin=subprocess.DEVNULL, capture_output=True, timeout=35)
+
     def lifecycle(action):
-        response = subprocess.run([binary, 'app-server', 'daemon', action], check=False, env=env, cwd=workspace,
-                                  stdin=subprocess.DEVNULL, capture_output=True, timeout=35)
-        require(response.returncode == 0, f'The managed daemon {action} command failed ({response.returncode}).')
+        response = command(action)
+        labels = {b'no such file or directory': 'missing file', b'operation not permitted': 'permission',
+                  b'no complete local package': 'package unavailable', b'address already in use': 'socket collision'}
+        error = response.stderr.lower()
+        reason = next((category for marker, category in labels.items() if marker in error), 'unclassified')
+        require(response.returncode == 0, f'The managed daemon {action} command failed ({reason}).')
         result = json.loads(response.stdout)
         require(Path(result['socketPath']).is_relative_to(home), 'The managed daemon addressed a different home.')
         return result
 
-    status = lifecycle('version')
-    require(status['status'] == 'notRunning', 'The disposable daemon must be stopped before the test.')
+    require(daemon_socket(home) is None, 'The fixture unexpectedly has a pre-existing endpoint.')
     try:
         started = lifecycle('start')
         require(started['status'] == 'started' and started['appServerVersion'] == '0.178.0',
                 'The fixture did not start the pinned managed server.')
+        version = lifecycle('version')
+        require(version['status'] == 'running' and version['appServerVersion'] == '0.178.0',
+                'The active managed daemon did not report the pinned version.')
         endpoint = daemon_socket(home)
-        require(endpoint is not None, 'Claudexx did not find the managed daemon endpoint.')
+        require(endpoint is not None and endpoint == Path(version['socketPath']),
+                'Claudexx did not resolve the reported managed daemon endpoint.')
         with AppServer(str(binary), workspace, env, use_daemon=True) as server:
             require(server.web_socket is not None, 'Claudexx did not attach to the managed endpoint.')
             require(server.request('thread/list', {'limit': 1})['data'] == [], 'The clean fixture has unexpected sessions.')
@@ -72,7 +82,8 @@ requires_openai_auth = false
         raise
     stopped = lifecycle('stop')
     require(stopped['status'] in {'stopped', 'notRunning'}, 'The dedicated daemon did not stop.')
-    require(lifecycle('version')['status'] == 'notRunning', 'The managed daemon is still running in the fixture.')
+    require(command('version').returncode != 0 and daemon_socket(home) is None,
+            'The managed endpoint remains available after stop.')
     print('Official managed Codex 0.178.0 started, accepted the Claudexx connection, and stopped; zero prompts.')
 
 
