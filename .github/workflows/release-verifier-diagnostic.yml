@@ -1,0 +1,73 @@
+name: Release verifier diagnostic
+
+on:
+  push:
+    branches: [ci/release-package-verification]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-verifier-diagnostic-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    if: github.repository == 'alanperius/claudexx'
+    name: Exact release verification on ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            python: '3.12'
+          - runner: windows-2025
+            python: '3.12'
+          - runner: windows-11-arm
+            python: '3.13'
+    env:
+      CHECKED_COMMIT: a24167d77a65b3eba84fa49c61d5f872d257696a
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ env.CHECKED_COMMIT }}
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Verify the canonical ZIP and reject a tampered ZIP
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -B - <<'PY'
+          from hashlib import sha256
+          from pathlib import Path
+          import os
+          import subprocess
+          import sys
+          import tempfile
+
+          candidate = os.environ["CHECKED_COMMIT"]
+          assert subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip() == candidate
+          with tempfile.TemporaryDirectory(prefix="claudexx-release-") as directory:
+              archive = Path(directory) / "candidate.zip"
+              manifest = archive.with_name("SHA256SUMS")
+              subprocess.run([sys.executable, "-B", "tools/build_plugin.py", str(archive)], check=True)
+              data = archive.read_bytes()
+              checksum = sha256(data).hexdigest()
+              assert checksum == "9389e214cb6aefb239a5791c8b27e6b4b7595247364e9e85b3a7878dc6de4460"
+              manifest.write_text(f"{checksum}  {archive.name}\n", encoding="ascii")
+              verify = [sys.executable, "-B", "tools/check_distribution.py",
+                        "--commit", candidate, "--release-tag", "v0.3.0-beta.6",
+                        "--archive", str(archive), "--sha256sums", str(manifest)]
+              subprocess.run(verify, check=True)
+              tampered = bytes([data[0] ^ 1]) + data[1:]
+              archive.write_bytes(tampered)
+              manifest.write_text(f"{sha256(tampered).hexdigest()}  {archive.name}\n", encoding="ascii")
+              rejected = subprocess.run(verify, capture_output=True, text=True)
+              assert rejected.returncode == 1
+              assert rejected.stderr.strip() == "Release ZIP bytes differ from the rebuilt package."
+              print("Tampered package with a matching checksum rejected.")
+          PY
