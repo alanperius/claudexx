@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 from uuid import uuid4
 
-from codexp_cli import codexp, history, platform_paths, storage, windows_files as win
+from codexp_cli import bridge, codexp, history, platform_paths, storage, windows_files as win
 
 
 class NativeWindowsArchive(unittest.TestCase):
@@ -63,6 +63,22 @@ class NativeWindowsArchive(unittest.TestCase):
             history.ingest(self.source, self.archive, self.session, self.profile)
         self.assertEqual(self.read_rows(), ["fictional marker one", "fictional marker two"])
         self.assertFalse(list(self.directory.glob(".archive-*")))
+
+    def test_return_delta_refuses_an_ntfs_hardlink_and_preserves_receipt(self):
+        thread = str(uuid4())
+        state = {"uuid": self.session, "thread_id": thread}
+        binding = self.directory / "binding.json"
+        evidence = [{"kind": "userMessage", "text": "fictional recorded marker"}]
+        receipt = bridge.prepare(self.directory, state, binding, evidence, (None, []), [], push=True)
+        segment = bridge.delta_path(self.directory, receipt["receipt"])
+        self.assertEqual(bridge.archived_packet(self.directory, self.session, receipt["receipt"]), receipt)
+        alias = self.directory / "linked segment.json"
+        os.link(segment, alias)
+        with self.assertRaises(ValueError):
+            bridge.archived_packet(self.directory, self.session, receipt["receipt"])
+        self.assertEqual(bridge.packet(self.directory, self.session, receipt["receipt"]), receipt)
+        alias.unlink()
+        self.assertEqual(bridge.archived_packet(self.directory, self.session, receipt["receipt"]), receipt)
 
     def test_incremental_sqlite_journal_has_private_ownership_before_commit(self):
         parent = self.append("fictional earlier decision")

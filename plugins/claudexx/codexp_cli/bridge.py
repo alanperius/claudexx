@@ -4,7 +4,9 @@ from collections import Counter
 import hashlib
 from itertools import chain, islice
 import json
+import os
 import re
+import stat
 import uuid
 
 from . import delivery, history as h
@@ -224,10 +226,19 @@ def verified_packet(value, sid, receipt):
 
 
 def read_delta(directory, receipt):
-    path = h.private(delta_path(directory, receipt))
-    if path.stat().st_nlink != 1:
-        raise h.TransferError("The archived return segment is not a private, unshared file.")
-    return json.loads(path.read_text(encoding="utf-8"))
+    path = delta_path(directory, receipt)
+    if h.win:
+        with h.win.private_root(directory), h.win.opened(path) as (handle, _):
+            h.win.require_private(handle)
+            with h.win.binary_stream(handle) as stream:
+                return json.loads(stream.read().decode("utf-8"))
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    with os.fdopen(os.open(path, flags), "r", encoding="utf-8") as stream:
+        info = os.fstat(stream.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != h.user_id()
+                or info.st_mode & 0o077 or info.st_nlink != 1):
+            raise h.TransferError("The archived return segment is not a private, unshared file.")
+        return json.load(stream)
 
 
 def archived_packet(directory, sid, receipt):

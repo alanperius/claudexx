@@ -1,6 +1,7 @@
 import contextlib
 import io
 import json
+import os
 from pathlib import Path
 import sqlite3
 import tempfile
@@ -259,6 +260,43 @@ class DevelopTest(unittest.TestCase):
                 self.assertEqual(historical["records"], evidence[:index + 1])
                 self.assertEqual(historical["checksum"], checksum)
             self.assertNotIn("return_checkpoint", state)
+
+    def test_return_delta_reads_only_the_verified_file_descriptor(self):
+        receipt = str(uuid.uuid4())
+        delta = bridge.delta_path(self.directory, receipt)
+        replacement = self.directory / "replacement.json"
+        h.atomic_json(delta, {"fixture": "original"})
+        h.atomic_json(replacement, {"fixture": "replacement"})
+        original_open = os.open
+
+        def replace_entry_after_open(path, flags):
+            descriptor = original_open(path, flags)
+            if path == delta:
+                delta.rename(self.directory / "retained.json")
+                delta.symlink_to(replacement)
+            return descriptor
+
+        with patch.object(bridge.os, "open", side_effect=replace_entry_after_open):
+            self.assertEqual(bridge.read_delta(self.directory, receipt), {"fixture": "original"})
+        with self.assertRaises(OSError):
+            bridge.read_delta(self.directory, receipt)
+        self.assertEqual(json.loads(replacement.read_bytes()), {"fixture": "replacement"})
+
+    def test_return_delta_refuses_hardlinks_fifos_and_broad_permissions(self):
+        receipt = str(uuid.uuid4())
+        delta = bridge.delta_path(self.directory, receipt)
+        os.mkfifo(delta, mode=0o600)
+        with self.assertRaises(h.TransferError):
+            bridge.read_delta(self.directory, receipt)
+        delta.unlink()
+        h.atomic_json(delta, {})
+        delta.chmod(0o640)
+        with self.assertRaises(h.TransferError):
+            bridge.read_delta(self.directory, receipt)
+        delta.chmod(0o600)
+        os.link(delta, self.directory / "alias.json")
+        with self.assertRaises(h.TransferError):
+            bridge.read_delta(self.directory, receipt)
 
     def test_return_archive_keeps_redundant_copy_if_delta_is_incomplete(self):
         state = self.state.copy()
