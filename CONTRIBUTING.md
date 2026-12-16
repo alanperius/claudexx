@@ -45,7 +45,8 @@ python3 -B tools/check_distribution.py \
 ```
 
 The check compares the checkout's package files and catalogs to their committed
-Git blobs. It checks the package version, rebuilds the ZIP twice, and compares
+Git blobs and verifies their Git modes, including the executable launcher used
+by marketplace installs. It checks the package version, rebuilds the ZIP twice, and compares
 its exact bytes and SHA-256 with the supplied release files. The checksum file
 should contain one entry naming that ZIP. Verify the tag's resolved commit on
 GitHub before choosing the checkout for the post-publication check.

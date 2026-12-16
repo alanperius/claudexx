@@ -61,6 +61,9 @@ class Distribution(unittest.TestCase):
             git_env = {**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
             subprocess.run(["git", "init", "-q"], cwd=source, env=git_env, check=True)
             subprocess.run(["git", "-c", "core.autocrlf=false", "add", "--", "."], cwd=source, env=git_env, check=True)
+            launcher = "plugins/claudexx/bin/codexp"
+            subprocess.run(["git", "update-index", "--chmod=+x", "--", launcher],
+                           cwd=source, env=git_env, check=True)
             subprocess.run(["git", "-c", "user.name=Claudexx Fixture", "-c", "user.email=fixture@example.invalid",
                             "commit", "-qm", "Synthetic release source"], cwd=source, env=git_env, check=True)
             commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=source, env=git_env, text=True).strip()
@@ -101,6 +104,17 @@ class Distribution(unittest.TestCase):
             result = verify(commit, tag)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("bytes differ from the rebuilt package", result.stderr)
+
+            archive.write_bytes(canonical)
+            checksum.write_text(f"{digest}  {archive.name}\n", encoding="utf-8")
+            subprocess.run(["git", "update-index", "--chmod=-x", "--", launcher],
+                           cwd=source, env=git_env, check=True)
+            subprocess.run(["git", "-c", "user.name=Claudexx Fixture", "-c", "user.email=fixture@example.invalid",
+                            "commit", "-qm", "Remove launcher executable mode"], cwd=source, env=git_env, check=True)
+            wrong_mode = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=source, env=git_env, text=True).strip()
+            result = verify(wrong_mode, tag)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Unexpected committed mode for " + launcher, result.stderr)
 
     def test_git_ignore_excludes_local_state_and_keeps_fixture_source(self):
         with tempfile.TemporaryDirectory() as name:
