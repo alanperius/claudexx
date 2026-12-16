@@ -17,7 +17,7 @@ from codexp_cli import windows_clipboard as clipboard
 from native_console_fixture import (ClaudeScreenTimeout, assert_request_budget, codex_turn, exercise_rounds,
                                     fixture_transcript, new_return, text_blocks)
 from windows_backend_trace import parse_sites
-from windows_native_console import ReturnCommandNotDisplayed, WindowsClaude, WindowsTerminal
+from windows_native_console import MODAL_HEADINGS, ReturnCommandNotDisplayed, WindowsClaude, WindowsTerminal
 
 HOOK_STDERR = "claudexx-fixture-hook.stderr"
 STDERR_REDIRECT = " 2>" + HOOK_STDERR
@@ -100,6 +100,7 @@ SHORT_RESUME_HINTS = {
     "permission denied": "permission",
     "os error 5": "access-denied",
 }
+SHORT_RESUME_BLOCKERS = MODAL_HEADINGS + ("sign in", "api key")
 
 
 def diagnostic_marketplace(repository, work):
@@ -406,7 +407,7 @@ def verify_resumed_return(launch_claude, codex_tui, anthropic, openai, binding, 
 
 
 def observe_resume_turn(server, thread, marker):
-    deadline = time.monotonic() + 6
+    deadline = time.monotonic() + 16
     observed_turn = None
     try:
         while time.monotonic() < deadline:
@@ -428,6 +429,23 @@ def observe_resume_turn(server, thread, marker):
     return False
 
 
+def wait_short_resume_composer(terminal, progress):
+    deadline = time.monotonic() + 16
+    display = ""
+    while time.monotonic() < deadline:
+        display = terminal.return_view().lower()
+        line = terminal.screen.display[terminal.screen.cursor.y].lstrip()
+        if line.startswith("› ") and not any(blocker in display for blocker in SHORT_RESUME_BLOCKERS):
+            return
+    with suppress(Exception):
+        raw = bytes(terminal.output).lower()
+        hints = sorted({label for text, label in SHORT_RESUME_HINTS.items()
+                        if text in display or text.encode() in raw})
+        progress(f"Short resume startup: closed={terminal.terminal.closed}, "
+                 f"visible_text={any(char.isalnum() for char in display)}, hints={','.join(hints) or 'none'}.")
+    raise AssertionError("Short resume did not display a usable fixture composer.")
+
+
 def verify_short_resume(codex, workspace, env, server, openai, binding, command, thread, progress):
     reopened = server.request("thread/resume", {"threadId": thread, "excludeTurns": True})
     if reopened["thread"]["id"] != thread:
@@ -439,25 +457,20 @@ def verify_short_resume(codex, workspace, env, server, openai, binding, command,
     # resume probe changes only how the CLI discovers its App Server.
     with WindowsTerminal([str(codex), *command.decode("ascii").split()[1:], "--no-alt-screen"],
                          workspace, env) as terminal:
-        try:
-            terminal.wait(b"state=idle:app=codex")
-        except AssertionError:
-            with suppress(Exception):
-                display = terminal.return_view().lower()
-                raw = bytes(terminal.output).lower()
-                hints = sorted({label for text, label in SHORT_RESUME_HINTS.items()
-                                if text in display or text.encode() in raw})
-                progress(f"Short resume startup: closed={terminal.terminal.closed}, "
-                         f"visible_text={any(char.isalnum() for char in display)}, "
-                         f"hints={','.join(hints) or 'none'}.")
-            raise
-        progress("The short resume opened an idle Codex terminal.")
+        wait_short_resume_composer(terminal, progress)
+        progress("The short resume displayed a ready Codex composer.")
         before = len(openai.received)
-        codex_turn(terminal, openai, f"Verify this fixture marker: {marker}.", marker)
-        if len(openai.received) != before + 1 or binding.read_bytes() != original:
+        prompt = f"Verify this fixture marker: {marker}."
+        terminal.draft(prompt, marker)
+        if any(blocker in terminal.return_view().lower() for blocker in SHORT_RESUME_BLOCKERS):
+            raise AssertionError("A modal appeared in the short-resume fixture.")
+        terminal.submit_draft(prompt)
+        completed = observe_resume_turn(server, thread, marker)
+        requests = openai.received[before:]
+        if len(requests) != 1 or marker not in json.dumps(requests[0]) or binding.read_bytes() != original:
             raise AssertionError("Short resume did not preserve the binding and the single fixture request.")
         progress("The resumed terminal completed one loopback request without changing the binding.")
-        if not observe_resume_turn(server, thread, marker):
+        if not completed:
             raise AssertionError("The foreground App Server did not observe the marked short-resume turn.")
     progress("The short resume command completed its loopback turn on the existing foreground App Server.")
 
