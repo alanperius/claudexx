@@ -384,12 +384,15 @@ def remove_archive(directory, expected, digest, descriptor, vault, vault_fd):
             moved = snapshot(os.stat(quarantine_name, dir_fd=vault_fd, follow_symlinks=False))
             if not moved.private_file or moved[:4] != expected[:4]:
                 raise h.TransferError("The archive changed during removal.")
-            verify_source_snapshot(projects, source, *evidence)
+            if archive_fingerprint(vault_fd, quarantine_name, moved) != digest:
+                raise h.TransferError("The archive contents changed during removal.")
+            if source_snapshot(projects, source, directory.name) != evidence:
+                raise h.TransferError("The source projects changed during removal.")
             verify_path(directory, descriptor)
             if set(os.listdir(descriptor)) - {"lock", "archive-access.lock"}:
                 raise h.TransferError("Unexpected session data appeared during removal.")
-            if archive_fingerprint(vault_fd, quarantine_name, moved) != digest:
-                raise h.TransferError("The archive contents changed during removal.")
+            if snapshot(os.stat(quarantine_name, dir_fd=vault_fd, follow_symlinks=False)) != moved:
+                raise h.TransferError("The archive changed during removal.")
             os.unlink(quarantine_name, dir_fd=vault_fd)
         except (OSError, ValueError, h.TransferError, KeyboardInterrupt):
             try:
