@@ -1,0 +1,91 @@
+name: Windows archive stabilization diagnostic
+
+on:
+  push:
+    branches: [ci/windows-return-history-stabilization]
+    paths: [.github/workflows/windows-return-history-stabilization.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-return-history-stabilization-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  probes:
+    if: github.repository == 'alanperius/claudexx' && github.event_name == 'push'
+    name: Windows NTFS and command regression on ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2022
+            python: '3.12'
+            architecture: x64
+            python_platform: win-amd64
+          - runner: windows-2025
+            python: '3.12'
+            architecture: x64
+            python_platform: win-amd64
+          - runner: windows-11-arm
+            python: '3.13'
+            architecture: arm64
+            python_platform: win-arm64
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: ${{ matrix.python }}
+          architecture: ${{ matrix.architecture }}
+      - name: Test disposable NTFS archives and launcher commands
+        shell: pwsh
+        env:
+          PYTHONPATH: plugins/claudexx;tests
+          EXPECTED_PYTHON_PLATFORM: ${{ matrix.python_platform }}
+          FIXTURE_RUNNER: ${{ runner.environment }}
+        run: |
+          if ($env:GITHUB_REPOSITORY_ID -ne '1496798655' -or $env:FIXTURE_RUNNER -ne 'github-hosted' -or
+              $env:GITHUB_REF -ne 'refs/heads/ci/windows-return-history-stabilization') {
+            throw 'The test requires the dedicated disposable runner.'
+          }
+          $candidate = 'ab36b28aaf8a271f4a61dce05fe49d08eb8271be'
+          & git merge-base --is-ancestor $candidate HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'The exact local candidate is not an ancestor.' }
+          & git diff --exit-code $candidate HEAD -- plugins/claudexx tests
+          if ($LASTEXITCODE -ne 0) { throw 'The candidate runtime or fixtures differ.' }
+          $fixture = Join-Path $env:RUNNER_TEMP ("cx-" + [guid]::NewGuid().ToString("N").Substring(0, 10))
+          foreach ($dir in @('home', 'roaming', 'local', 'tmp', 'claude', 'codex', 'bridge')) {
+            New-Item -ItemType Directory -Path (Join-Path $fixture $dir) -Force | Out-Null
+          }
+          $env:HOME = $env:USERPROFILE = Join-Path $fixture 'home'
+          $env:APPDATA = Join-Path $fixture 'roaming'
+          $env:LOCALAPPDATA = Join-Path $fixture 'local'
+          $env:TEMP = $env:TMP = $env:TMPDIR = Join-Path $fixture 'tmp'
+          $env:CLAUDE_CONFIG_DIR = Join-Path $fixture 'claude'
+          $env:CODEX_HOME = Join-Path $fixture 'codex'
+          $env:CODEXP_HOME = Join-Path $fixture 'bridge'
+          try {
+            $suite = @'
+          import os
+          import sys
+          import sysconfig
+          import unittest
+
+          assert sysconfig.get_platform() == os.environ["EXPECTED_PYTHON_PLATFORM"]
+          tests = unittest.defaultTestLoader.loadTestsFromNames([
+              "windows_storage_probe", "windows_archive_probe", "windows_command_probe",
+          ])
+          result = unittest.TextTestRunner().run(tests)
+          sys.exit(not (result.wasSuccessful() and result.testsRun and not result.skipped))
+          '@
+            $suite | python -B -
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            Remove-Item -LiteralPath $fixture -Force -Recurse
+          }
