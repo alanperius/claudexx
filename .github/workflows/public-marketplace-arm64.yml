@@ -1,0 +1,100 @@
+name: Anonymous public marketplace install on Ubuntu ARM64
+
+on:
+  push:
+    branches: [ci/public-marketplace-arm64]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: public-marketplace-arm64-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  install:
+    if: github.repository == 'alanperius/claudexx' && github.event_name == 'push'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      - name: Fetch pinned ARM64 binaries and export the public main baseline
+        shell: bash
+        env:
+          RUNNER_KIND: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY_ID" = 1496798655
+          test "$RUNNER_KIND" = github-hosted
+          test "$RUNNER_ARCH" = ARM64
+          test "$(uname -m)" = aarch64
+          tested_main=89e3e5057e6b2419603db787f3f8c0b8e5b56921
+          test "$(git rev-parse HEAD^1)" = "$tested_main"
+          fixture="$RUNNER_TEMP/claudexx-public-marketplace"
+          install -d "$fixture/codex" "$fixture/claude" "$fixture/source" "$fixture/image"
+          git archive "$tested_main" | tar -xf - -C "$fixture/source"
+          fetch() {
+            curl --disable --fail --silent --show-error --location --retry 2 --max-time 120 \
+              "$1" --output "$3"
+            printf '%s  %s\n' "$2" "$3" | sha256sum --check
+          }
+          fetch https://github.com/openai/codex/releases/download/rust-v0.178.0/codex-package-aarch64-unknown-linux-musl.tar.gz \
+            bff839b7a3e92e73b3258f3edf5c518ce2c14d25541430f1e74f8bbb2fcaeb5c "$fixture/codex.tar.gz"
+          tar --extract --gzip --file "$fixture/codex.tar.gz" --directory "$fixture/codex"
+          fetch https://downloads.claude.ai/claude-code-releases/2.1.347/linux-arm64/claude \
+            de4bc35db98b4fe09ebfb22ef405aa2f713b6fb51789540b82af90d765c34874 "$fixture/claude/claude"
+          chmod 755 "$fixture/claude/claude"
+          cat > "$fixture/image/Dockerfile" <<'DOCKERFILE'
+          FROM docker.io/library/ubuntu@sha256:90aa95dc2dc1c90f4757324b71c82f19bcafc69e46b22ac44fa3aeef7541a563
+          RUN apt-get -qq update \
+              && DEBIAN_FRONTEND=noninteractive apt-get -qq install --no-install-recommends ca-certificates git python3 \
+              && rm -rf /var/lib/apt/lists/*
+          DOCKERFILE
+          docker build --platform linux/arm64 --tag claudexx-marketplace-arm64-fixture "$fixture/image"
+          test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' claudexx-marketplace-arm64-fixture)" = linux/arm64
+
+      - name: Install both marketplaces over HTTPS with empty profiles
+        shell: bash
+        run: |
+          set -euo pipefail
+          fixture="$RUNNER_TEMP/claudexx-public-marketplace"
+          result="$fixture/marketplace.log"
+          docker run --rm --interactive --platform linux/arm64 --read-only --cap-drop ALL \
+            --security-opt no-new-privileges --user 1000:1000 \
+            --tmpfs /tmp:rw,exec,mode=1777 --tmpfs /fixture:rw,exec,mode=1777 \
+            --mount "type=bind,source=$fixture/source,target=/repo,readonly" \
+            --mount "type=bind,source=$fixture/codex,target=/native-codex,readonly" \
+            --mount "type=bind,source=$fixture/claude,target=/native-claude,readonly" \
+            --workdir /repo claudexx-marketplace-arm64-fixture \
+            env -i PATH=/native-codex/bin:/native-claude:/usr/bin:/bin sh -eu -s <<'FIXTURE' | tee "$result"
+          test "$(uname -m)" = aarch64
+          test "$(id -u):$(id -g)" = 1000:1000
+          . /etc/os-release
+          test "$ID:$VERSION_ID" = ubuntu:24.04
+          home=$(mktemp -d /fixture/marketplace.XXXXXXXX)
+          mkdir -m 700 "$home/claude" "$home/codex"
+          export HOME="$home" TMPDIR=/tmp CLAUDE_CONFIG_DIR="$home/claude" CODEX_HOME="$home/codex"
+          export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0
+          export GIT_ALLOW_PROTOCOL=https GIT_SSH_COMMAND=false
+          export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 DISABLE_AUTOUPDATER=1
+          export ANTHROPIC_BASE_URL=http://127.0.0.1:9
+          test "$(codex --version)" = 'codex-cli 0.178.0'
+          test "$(claude --version)" = '2.1.347 (Claude Code)'
+          main=89e3e5057e6b2419603db787f3f8c0b8e5b56921
+          public_url=https://github.com/alanperius/claudexx.git
+          assert_main() {
+            test "$(git ls-remote --exit-code "$public_url" refs/heads/main | cut -f1)" = "$main"
+          }
+          assert_main
+          claude plugin install claudexx --marketplace "$public_url#main"
+          codex plugin marketplace add "$public_url" --ref main
+          codex plugin add claudexx@claudexx-local
+          assert_main
+          python3 -B tools/check_marketplace_install.py
+          printf '%s\n' 'Both anonymous HTTPS marketplace installs verified on Ubuntu 24.04 ARM64.'
+          FIXTURE
+          test "$(grep -Fxc 'Both anonymous HTTPS marketplace installs verified on Ubuntu 24.04 ARM64.' "$result")" -eq 1
