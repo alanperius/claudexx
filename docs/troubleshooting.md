@@ -117,12 +117,18 @@ bytes including its terminator. For a fresh setup, choose a short local
 `CODEX_HOME` path. A junction to a longer path does not shorten the canonical
 socket address.
 For a foreground setup, keep a separate terminal running
-`codex app-server --listen unix://`. After preparing a link, resume in another
-terminal with `codex --remote unix:// resume <UUID>`, using the UUID printed by
-Claudexx. The Windows Server and Windows 11 ARM64 session tests used this setup.
+`codex app-server --listen unix://` as the same standard user and with the
+same `CODEX_HOME`. Use `codex --remote unix:// resume <UUID>` only for that
+server you started. This command selects the socket explicitly and reports
+an error if it cannot connect. For the managed daemon, use the short command
+printed by Claudexx. The Windows Server and Windows 11 ARM64 session tests
+used the foreground setup.
 In the Windows Server fixture, the short `codex resume <UUID>` command loaded
 the linked thread on the foreground server after only daemon auto-start was
 disabled in the disposable config. The explicit command used the chosen
-foreground endpoint with daemon auto-start left enabled. [Windows attachment check](https://github.com/alanperius/claudexx/actions/runs/49695718995)
+foreground endpoint with daemon auto-start left enabled. An invocation-only
+feature override opened a recovery screen with Codex 0.178.0 in the hosted
+fixtures. For an App Server you started yourself, use the explicit attachment
+command above without changing daemon settings. [Earlier Windows attachment check](https://github.com/alanperius/claudexx/actions/runs/49695718995)
 
-[Codex 0.177.4 daemon documentation](https://github.com/openai/codex/blob/rust-v0.177.4/codex-rs/app-server-daemon/README.md)
+[Codex 0.178.0 daemon documentation](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/app-server-daemon/README.md)

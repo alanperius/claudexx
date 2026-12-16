@@ -97,6 +97,16 @@ resume, explicit retry, acknowledgement and reinstall. The foreground test
 does not validate managed startup or the Windows 11 x64 desktop.
 [Native Windows retest](https://github.com/alanperius/claudexx/actions/runs/49729987376)
 
+A separate Codex 0.178.0 routing probe on those two hosted Windows images
+used an owned foreground server. The explicit local command loaded the
+expected UUID, and an absent socket produced an error. Ordinary resume
+changed the fixture's `tui` configuration and did not verify attachment to
+that server. An invocation-only feature override opened a recovery screen.
+The diagnostic failed its overall settings-preservation assertion. The
+explicit route left the settings unchanged in that fixture. Neither run sent
+terminal input or made a request to the loopback providers.
+[Windows routing probe](https://github.com/alanperius/claudexx/actions/runs/49736985442)
+
 The real Ubuntu 24.04 WSL2 guest rebuilt the same package and used ordinary
 `codex resume` through the managed App Server in ten loopback cycles on
 guest ext4. Two more cycles used a Windows-backed linked worktree with

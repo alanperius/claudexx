@@ -116,11 +116,12 @@ plugin.
 2. Open a fresh Claude tab in the selected profile, send an ordinary message
    and wait for the turn to finish. Run `/to-codex`. If the name is taken, use
    `/claudexx:to-codex` with the Claudexx Mod loaded.
-3. Resume from another terminal. For the validated native Windows setup,
-   run `codex --remote unix:// resume <UUID>` with the UUID Claudexx displays.
-   Keep the [foreground App Server](troubleshooting.md#windows-native-codex-cannot-attach-to-its-local-daemon)
-   open. On macOS, Linux and WSL2, run the displayed command. Choose **Use
-   session directory** if Codex asks. Return using [Push, Pull or resume](../README.md#quick-start).
+3. Resume from another terminal. If you started a foreground App Server on
+   Windows, run `codex --remote unix:// resume <UUID>` with the UUID Claudexx
+   displays. Keep the [foreground App Server](troubleshooting.md#windows-native-codex-cannot-attach-to-its-local-daemon)
+   open. With the managed Windows daemon, or on macOS, Linux or WSL2, run
+   the displayed command. Choose **Use session directory** if Codex asks.
+   Return using [Push, Pull or resume](../README.md#quick-start).
 
 ### Check versions, update or uninstall
 
