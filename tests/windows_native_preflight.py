@@ -56,6 +56,35 @@ def assert_package(cache, plugin):
     return digest.hexdigest()
 
 
+def verify_https_marketplaces(claude, codex, work, workspace, env, version):
+    root = work / "public HTTPS fixture"
+    locations = {key: root / name for key, name in (
+        ("USERPROFILE", "home"), ("APPDATA", "roaming"), ("LOCALAPPDATA", "local"),
+        ("CLAUDE_CONFIG_DIR", "claude"), ("CODEX_HOME", "codex"),
+    )}
+    for location in locations.values():
+        location.mkdir(parents=True)
+    git_directory = Path(env["SYSTEMROOT"]).parent / "Program Files" / "Git" / "cmd"
+    if not (git_directory / "git.exe").is_file():
+        raise AssertionError("The standard Windows fixture lacks Git for the anonymous marketplace check.")
+    public = {**env, **{key: str(path) for key, path in locations.items()}, "HOME": str(locations["USERPROFILE"]),
+              "PATH": os.pathsep.join((str(git_directory), env["PATH"])),
+              "GIT_ALLOW_PROTOCOL": "https", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
+              "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "Never", "GIT_CONFIG_COUNT": "1",
+              "GIT_CONFIG_KEY_0": "credential.helper", "GIT_CONFIG_VALUE_0": "",
+              "OPENAI_BASE_URL": "http://127.0.0.1:1/v1", "ANTHROPIC_BASE_URL": "http://127.0.0.1:1"}
+    public.pop("ANTHROPIC_API_KEY", None)
+    repository = "https://github.com/alanperius/claudexx.git"
+    branch = "feature/beta6-windows"
+    run([claude, "plugin", "install", "claudexx", "--marketplace", f"{repository}#{branch}"], workspace, public,
+        timeout=120)
+    run([codex, "plugin", "marketplace", "add", repository, "--ref", branch], workspace, public, timeout=120)
+    run([codex, "plugin", "add", "claudexx@claudexx-local"], workspace, public, timeout=120)
+    for profile, marketplace in (("CLAUDE_CONFIG_DIR", "claudexx-marketplace"), ("CODEX_HOME", "claudexx-local")):
+        cache = locations[profile] / "plugins" / "cache" / marketplace / "claudexx" / version
+        assert_package(cache, ROOT / "plugins" / "claudexx")
+
+
 def console_probe(root, env):
     marker = "fixture-" + uuid4().hex[:12]
     script = "import sys; print('PTY READY', flush=True); print('PTY ECHO:' + sys.stdin.readline().strip(), flush=True)"
@@ -159,10 +188,14 @@ trust_level = "trusted"
             if rounds:
                 start_round_trips(claude_binary, codex_binary, work, workspace, env, server, claude_cache, codex_cache,
                                   anthropic, openai, rounds, progress, diagnose_hook=diagnose_hook)
+        if rounds and not diagnose_hook:
+            progress("Checking official Windows marketplace clients over anonymous HTTPS")
+            verify_https_marketplaces(claude_binary, codex_binary, work, workspace, env, version)
         return {"codex": codex_version, "claude": claude_version, "plugin_packages": version,
                 "claude_package_digest": digest, "codex_package_digest": codex_digest,
                 "instrumented_codex_hook": diagnose_hook, "conpty": True, "foreground_app_server": True,
                 "verified_round_trips": rounds, "verified_closed_resume_and_retry": bool(rounds),
+                "verified_anonymous_https_install": bool(rounds and not diagnose_hook),
                 "codex_loopback_requests": len(openai.received) if rounds else 0,
                 "claude_loopback_requests": len(anthropic.captured) if rounds else 0}
 

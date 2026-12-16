@@ -55,6 +55,33 @@ class ForegroundPreflightTest(unittest.TestCase):
         self.assertFalse(self.home.exists())
         self.assertIn('"foreground_app_server": true', self.report.read_text(encoding="utf-8"))
 
+    def test_https_marketplaces_use_disposable_profiles_and_anonymous_git(self):
+        codex, claude = Path("fixture-codex.exe"), Path("fixture-claude.exe")
+        git = self.work / "Program Files" / "Git" / "cmd" / "git.exe"
+        git.parent.mkdir(parents=True)
+        git.touch()
+        env = {"SYSTEMROOT": str(self.work / "Windows"), "PATH": str(self.work / "bin"),
+               "CLAUDE_CONFIG_DIR": str(self.work / "prior-claude"), "CODEX_HOME": str(self.home),
+               "ANTHROPIC_API_KEY": "synthetic-placeholder"}
+        with patch.object(fixture, "run") as run, patch.object(fixture, "assert_package") as packages:
+            fixture.verify_https_marketplaces(claude, codex, self.work, self.work, env, "fixture-version")
+        commands = [call.args[0] for call in run.call_args_list]
+        self.assertEqual(len(commands), 3)
+        self.assertEqual(commands[0][:5], [claude, "plugin", "install", "claudexx", "--marketplace"])
+        self.assertTrue(commands[0][-1].startswith("https://github.com/alanperius/claudexx.git#"))
+        self.assertEqual(commands[1][:4], [codex, "plugin", "marketplace", "add"])
+        self.assertEqual(commands[2], [codex, "plugin", "add", "claudexx@claudexx-local"])
+        for call in run.call_args_list:
+            public = call.args[2]
+            self.assertNotIn("ANTHROPIC_API_KEY", public)
+            self.assertEqual(public["GIT_ALLOW_PROTOCOL"], "https")
+            self.assertEqual(public["GIT_TERMINAL_PROMPT"], "0")
+            self.assertEqual(public["GIT_CONFIG_KEY_0"], "credential.helper")
+            self.assertEqual(public["GIT_CONFIG_VALUE_0"], "")
+            self.assertNotEqual(public["CODEX_HOME"], env["CODEX_HOME"])
+            self.assertNotEqual(public["CLAUDE_CONFIG_DIR"], env["CLAUDE_CONFIG_DIR"])
+        self.assertEqual(packages.call_count, 2)
+
     def test_disappearing_endpoint_blocks_a_stdio_fallback(self):
         home = Path.cwd() / "fake-codex-home"
         server_endpoint = home / "app-server-control" / "app-server-control.sock"
