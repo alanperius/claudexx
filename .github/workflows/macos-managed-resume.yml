@@ -66,9 +66,9 @@ jobs:
           umask 077
           lab=$(mktemp -d /private/tmp/cx-managed.XXXXXXXX)
           mkdir "$lab/native" "$lab/home" "$lab/claude" "$lab/wheels" "$lab/product" "$lab/previous"
-          product=fb28bd9ce9e05431915bdc2be06ec9d3d6937188
+          product=03d4175762dfd4657046a2adb644cfece17ec34f
           previous=370ded00c69735802074090a846a1a800219c2e9
-          test "$(git rev-parse "$product^{tree}")" = 88f244d0ff9b70c8c5d8a0f54ee738bb17dabcf6
+          test "$(git rev-parse "$product^{tree}")" = 18aa156bdd882515bf8e665d25aea859775cc305
           test "$(git rev-parse "$previous^{tree}")" = cd284a237fdacee9b870c9030bbf0a8f45eec689
           git archive "$product" | tar -xf - -C "$lab/product"
           git archive "$previous" plugins/claudexx | tar -xf - -C "$lab/previous"
@@ -95,7 +95,7 @@ jobs:
           fixture() {
             env -i HOME="$lab/home" TMPDIR=/private/tmp PATH="$lab/native/bin:/usr/bin:/bin" \
               CLAUDEXX_HOSTED_MANAGED_FIXTURE=1 CLAUDEXX_HOSTED_ARCH="$FIXTURE_ARCH" \
-              PYTHONPATH="$lab/product/plugins/claudexx:$lab/product/tests:$lab/wheels/pyte.whl:$lab/wheels/wcwidth.whl" \
+              PYTHONPATH="$lab/product:$lab/product/plugins/claudexx:$lab/product/tests:$lab/wheels/pyte.whl:$lab/wheels/wcwidth.whl" \
               "$python_bin" -B "$@"
           }
           cd "$lab/product"

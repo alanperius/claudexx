@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 import zipfile
 
-from build_plugin import build, PACKAGE, ROOT
+from build_plugin import build, member_mode, PACKAGE, ROOT
 from codexp_cli.package_files import PLUGIN, read_member
 
 
@@ -38,11 +38,22 @@ def check_marketplaces():
 
 
 def check_committed_members():
-    """Reject line-ending conversion or other differences in the release checkout."""
+    """Verify shipped Git modes and reject changes to checkout bytes."""
     plugin = PACKAGE.relative_to(ROOT)
     files = [Path("LICENSE"), *(Path(catalog) for catalog, _ in CATALOGS),
              *(plugin / member for member in PLUGIN)]
+    entries = subprocess.check_output(["git", "ls-tree", "-r", "-z", "HEAD", "--", *(p.as_posix() for p in files)],
+                                      cwd=ROOT, stdin=subprocess.DEVNULL, timeout=10)
+    committed = {}
+    for entry in entries.split(b"\0")[:-1]:
+        attributes, name = entry.split(b"\t", 1)
+        mode, kind, _ = attributes.split()
+        committed[name] = (int(mode, 8), kind)
     for relative in files:
+        name = relative.as_posix()
+        package_member = relative.relative_to(plugin) if relative.is_relative_to(plugin) else relative
+        if committed.get(name.encode("utf-8")) != (member_mode(package_member), b"blob"):
+            raise ValueError(f"Unexpected committed mode for {name}")
         blob = subprocess.check_output(["git", "cat-file", "blob", f"HEAD:{relative.as_posix()}"],
                                        cwd=ROOT, stdin=subprocess.DEVNULL, timeout=10)
         if read_member(ROOT, relative) != blob:
@@ -63,8 +74,7 @@ def check_zip():
                 raise ValueError("Incorrect package inventory or CRC")
             for member in PLUGIN:
                 name = member.as_posix()
-                expected_mode = 0o100755 if name == "bin/codexp" else 0o100644
-                if (archive.getinfo(name).external_attr >> 16 != expected_mode
+                if (archive.getinfo(name).external_attr >> 16 != member_mode(member)
                         or archive.read(name) != read_member(PACKAGE, member)):
                     raise ValueError(f"Incorrect mode or contents for {name}")
         return rebuilt
