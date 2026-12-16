@@ -106,6 +106,34 @@ class NativeWindowsStorage(unittest.TestCase):
         finally:
             junction.rmdir()
 
+    def test_rollout_containment_uses_the_physical_home_for_extended_paths(self):
+        home = self.directory / "Codex home résumé"
+        sessions = home / "sessions"
+        sessions.mkdir(parents=True)
+        rollout = sessions / "rollout.jsonl"
+        rollout.write_bytes(b"synthetic rollout")
+        for spelling in (str(rollout), win.native_path(rollout)):
+            self.assertTrue(win.rollout_in_home(spelling, home))
+
+        other = self.directory / "Another Codex home"
+        other.mkdir()
+        foreign = other / rollout.name
+        foreign.write_bytes(b"unrelated synthetic rollout")
+        self.assertFalse(win.rollout_in_home(win.native_path(foreign), home))
+
+        junction = home / "alias"
+        self.create_junction(junction, other)
+        try:
+            with self.assertRaises(ValueError):
+                win.rollout_in_home(win.native_path(junction / foreign.name), home)
+        finally:
+            junction.rmdir()
+        twin = sessions / "hardlink.jsonl"
+        os.link(foreign, twin)
+        with self.assertRaises(ValueError):
+            win.rollout_in_home(win.native_path(twin), home)
+        self.assertFalse(win.rollout_in_home(win.native_path(home) + "\\sessions\\..\\rollout.jsonl", home))
+
     def test_preserves_createfile_failure_when_releasing_descriptor(self):
         with win.private_root(self.private, create=True):
             with self.assertRaises(PermissionError) as raised:

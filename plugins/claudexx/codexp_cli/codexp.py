@@ -636,8 +636,20 @@ def confirm_native_thread(binary, cwd, env, thread_id, target):
     with AppServer(binary, cwd, env, use_daemon=True) as server:
         thread = bridge.read_native_thread(server, thread_id)
     rollout = thread.get("path")
-    if thread.get("ephemeral") or (rollout and not Path(rollout).resolve().is_relative_to(target)):
+    if thread.get("ephemeral"):
         raise h.TransferError("The linked Codex session is not stored in the selected Codex home.")
+    if rollout:
+        if sys.platform == "win32":
+            from .windows_files import rollout_in_home
+
+            try:
+                contained = isinstance(rollout, str) and rollout_in_home(rollout, target)
+            except (OSError, ValueError):
+                contained = False
+        else:
+            contained = Path(rollout).resolve().is_relative_to(target)
+        if not contained:
+            raise h.TransferError("The linked Codex session is not stored in the selected Codex home.")
     return thread
 
 

@@ -222,6 +222,28 @@ def directory_identity(handle):
     return Identity(info.volume, index)
 
 
+def rollout_in_home(rollout, home):
+    """Compare local directory identities even when Codex supplies an extended path."""
+    if rollout.startswith("\\\\?\\"):
+        rollout = rollout[4:]
+        # Removing the prefix must not reinterpret a device, stream or path component.
+        if "/" in rollout or any(part in ("", ".", "..") for part in rollout.split("\\")[1:]):
+            return False
+    rollout = local_ntfs(rollout)
+    home = local_ntfs(home)
+    depth = len(rollout.parts) - len(home.parts)
+    if depth < 1:
+        return False
+    ancestor = rollout.parents[depth - 1]
+    with pinned_directory(rollout.parent), pinned_directory(home) as (home_handle, _):
+        with opened(ancestor, directory=True) as (ancestor_handle, _):
+            if directory_identity(ancestor_handle) != directory_identity(home_handle):
+                return False
+        # Match the underlying file and refuse reparse points or hard links.
+        with opened(rollout):
+            return True
+
+
 @contextmanager
 def token_user(token):
     size = DWORD()
