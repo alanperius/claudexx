@@ -1,8 +1,8 @@
-name: Exact beta.6 Windows candidate
+name: Windows Codex 0.178 compatibility
 
 on:
   push:
-    branches: [ci/windows-exact-candidate]
+    branches: [ci/windows-codex-178]
     paths: [.github/workflows/windows-exact-candidate.yml, tests/windows_exact_candidate.ps1, tests/windows_exact_version_cycle.py]
 
 permissions:
@@ -24,6 +24,9 @@ jobs:
           - runner: windows-2025
             architecture: x64
             python: '3.12'
+          - runner: windows-11-arm
+            architecture: arm64
+            python: '3.13'
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         env:

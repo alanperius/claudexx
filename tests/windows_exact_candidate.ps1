@@ -4,7 +4,7 @@ if ($env:GITHUB_ACTIONS -cne 'true' -or
     $env:GITHUB_REPOSITORY -cne 'alanperius/claudexx' -or
     $env:GITHUB_REPOSITORY_ID -cne '1496798655' -or
     $env:GITHUB_EVENT_NAME -cne 'push' -or
-    $env:GITHUB_REF -cne 'refs/heads/ci/windows-exact-candidate' -or
+    $env:GITHUB_REF -cne 'refs/heads/ci/windows-codex-178' -or
     $env:CLAUDEXX_RUNNER_ENVIRONMENT -cne 'github-hosted' -or
     $env:RUNNER_OS -cne 'Windows' -or $env:RUNNER_ARCH -ine $Architecture) {
   throw 'The test requires its pinned GitHub-hosted Windows runner.'
@@ -19,14 +19,14 @@ if ($Architecture -ceq 'x64') {
   $fixtureTree = 'c49cf19e28a23af4a87b8b16de204637f480789a'
   $fixtureBranch = 'feature/beta6-windows'
   $codexTarget = 'x86_64-pc-windows-msvc'
-  $codexSha = '16e5d6075f1df947e1df994eef322f18b5fadba095ea61ad60b70d4553c8526a'
+  $codexSha = 'b46485bda8f31d2368e59f6afab21dacc0497b2324c72c64ed36e3cbc017ba64'
   $claudeSha = 'b5a0a64845ce97f00069a31c10278ac5eb66dab56f186e53cd33a12ff66ea7d6'
 } else {
   $fixture = '41f05bbc53028e51657b9ed40a8f794843a25040'
   $fixtureTree = '5bd0e54d12d5b6a4142684e3bbf09e2d28ee4943'
   $fixtureBranch = 'ci/windows-arm64-runtime'
   $codexTarget = 'aarch64-pc-windows-msvc'
-  $codexSha = '67576390350bd029e3f7345a632eb777cde1ee2ac09c358a1fb0131b606410b0'
+  $codexSha = '278d697205e3da28496d9178b88522d2bb098b8b7035124eb30f65f17c5a3600'
   $claudeSha = '82d18669e7130355f70e15b31f399a94f9c41aa1822874bedfed7ae078a4c07b'
 }
 $trees = @{}
@@ -74,7 +74,9 @@ function Replace-FixtureValue([string] $relative, [string] $old, [string] $new) 
   }
   [IO.File]::WriteAllText($file, $source.Replace($old, $new))
 }
-Replace-FixtureValue 'tests/windows_temporary_account.py' "refs/heads/$fixtureBranch" 'refs/heads/ci/windows-exact-candidate'
+Replace-FixtureValue 'tests/windows_temporary_account.py' "refs/heads/$fixtureBranch" 'refs/heads/ci/windows-codex-178'
+Replace-FixtureValue 'tests/windows_native_preflight.py' 'codex_version, claude_version = "0.177.4", "2.1.347"' `
+  'codex_version, claude_version = "0.178.0", "2.1.347"'
 if ($Architecture -ceq 'x64') {
   Replace-FixtureValue 'tests/windows_native_preflight.py' 'branch = "ci-beta6-https-fixture"' ('branch = "' + $marketplaceBranch + '"')
   $previous = '416739089a59192cfbdefa15df21fa6af5a26736'
@@ -101,7 +103,7 @@ function Get-VerifiedFile($url, $out, $expected) {
   }
 }
 $archive = Join-Path $lab 'codex.tar.gz'
-Get-VerifiedFile "https://github.com/openai/codex/releases/download/rust-v0.177.4/codex-package-$codexTarget.tar.gz" $archive $codexSha
+Get-VerifiedFile "https://github.com/openai/codex/releases/download/rust-v0.178.0/codex-package-$codexTarget.tar.gz" $archive $codexSha
 & tar.exe -xzf $archive -C (Join-Path $lab 'codex')
 if ($LASTEXITCODE -ne 0) { throw 'Could not extract the official Codex archive.' }
 $claude = Join-Path $lab 'claude.exe'
