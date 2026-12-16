@@ -18,12 +18,18 @@ def observe():
     args = sys.argv[1:]
     home = Path(os.environ["CLAUDE_CONFIG_DIR"])
     candidate = Path(args[2]) if len(args) == 4 else None
-    if (candidate is None or args[:2] != ["-I", "-B"] or args[-1] != "_plugin-return-hook"
-            or not candidate.is_absolute() or candidate.name != "codexp.py"
-            or not candidate.is_relative_to(home / "plugins/cache")):
+    hook = bool(args and args[-1] == "_plugin-return-hook")
+    is_fixture = home == Path(os.environ["CODEXP_HOME"]).parent / "claude-fixture"
+    local_cache = bool(candidate is not None and candidate.is_absolute()
+                       and candidate.is_relative_to(home / "plugins/cache"))
+    arguments_match = bool(candidate is not None and args[:2] == ["-I", "-B"]
+                           and candidate.name == "codexp.py")
+    if is_fixture and hook:
+        event = {"arguments_match": arguments_match, "plugin_cache_match": local_cache}
+        with (home.parent / "hook-observations/invocations.jsonl").open("a", encoding="utf-8") as file:
+            file.write(json.dumps(event) + "\n")
+    if not (hook and arguments_match and local_cache and is_fixture):
         os.execv(PYTHON, [PYTHON, *args])
-    if home != Path(os.environ["CODEXP_HOME"]).parent / "claude-fixture":
-        raise SystemExit("The hook observer requires the dedicated fixture profile.")
     raw = sys.stdin.buffer.read(65_537)
     if len(raw) > 65_536:
         raise SystemExit("Synthetic hook input exceeded its diagnostic bound.")
