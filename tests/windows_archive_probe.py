@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 from uuid import uuid4
@@ -116,6 +117,28 @@ class NativeWindowsArchive(unittest.TestCase):
         self.assertEqual(self.archive.read_bytes(), before)
         self.assertTrue(journal.samefile(other))
         self.assertEqual(other.read_bytes(), b"")
+
+    def test_unfiltered_history_page_preserves_the_archive_and_read_order(self):
+        parent = None
+        for number in range(1, 7):
+            parent = self.append(f"fictional history record {number}", parent=parent)
+        with history.locked(self.directory):
+            history.ingest(self.source, self.archive, self.session, self.profile)
+        before = self.archive.read_bytes()
+        settings = SimpleNamespace(text=[], words=[], file=None, all_branches=False, prior_context=False,
+                                   reverse=True, rank=False, start=2, to=5, id=None, limit=1, skip=1,
+                                   budget=2000, any_term=False, offset=None, around=0)
+        with storage.archive_reader(self.directory), history.read_archive(self.archive) as database:
+            page = list(history.history_rows(database, start=2, end=5, reverse=True, page=(2, 1)))
+            self.assertEqual([tuple(row) for row in page], [(4,), (3,)])
+            output = io.StringIO()
+            with redirect_stdout(output):
+                self.assertEqual(codexp.print_history(database, settings), 0)
+        self.assertIn("fictional history record 4", output.getvalue())
+        self.assertNotIn("fictional history record 5", output.getvalue())
+        self.assertNotIn("fictional history record 3", output.getvalue())
+        self.assertIn("--skip 2", output.getvalue())
+        self.assertEqual(self.archive.read_bytes(), before)
 
     def test_distinct_ntfs_profiles_with_the_same_uuid_keep_separate_archives(self):
         state = history.private_dir(self.profile.parent / "State")
