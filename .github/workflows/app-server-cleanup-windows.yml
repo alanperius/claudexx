@@ -1,14 +1,14 @@
-name: Orphan archive diagnostic with native Windows agents
+name: Windows foreground resume route diagnostic
 
 on:
   push:
-    branches: [ci/windows-orphan-archive]
+    branches: [ci/windows-resume-routing]
 
 permissions:
   contents: read
 
 concurrency:
-  group: windows-orphan-archive-${{ github.ref }}
+  group: windows-resume-routing-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

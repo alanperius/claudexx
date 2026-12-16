@@ -136,6 +136,9 @@ def round_trip(root, env, cwd, binary, provider, baseline, *, baseline_requires_
     else:
         clipboard = bin_dir / "pbcopy"
         clipboard.write_text('#!/bin/sh\nexec /bin/cat > "$FIXTURE_CLIPBOARD"\n')
+        paste = bin_dir / "pbpaste"
+        paste.write_text('#!/bin/sh\nexec /bin/cat "$FIXTURE_CLIPBOARD"\n')
+        paste.chmod(0o700)
     clipboard.chmod(0o700)
     copy_path = root / "clipboard fixture"
     env.update(PATH=os.pathsep.join(map(str, (bin_dir, Path(sys.executable).parent, env["PATH"]))),

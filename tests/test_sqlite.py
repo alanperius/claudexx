@@ -44,6 +44,40 @@ class SQLiteTest(unittest.TestCase):
     def ingest(self):
         return history.ingest(self.source, self.archive, self.uuid, self.profile)
 
+    def test_refuses_linked_archive_before_opening_either_profile_copy(self):
+        self.source.write_bytes(line(row(self.uuid, "original", "user", "Original fixture.")))
+        initial = self.ingest()
+        sibling = history.private_dir(self.state / "second-profile") / self.archive.name
+        sibling.hardlink_to(self.archive)
+        archive_bytes = self.archive.read_bytes()
+        with self.source.open("ab") as stream:
+            stream.write(line(row(self.uuid, "extra", "user", "Only the first profile should see this.", "original")))
+        with self.assertRaisesRegex(history.TransferError, "more than one filesystem link"):
+            self.ingest()
+        with self.assertRaisesRegex(history.TransferError, "more than one filesystem link"):
+            history.archive_report(sibling, self.uuid)
+        self.assertEqual(self.archive.read_bytes(), archive_bytes)
+        self.assertEqual(sibling.read_bytes(), archive_bytes)
+        sibling.unlink()
+        self.assertEqual(self.ingest()["preserved"], initial["preserved"] + 1)
+
+    def test_refuses_linked_sqlite_sidecars_before_opening_database(self):
+        self.source.write_bytes(line(row(self.uuid, "original", "user", "Original fixture.")))
+        self.ingest()
+        archive_bytes = self.archive.read_bytes()
+        other = self.root / "unrelated-fixture"
+        other.touch(mode=0o600)
+        for suffix in ("-journal", "-wal", "-shm"):
+            with self.subTest(suffix=suffix):
+                sidecar = self.archive.with_name(self.archive.name + suffix)
+                sidecar.hardlink_to(other)
+                with patch.object(sqlite3, "connect", side_effect=AssertionError("unexpected SQLite open")):
+                    with self.assertRaisesRegex(history.TransferError, "more than one filesystem link"):
+                        history.archive_report(self.archive, self.uuid)
+                self.assertEqual(self.archive.read_bytes(), archive_bytes)
+                self.assertEqual(other.read_bytes(), b"")
+                sidecar.unlink()
+
     def test_publishing_rechecks_consumed_bytes_when_timestamps_do_not_change(self):
         opening = line(row(self.uuid, "original", "user", "Keep this fictional requirement."))
         tail = line(row(self.uuid, "next", "assistant", "Fictional marker A.", "original"))

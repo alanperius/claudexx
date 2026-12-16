@@ -18,14 +18,23 @@ completed ten paired cycles with loopback providers and explicit foreground
 App Server attachment. The fixture also checked closed-session recovery,
 clipboard, and reinstall. [Windows ARM64 result](https://github.com/alanperius/claudexx/actions/runs/49694643531)
 
-A separate clean Windows marketplace fixture installed Codex directly from
-the public Git repository over HTTPS. The Claude native client did not clone
-the remote catalog in that fixture. Registering a local catalog cloned with
-Git over anonymous HTTPS succeeded. Both caches matched the tested package
-byte for byte. A follow-up removed and reinstalled both plugins after closing
-the fixture sessions. The package digest, link and private SQLite archive
-remained identical. These checks used a development snapshot of the plugin
-runtime. [Windows reinstall result](https://github.com/alanperius/claudexx/actions/runs/49687821980)
+On hosted Windows Server 2025 x64 and Windows 11 ARM64 with Git configured
+to convert line endings, the direct Codex HTTPS install started from the
+public default branch before switching to the candidate ref. Twelve
+installed files differed only in line endings. The direct Claude catalog
+clone failed. Cloning the candidate ref first over anonymous HTTPS and
+registering the verified local checkout installed all 32 exact package
+files in both CLIs. A separate local Git fixture with LF rules on the
+default branch verified the direct Codex path under the same CRLF settings.
+It also verified Claude through a local catalog. These results cover the
+candidate ref and the normalized test fixture. The public default-branch
+install still requires verification after the normalization change lands.
+[Windows marketplace results](https://github.com/alanperius/claudexx/actions/runs/49734498799)
+
+A separate reinstall fixture removed and reinstalled both plugins after
+closing the fixture sessions. The package digest, link and private SQLite
+archive stayed identical.
+[Windows reinstall result](https://github.com/alanperius/claudexx/actions/runs/49687821980)
 
 A separate Windows Server 2025 x64 test interrupted a subprocess during an
 incremental SQLite update to a synthetic 1 GB transcript. The private
@@ -94,6 +103,14 @@ guest ext4. Two more cycles used a Windows-backed linked worktree with
 private state on ext4. The guest regression suite also passed the beta.4
 rollback and reinstall with native Codex and simulated Claude hooks.
 [WSL2 retest](https://github.com/alanperius/claudexx/actions/runs/49729987639)
+
+After the archive isolation changes, hosted macOS 26 Apple Silicon and
+macOS 15 Intel each passed 139 Python tests and rebuilt the same package.
+Each architecture passed ten Push/Pull cycles over the managed Codex App
+Server with both official CLIs and simulated providers. Each also passed
+the beta.4 rollback and reinstall fixture with native Codex and simulated
+Claude hooks, preserving the linked thread and private archive.
+[Native macOS retest](https://github.com/alanperius/claudexx/actions/runs/49733221667)
 
 ## 0.3.0-beta.4
 

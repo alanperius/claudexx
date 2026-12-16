@@ -49,6 +49,8 @@ def private(path, directory=False):
     right_type = stat.S_ISDIR(mode.st_mode) if directory else stat.S_ISREG(mode.st_mode)
     if not right_type or mode.st_uid != user_id() or mode.st_mode & 0o077:
         raise TransferError("Área privada com tipo, proprietário ou permissões inesperados.")
+    if not directory and mode.st_nlink != 1:
+        raise TransferError("A private state file has more than one filesystem link.")
     return path
 
 
@@ -480,6 +482,11 @@ def metadata(db):
 def existing_archive(path, *, writable=False):
     if not win:
         private(path)
+        for suffix in ("-journal", "-wal", "-shm"):
+            try:
+                private(path.with_name(path.name + suffix))
+            except FileNotFoundError:
+                pass
     pin = win.private_file(path) if win else contextlib.nullcontext()
     mode = "rw" if writable else "ro"
     with pin, contextlib.closing(sqlite3.connect(path.as_uri() + "?mode=" + mode, uri=True, timeout=5)) as db:

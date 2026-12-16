@@ -4,14 +4,14 @@ if ($env:GITHUB_ACTIONS -cne 'true' -or
     $env:GITHUB_REPOSITORY -cne 'alanperius/claudexx' -or
     $env:GITHUB_REPOSITORY_ID -cne '1496798655' -or
     $env:GITHUB_EVENT_NAME -cne 'push' -or
-    $env:GITHUB_REF -cne 'refs/heads/ci/windows-orphan-archive' -or
+    $env:GITHUB_REF -cne 'refs/heads/ci/windows-resume-routing' -or
     $env:CLAUDEXX_RUNNER_ENVIRONMENT -cne 'github-hosted' -or
     $env:RUNNER_OS -cne 'Windows' -or $env:RUNNER_ARCH -ine $Architecture) {
   throw 'The test requires its pinned GitHub-hosted Windows runner.'
 }
 
-$product = '6c673e7c22072e53235b89dde9a200a1f467477d'
-$productTree = '4805ac0f4b73b32fc070e225e64a308c60522f9e'
+$product = 'e4c23a83a83724182e0fd24ac0f515df40967a5e'
+$productTree = '6ce0007fb60b1bd99ea0821b505729761b9e93b1'
 if ($Architecture -ceq 'x64') {
   $codexTarget = 'x86_64-pc-windows-msvc'
   $codexSha = 'b46485bda8f31d2368e59f6afab21dacc0497b2324c72c64ed36e3cbc017ba64'
@@ -62,7 +62,7 @@ try {
   $zip = Join-Path $lab 'candidate.zip'
   & python -B tools/build_plugin.py $zip
   if ($LASTEXITCODE -ne 0 -or (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() -cne
-      '0d552fc53b7ddf89618acaad45d683cf96d8381b8526efdc8daa8d3959e65784') {
+      'd8fcf5d25e56c2beb42a2aec78282ca76c438f06a49e8ad8c16bff7d35c5e3f7') {
     throw 'The Windows candidate ZIP did not match the reviewed contents.'
   }
   Write-Output 'Exact Windows candidate ZIP verified.'
@@ -86,11 +86,19 @@ function Replace-FixtureValue([string] $relative, [string] $old, [string] $new) 
   }
   [IO.File]::WriteAllText($file, $source.Replace($old, $new))
 }
-Replace-FixtureValue 'tests/windows_temporary_account.py' "refs/heads/$fixtureBranch" 'refs/heads/ci/windows-orphan-archive'
+Replace-FixtureValue 'tests/windows_temporary_account.py' "refs/heads/$fixtureBranch" 'refs/heads/ci/windows-resume-routing'
 Replace-FixtureValue 'tests/windows_native_preflight.py' 'codex_version, claude_version = "0.177.4", "2.1.347"' `
   'codex_version, claude_version = "0.178.0", "2.1.347"'
 Replace-FixtureValue 'tests/windows_temporary_account.py' '"RUNNER_ARCH": "ARM64"' `
   '"RUNNER_ARCH": os.environ["CLAUDEXX_PINNED_NATIVE_ARCH"]'
+
+$roundTripStart = '            if rounds:'
+$routeProbe = @'
+            from windows_resume_routing_probe import compare_resume_paths
+            return compare_resume_paths(codex_binary, workspace, env, server, claude_cache, openai, anthropic, progress)
+            if rounds:
+'@
+Replace-FixtureValue 'tests/windows_native_preflight.py' $roundTripStart $routeProbe
 
 function Get-VerifiedFile($url, $out, $expected) {
   & curl.exe --fail --silent --show-error --location --retry 2 --max-time 120 $url --output $out
@@ -132,5 +140,5 @@ print(f"Native {architecture} confirmed for Python, Claude Code and Codex CLI.")
 $pe | python -B - $Architecture $codex[0].FullName $claude
 if ($LASTEXITCODE -ne 0) { throw 'The native executable architecture check failed.' }
 $env:PYTHONPATH = 'plugins/claudexx'
-& python -B tests/windows_temporary_account.py --codex $codex[0].FullName --claude $claude --rounds 10
+& python -B tests/windows_temporary_account.py --codex $codex[0].FullName --claude $claude --rounds 1
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

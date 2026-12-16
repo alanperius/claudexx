@@ -7,7 +7,7 @@ agent or exercise Windows session handling.
 | Platform | Status | CI scope |
 | --- | --- | --- |
 | macOS Apple Silicon | Tested with both official CLIs and simulated providers | POSIX regressions, package, and native paired transfers through ordinary resume on the managed daemon in hosted macOS 26 |
-| macOS 15 Intel | Tested with both official CLIs, simulated providers and clipboard shim | POSIX regressions, package, native integration diagnostic |
+| macOS 15 Intel | Tested with both official CLIs, simulated providers and clipboard shim | POSIX regressions, package, and native paired transfers through ordinary resume on the managed daemon |
 | Ubuntu 22.04 x64 | Tested with both official CLIs and simulated providers in an Ubuntu container | POSIX regressions, package, and ten native paired transfers through ordinary resume on the managed daemon |
 | Ubuntu 24.04 x64 | Tested with both official CLIs and simulated providers in an Ubuntu container | POSIX regressions, package, and ten native paired transfers through ordinary resume on the managed daemon |
 | Ubuntu 24.04 ARM64 | Tested with both official CLIs and simulated providers in an Ubuntu container | POSIX regressions, package, and ten native paired transfers through ordinary resume on the managed daemon |
