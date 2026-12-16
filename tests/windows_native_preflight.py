@@ -273,6 +273,7 @@ def preflight(codex_binary, claude_binary, work, progress, *, rounds=0, diagnose
         (codex_root / "config.toml").write_text(f'''model = "fixture"
 model_provider = "fixture"
 model_context_window = 32768
+thread_unload_delay_secs = 8
 cli_auth_credentials_store = "file"
 default_permissions = ":workspace"
 approval_policy = "on-request"
@@ -335,10 +336,7 @@ trust_level = "trusted"
                 if not diagnose_hook:
                     temporary = stack.enter_context(tempfile.TemporaryDirectory(prefix="resume-", dir=work))
                     short_resume = prepare_short_resume(Path(temporary).resolve(), workspace, env, openai, claude_cache)
-        if short_resume is not None:
-            progress("Starting a fresh foreground App Server with the linked fixture stored on disk")
-            with foreground_app_server(codex_binary, workspace, env, codex_root) as server:
-                verify_short_resume(codex_binary, workspace, env, server, openai, short_resume, progress)
+                    verify_short_resume(codex_binary, workspace, env, server, openai, short_resume, progress)
         marketplaces = None
         reinstalled = False
         version_cycle = False

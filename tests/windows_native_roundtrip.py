@@ -445,6 +445,12 @@ def verify_short_resume(codex, workspace, env, server, openai, prepared, progres
     def loaded():
         return thread in server.request("thread/loaded/list", {}, timeout=3)["data"]
 
+    deadline = time.monotonic() + 16
+    while loaded():
+        if time.monotonic() >= deadline:
+            raise AssertionError("The prepared fixture thread did not unload from the foreground process.")
+        time.sleep(0.2)
+
     def opens_on_foreground(options):
         if loaded():
             raise AssertionError("The fixture thread was already loaded before opening its resume command.")
@@ -464,11 +470,11 @@ def verify_short_resume(codex, workspace, env, server, openai, prepared, progres
     progress("Opening the saved short resume command without an observer subscription or a model prompt")
     if not opens_on_foreground(()):
         if opens_on_foreground(("--remote", "unix://")):
-            progress("Explicit Unix attachment loaded the same thread on the fresh foreground process.")
+            progress("Explicit Unix attachment loaded the same thread on the existing foreground process.")
         raise AssertionError("Implicit resume did not load the linked thread on the foreground process.")
     if len(openai.received) != before or binding.read_bytes() != original:
         raise AssertionError("Opening the linked thread changed its binding or invoked the local provider.")
-    progress("The literal short resume loaded the exact linked thread on the fresh foreground process without a prompt.")
+    progress("The literal short resume loaded the exact linked thread on the existing foreground process without a prompt.")
 
 
 def start_round_trips(claude, codex, work, workspace, env, server, claude_cache, codex_cache, anthropic, openai,
