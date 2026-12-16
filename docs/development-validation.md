@@ -95,6 +95,14 @@ private state on ext4. The guest regression suite also passed the beta.4
 rollback and reinstall with native Codex and simulated Claude hooks.
 [WSL2 retest](https://github.com/alanperius/claudexx/actions/runs/49729987639)
 
+After the archive isolation changes, hosted macOS 26 Apple Silicon and
+macOS 15 Intel each passed 139 Python tests and rebuilt the same package.
+Each architecture passed ten Push/Pull cycles over the managed Codex App
+Server with both official CLIs and simulated providers. Each also passed
+the beta.4 rollback and reinstall fixture with native Codex and simulated
+Claude hooks, preserving the linked thread and private archive.
+[Native macOS retest](https://github.com/alanperius/claudexx/actions/runs/49733221667)
+
 ## 0.3.0-beta.4
 
 On macOS Apple Silicon, ten cycles alternated Push and Pull with Claude Code
