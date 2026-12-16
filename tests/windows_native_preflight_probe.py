@@ -72,7 +72,9 @@ class ForegroundPreflightTest(unittest.TestCase):
         self.assertTrue(commands[0][-1].startswith("https://github.com/alanperius/claudexx.git#"))
         self.assertEqual(commands[1][:4], [codex, "plugin", "marketplace", "add"])
         self.assertEqual(commands[2], [codex, "plugin", "add", "claudexx@claudexx-local"])
-        self.assertEqual(notes, ["Claude anonymous install", "Codex anonymous marketplace", "Codex candidate install"])
+        self.assertEqual(notes[:3], ["Claude anonymous install", "Codex anonymous marketplace", "Codex candidate install"])
+        self.assertEqual(notes[3:], ["Verified Claude cache bytes from anonymous HTTPS.",
+                                     "Verified Codex cache bytes from anonymous HTTPS."])
         for call in run.call_args_list:
             public = call.args[2]
             self.assertNotIn("ANTHROPIC_API_KEY", public)
@@ -90,11 +92,17 @@ class ForegroundPreflightTest(unittest.TestCase):
         git.touch()
         env = {"SYSTEMROOT": str(self.work / "Windows"), "PATH": str(self.work / "bin")}
         notes = []
-        with patch.object(fixture, "run", side_effect=[fixture.NativeCommandError("fixture"), None, None, None]) as run:
+        failure = fixture.NativeCommandError("fixture")
+        with (patch.object(fixture, "run", side_effect=[failure, failure, None, None, None]) as run,
+              patch.object(fixture, "assert_package") as packages):
             with self.assertRaises(fixture.NativeCommandError):
                 fixture.verify_https_marketplaces("claude", "codex", self.work, self.work, env, "fixture", notes.append)
-        self.assertEqual(run.call_args_list[1].args[0][:4], ["codex", "plugin", "marketplace", "add"])
+        self.assertEqual(run.call_args_list[1].args[0][:4], ["claude", "plugin", "marketplace", "add"])
+        self.assertNotEqual(run.call_args_list[0].args[2]["CLAUDE_CONFIG_DIR"],
+                            run.call_args_list[1].args[2]["CLAUDE_CONFIG_DIR"])
+        self.assertEqual(run.call_args_list[2].args[0][:4], ["codex", "plugin", "marketplace", "add"])
         self.assertEqual(run.call_args_list[-1].args[0][:2], [git, "clone"])
+        packages.assert_called_once()
         self.assertIn("Direct anonymous HTTPS clone succeeded=True", notes)
 
     def test_disappearing_endpoint_blocks_a_stdio_fallback(self):

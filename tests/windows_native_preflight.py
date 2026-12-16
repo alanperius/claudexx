@@ -84,29 +84,44 @@ def verify_https_marketplaces(claude, codex, work, workspace, env, version, prog
     repository = "https://github.com/alanperius/claudexx.git"
     branch = "feature/beta6-windows"
 
-    def attempt(label, command):
+    def attempt(label, command, command_env):
         progress(label)
         try:
-            run(command, workspace, public, timeout=120)
+            run(command, workspace, command_env, timeout=120)
         except NativeCommandError as exc:
             progress(f"Marketplace check failed ({exc}).")
             return False
         return True
 
+    claude_profile = locations["CLAUDE_CONFIG_DIR"]
+    source = f"{repository}#{branch}"
     claude_installed = attempt("Claude anonymous install", [
-        claude, "plugin", "install", "claudexx", "--marketplace", f"{repository}#{branch}"])
+        claude, "plugin", "install", "claudexx", "--marketplace", source], public)
+    if not claude_installed:
+        claude_profile = root / "claude-two-step"
+        claude_profile.mkdir()
+        second = {**public, "CLAUDE_CONFIG_DIR": str(claude_profile)}
+        added = attempt("Claude anonymous marketplace", [claude, "plugin", "marketplace", "add", source], second)
+        claude_installed = added and attempt("Claude candidate install", [
+            claude, "plugin", "install", "claudexx@claudexx-marketplace"], second)
     codex_added = attempt("Codex anonymous marketplace", [
-        codex, "plugin", "marketplace", "add", repository, "--ref", branch])
-    codex_installed = codex_added and attempt("Codex candidate install", [codex, "plugin", "add", "claudexx@claudexx-local"])
+        codex, "plugin", "marketplace", "add", repository, "--ref", branch], public)
+    codex_installed = codex_added and attempt("Codex candidate install", [
+        codex, "plugin", "add", "claudexx@claudexx-local"], public)
+    if claude_installed:
+        assert_package(claude_profile / "plugins/cache/claudexx-marketplace/claudexx" / version,
+                       ROOT / "plugins" / "claudexx")
+        progress("Verified Claude cache bytes from anonymous HTTPS.")
+    if codex_installed:
+        assert_package(locations["CODEX_HOME"] / "plugins/cache/claudexx-local/claudexx" / version,
+                       ROOT / "plugins" / "claudexx")
+        progress("Verified Codex cache bytes from anonymous HTTPS.")
     if not (claude_installed and codex_installed):
         reachable = attempt("Direct Git HTTPS clone for comparison", [
             git_directory / "git.exe", "clone", "--quiet", "--depth", "1", "--single-branch", "--no-tags",
-            "--branch", branch, repository, str(root / "direct-checkout")])
+            "--branch", branch, repository, str(root / "direct-checkout")], public)
         progress(f"Direct anonymous HTTPS clone succeeded={reachable}")
         raise NativeCommandError("One or more anonymous marketplace operations failed.")
-    for profile, marketplace in (("CLAUDE_CONFIG_DIR", "claudexx-marketplace"), ("CODEX_HOME", "claudexx-local")):
-        cache = locations[profile] / "plugins" / "cache" / marketplace / "claudexx" / version
-        assert_package(cache, ROOT / "plugins" / "claudexx")
 
 
 def console_probe(root, env):
