@@ -84,6 +84,20 @@ CLAUDE_BACKEND_ERRORS = {
     "no eligible messages": "no-eligible-messages",
     "open the command in an isolated claude code profile": "generic-prepare-error",
 }
+SHORT_RESUME_HINTS = {
+    "sign in with chatgpt": "sign-in",
+    "sign in with device code": "sign-in-device",
+    "provide your own api key": "api-key-choice",
+    "use session directory": "directory-selection",
+    "1 hook is new or changed": "hook-trust",
+    "this conversation is open in another app": "active-writer",
+    "already has an active writer": "active-writer-error",
+    "no conversation found": "missing-thread",
+    "cannot resume": "resume-error",
+    "failed to connect": "connection-error",
+    "permission denied": "permission",
+    "os error 5": "access-denied",
+}
 
 
 def diagnostic_marketplace(repository, work):
@@ -420,7 +434,17 @@ def verify_short_resume(codex, workspace, env, server, openai, binding, command,
     marker = f"synthetic-short-resume-{uuid4().hex}"
     progress("Opening the short Codex resume command with automatic server selection")
     with WindowsTerminal([str(codex), *command.decode("ascii").split()[1:]], workspace, env) as terminal:
-        terminal.wait(b"state=idle:app=codex")
+        try:
+            terminal.wait(b"state=idle:app=codex")
+        except AssertionError:
+            with suppress(Exception):
+                display = terminal.return_view().lower()
+                raw = bytes(terminal.output).lower()
+                hints = sorted({label for text, label in SHORT_RESUME_HINTS.items()
+                                if text in display or text.encode() in raw})
+                progress(f"Short resume startup: closed={terminal.terminal.closed}, "
+                         f"output={bool(raw)}, hints={','.join(hints) or 'none'}.")
+            raise
         progress("The short resume opened an idle Codex terminal.")
         before = len(openai.received)
         codex_turn(terminal, openai, f"Verify this fixture marker: {marker}.", marker)
