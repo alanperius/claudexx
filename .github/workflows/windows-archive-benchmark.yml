@@ -1,0 +1,78 @@
+name: Windows native archive benchmark
+
+on:
+  push:
+    branches: [ci/windows-archive-benchmark]
+    paths: [.github/workflows/windows-archive-benchmark.yml, tests/windows_history_benchmark.py]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-archive-benchmark-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ntfs:
+    if: github.repository == 'alanperius/claudexx' && github.event_name == 'push'
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - name: Compare disposable NTFS archives and verify interrupted-write recovery
+        shell: pwsh
+        env:
+          CLAUDEXX_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          if ($env:GITHUB_ACTIONS -cne 'true' -or
+              $env:GITHUB_REPOSITORY -cne 'alanperius/claudexx' -or
+              $env:GITHUB_EVENT_NAME -cne 'push' -or
+              $env:GITHUB_REF -cne 'refs/heads/ci/windows-archive-benchmark' -or
+              $env:CLAUDEXX_RUNNER_ENVIRONMENT -cne 'github-hosted' -or
+              $env:RUNNER_OS -cne 'Windows' -or $env:RUNNER_ARCH -cne 'X64') {
+            throw 'The benchmark requires the dedicated GitHub-hosted Windows runner.'
+          }
+          $drive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($env:RUNNER_TEMP))
+          if ($drive.DriveFormat -cne 'NTFS' -or $drive.AvailableFreeSpace -lt 6GB) {
+            throw 'The disposable benchmark requires at least 6 GiB free on NTFS.'
+          }
+          $fixture = Join-Path $env:RUNNER_TEMP ('cx-bench-' + [guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $fixture | Out-Null
+          function Get-VerifiedExport([string] $commit, [string] $tree, [string] $name) {
+            $actual = & git rev-parse "$commit^{tree}"
+            if ($LASTEXITCODE -ne 0 -or $actual -cne $tree) {
+              throw 'The requested benchmark commit did not match its pinned tree.'
+            }
+            $bundle = Join-Path $fixture ($name + '.zip')
+            & git archive --format=zip --output=$bundle $commit
+            if ($LASTEXITCODE -ne 0) { throw 'The benchmark source could not be exported.' }
+            $destination = Join-Path $fixture $name
+            Expand-Archive -LiteralPath $bundle -DestinationPath $destination
+            return $destination
+          }
+          try {
+            $base = Get-VerifiedExport 6462953e6cc9b483f8d85ecf70172b4a3152b5e2 24f8b1e0e1f79ce5ddd27cad849fbffcc167707f 'baseline'
+            $candidate = Get-VerifiedExport ccb2422bb5c8dc3f8df0d5f865fef203a9a2ad00 b29100937263d2698b37915a4978352081fc49b7 'candidate'
+            foreach ($dir in @('home', 'roaming', 'local', 'tmp')) {
+              New-Item -ItemType Directory -Path (Join-Path $fixture $dir) | Out-Null
+            }
+            $env:HOME = $env:USERPROFILE = Join-Path $fixture 'home'
+            $env:APPDATA = Join-Path $fixture 'roaming'
+            $env:LOCALAPPDATA = Join-Path $fixture 'local'
+            $env:TEMP = $env:TMP = $env:TMPDIR = Join-Path $fixture 'tmp'
+            $env:CLAUDEXX_BENCH_REPOSITORY = $base
+            $env:PYTHONPATH = "$(Join-Path $base 'plugins/claudexx');$(Join-Path $base 'tests')"
+            & python -B -c "import sys,sysconfig; assert sysconfig.get_platform()=='win-amd64'; print(sys.version.split()[0], 'Windows x64, NTFS')"
+            if ($LASTEXITCODE -ne 0) { throw 'The x64 benchmark Python check failed.' }
+            & python -B tests/windows_history_benchmark.py --compare $base $candidate
+            if ($LASTEXITCODE -ne 0) { throw 'The disposable NTFS benchmark failed.' }
+          } finally {
+            Remove-Item -LiteralPath $fixture -Recurse -Force -ErrorAction Stop
+          }
