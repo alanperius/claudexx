@@ -86,19 +86,25 @@ class ObservedCodex(fixture.Terminal):
         if text != "$to-claude":
             return super().prompt(text)
         self.drain()
-        if self.composer_contains(text):
+        if self.composer_contains(text) or self.composer_contains(CODEX_SKILL):
             raise AssertionError("The WSL2 Codex composer already contained the fixture command.")
         self.send(text.encode())
         deadline = time.monotonic() + 16
+        fresh = False
         while time.monotonic() < deadline:
             offset = len(self.output)
             self.drain()
-            if len(self.output) != offset and self.composer_contains(text):
+            fresh = fresh or len(self.output) != offset
+            if fresh and self.composer_contains(CODEX_SKILL):
+                # The editor may already have expanded the command selection.
+                return
+            if fresh and self.composer_contains(text):
                 self.drain()
+                if self.composer_contains(CODEX_SKILL):
+                    return
                 if self.composer_contains(text):
                     self.send(b"\r")
                     return
-                break
         raise AssertionError("The WSL2 Codex composer lost the verified fixture command.")
 
     def wait(self, marker, *, after=0, timeout=16):
