@@ -207,7 +207,7 @@ trust_level = "trusted"
                 "claude_package_digest": digest, "codex_package_digest": codex_digest,
                 "instrumented_codex_hook": diagnose_hook, "conpty": True, "foreground_app_server": True,
                 "verified_round_trips": rounds, "verified_closed_resume_and_retry": bool(rounds),
-                "verified_reinstall": reinstalled, "verified_anonymous_marketplaces": marketplaces,
+                "verified_reinstall": reinstalled,
                 "codex_loopback_requests": len(openai.received) if rounds else 0,
                 "claude_loopback_requests": len(anthropic.captured) if rounds else 0}
 
