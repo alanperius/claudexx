@@ -680,6 +680,14 @@ def ingest(source, archive, sid, profile=None, progress=None):
                     return prior
                 with existing_archive(archive, writable=True) as db, db:
                     db.execute("BEGIN IMMEDIATE")
+                    if win:
+                        # SQLite normally creates the journal with the token's default owner.
+                        # Give it the same explicit private ownership as the archive before writing.
+                        journal = archive.with_name(archive.name + "-journal")
+                        try:
+                            win.new_private_file(journal)
+                        except FileExistsError:
+                            private(journal)
                     report = parse_source(file, inode.st_size, db, sid, progress=progress, prior=prior, raw=raw)
                     if progress:
                         progress.counts["full_reads"] += 1
