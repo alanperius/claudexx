@@ -3,7 +3,7 @@ name: Windows private return-handle diagnostic
 on:
   push:
     branches: [ci/windows-private-return-handle]
-    paths: [.github/workflows/windows-private-return-handle.yml]
+    paths: [.github/workflows/windows-private-return-handle.yml, tests/windows_return_chain_benchmark.py]
 
 permissions:
   contents: read
@@ -17,7 +17,7 @@ jobs:
     if: github.repository == 'alanperius/claudexx' && github.event_name == 'push'
     name: Windows NTFS and command regression on ${{ matrix.runner }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 10
+    timeout-minutes: 12
     strategy:
       fail-fast: false
       matrix:
@@ -53,7 +53,7 @@ jobs:
           $candidate = '99e6e0ea6f1824e04574ee2e745eb2afd89cd524'
           & git merge-base --is-ancestor $candidate HEAD
           if ($LASTEXITCODE -ne 0) { throw 'The exact local candidate is not an ancestor.' }
-          & git diff --exit-code $candidate HEAD -- plugins/claudexx tests
+          & git diff --exit-code $candidate HEAD -- plugins/claudexx tests/windows_storage_probe.py tests/windows_archive_probe.py tests/windows_command_probe.py
           if ($LASTEXITCODE -ne 0) { throw 'The candidate runtime or fixtures differ.' }
           $fixture = Join-Path $env:RUNNER_TEMP ("cx-" + [guid]::NewGuid().ToString("N").Substring(0, 10))
           foreach ($dir in @('home', 'roaming', 'local', 'tmp', 'claude', 'codex', 'bridge')) {
@@ -81,6 +81,8 @@ jobs:
           sys.exit(not (result.wasSuccessful() and result.testsRun and not result.skipped))
           '@
             $suite | python -B -
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            & python -B tests/windows_return_chain_benchmark.py --trials 5
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           } finally {
             Remove-Item -LiteralPath $fixture -Force -Recurse
