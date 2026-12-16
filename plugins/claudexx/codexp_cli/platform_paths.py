@@ -11,6 +11,10 @@ import sys
 import time
 
 
+class TransferError(Exception):
+    pass
+
+
 def user_id():
     if not hasattr(os, "getuid"):
         raise ValueError("This platform does not yet support codexp private ownership checks.")
@@ -101,14 +105,14 @@ def descriptor_mount_type(info, mounts):
     failure = "Claudexx could not verify the WSL filesystem for private data."
     ids = [line.partition(":")[2].strip() for line in info.splitlines() if line.startswith("mnt_id:")]
     if len(ids) != 1 or not ids[0].isascii() or not ids[0].isdigit():
-        raise ValueError(failure)
+        raise TransferError(failure)
     matches = [line.partition(" - ") for line in mounts.splitlines() if line.startswith(ids[0] + " ")]
     if len(matches) != 1:
-        raise ValueError(failure)
+        raise TransferError(failure)
     _, separator, details = matches[0]
     fields = details.split()
     if not separator or len(fields) != 3:
-        raise ValueError(failure)
+        raise TransferError(failure)
     return fields[0]
 
 
@@ -118,9 +122,9 @@ def require_guest_mount(descriptor):
         info = (proc / "fdinfo" / str(descriptor)).read_text()
         mounts = (proc / "mountinfo").read_text(errors="surrogateescape")
     except OSError as exc:
-        raise ValueError("Claudexx could not verify the WSL filesystem for private data.") from exc
+        raise TransferError("Claudexx could not verify the WSL filesystem for private data.") from exc
     if descriptor_mount_type(info, mounts) in {"9p", "drvfs", "virtiofs"}:
-        raise ValueError("Keep private Claudexx and agent data on the WSL guest filesystem. "
+        raise TransferError("Keep private Claudexx and agent data on the WSL guest filesystem. "
                          "The mounted data was preserved.")
 
 
@@ -128,7 +132,7 @@ def require_wsl_guest_path(path):
     if not is_wsl():
         return path
     if not path.is_absolute() or ".." in path.parts:
-        raise ValueError("Use an absolute guest path without parent traversal for private data.")
+        raise TransferError("Use an absolute guest path without parent traversal for private data.")
     flags = os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC
     descriptor = os.open(path.anchor, flags)
     try:
@@ -140,7 +144,7 @@ def require_wsl_guest_path(path):
             os.close(descriptor)
             descriptor = child
             if stat.S_ISLNK(os.fstat(descriptor).st_mode):
-                raise ValueError("Use a guest path without symbolic links for private data.")
+                raise TransferError("Use a guest path without symbolic links for private data.")
         require_guest_mount(descriptor)
     finally:
         os.close(descriptor)

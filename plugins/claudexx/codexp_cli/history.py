@@ -16,8 +16,8 @@ import time
 from typing import NamedTuple
 import uuid
 
-from .platform_paths import (acquire_lock, authorized_path, default_state, is_wsl, require_guest_mount,
-                             require_wsl_guest_path, try_exclusive_lock, user_id)
+from .platform_paths import (TransferError, acquire_lock, authorized_path, default_state, is_wsl,
+                             require_guest_mount, require_wsl_guest_path, try_exclusive_lock, user_id)
 from .provenance import is_bridge_text, is_lookup_command
 
 if sys.platform == "win32":
@@ -38,10 +38,6 @@ def require_profile(profile):
         return require_wsl_guest_path(authorized_path(profile))
     except ValueError as exc:
         raise TransferError(str(exc)) from exc
-
-
-class TransferError(Exception):
-    pass
 
 
 def private(path, directory=False):
