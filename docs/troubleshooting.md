@@ -73,3 +73,35 @@ contents cannot be verified. Use the displayed command. On Wayland, install
 both `wl-copy` and `wl-paste` if you want automatic copying. On X11,
 `xclip` or `xsel` can use the clipboard selection. SSH and headless
 sessions can use the command without a clipboard.
+
+## Windows reports a profile or permission error
+
+Start both CLIs as the same standard Windows user. Use a Claude profile and
+Claudexx state directory on local NTFS. If you already use `CODEX_HOME` or
+`CODEXP_HOME`, set the same values in the terminals that use those stores.
+For a stored link, preserve its original profile and choose that conversation
+again. The transfer leaves the prior archive available when it cannot verify
+a path or the local Codex endpoint.
+
+The generated command can be copied manually when the Windows clipboard is
+unavailable. The local archive inventory remains available through
+[`storage --details`](commands.md#local-storage-and-retention).
+
+## Windows native Codex cannot attach to its local daemon
+
+Codex's managed daemon requires a non-elevated terminal that permits detached
+child processes. Use the same `CODEX_HOME` in the Codex and Claude terminals.
+For automatic attachment, the canonical socket address must fit within 108
+bytes including its terminator. For a fresh setup, choose a short local
+`CODEX_HOME` path. A junction to a longer path does not shorten the canonical
+socket address.
+For a foreground setup, keep a separate terminal running
+`codex app-server --listen unix://`. After preparing a link, resume in another
+terminal with `codex --remote unix:// resume <UUID>`, using the UUID printed by
+Claudexx. The Windows Server and Windows 11 ARM64 session tests used this setup.
+In the Windows Server fixture, the short `codex resume <UUID>` command loaded
+the linked thread on the foreground server after only daemon auto-start was
+disabled in the disposable config. The explicit command used the chosen
+foreground endpoint with daemon auto-start left enabled. [Windows attachment check](https://github.com/alanperius/claudexx/actions/runs/49695718995)
+
+[Codex 0.177.4 daemon documentation](https://github.com/openai/codex/blob/rust-v0.177.4/codex-rs/app-server-daemon/README.md)

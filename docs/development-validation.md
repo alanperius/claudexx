@@ -1,5 +1,52 @@
 # Development validation
 
+## 0.3.0-beta.6 candidate
+
+On Windows Server 2025 x64, official Claude Code 2.1.347 and Codex CLI 0.177.4
+completed ten bidirectional cycles with loopback providers, using a fresh
+standard-user profile and a foreground Codex App Server. The test verified
+fresh evidence in the receiving provider requests, closed-tab resume by UUID,
+explicit retry and local acknowledgement. Windows Server 2022 and 2025
+also ran the NTFS and command regression suites. See the
+[native Windows result](https://github.com/alanperius/claudexx/actions/runs/49686945087)
+and the [Windows regression result](https://github.com/alanperius/claudexx/actions/runs/49686945057).
+
+The hosted Windows 11 ARM64 job ran the 29 NTFS and PowerShell regression
+tests with native ARM64 Python. It verified the ARM64 executable headers of
+both official CLIs, installed the beta.6 package from a local catalog and
+completed ten paired cycles with loopback providers and explicit foreground
+App Server attachment. The fixture also checked closed-session recovery,
+clipboard, and reinstall. [Windows ARM64 result](https://github.com/alanperius/claudexx/actions/runs/49694643531)
+
+A separate clean Windows marketplace fixture installed Codex directly from
+the public Git repository over HTTPS. The Claude native client did not clone
+the remote catalog in that fixture. Registering a local catalog cloned with
+Git over anonymous HTTPS succeeded. Both caches matched the tested package
+byte for byte. A follow-up removed and reinstalled both plugins after closing
+the fixture sessions. The package digest, link and private SQLite archive
+remained identical. These checks used a development snapshot of the plugin
+runtime. [Windows reinstall result](https://github.com/alanperius/claudexx/actions/runs/49687821980)
+
+A separate Windows Server 2025 x64 test interrupted a subprocess during an
+incremental SQLite update to a synthetic 1 GB transcript. The private
+rollback journal let SQLite restore the prior checkpoint and all 55,535
+verified record fingerprints. Retrying preserved the appended marker once.
+[Interrupted write recovery](https://github.com/alanperius/claudexx/actions/runs/49704122077)
+
+Ubuntu 24.04 x64 on a WSL2 guest ran the beta.6 package through ten
+bidirectional cycles with the official Linux binaries and simulated providers.
+A separate step verified rollback and reinstall to beta.4 with native Codex
+and simulated Claude hooks. The workspace and state were on guest ext4.
+[WSL2 ext4 result](https://github.com/alanperius/claudexx/actions/runs/49696903934)
+
+The same package passed two more cycles, one PUSH and one PULL, with the
+project folder on a disposable Windows-backed DrvFS mount. Both agents ran
+inside WSL2 and their profiles and bridge archive remained on guest ext4.
+The separate permissions probe confirmed that the Linux mode could be `0700`
+while the Windows access control list stayed unchanged. Keep private state on
+the guest filesystem.
+[Windows-mounted project result](https://github.com/alanperius/claudexx/actions/runs/49698344774)
+
 ## 0.3.0-beta.4
 
 On macOS Apple Silicon, ten cycles alternated Push and Pull with Claude Code

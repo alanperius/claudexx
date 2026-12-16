@@ -56,7 +56,7 @@ function harness(t, opts = {}) {
   const taps = { commands: [], process: [], copies: [], logs: [], statuses: [], next: 0 };
   const { sessionId = sid, transcript = paths[0], copy = "accept", configuredAlias, isHosted = false } = opts;
   const engine = {
-    plugin: { root, name: "claudexx" },
+    plugin: { root: opts.pluginRoot ?? root, name: "claudexx" },
     command: {
       register: async (config) => {
         if (opts.otherOwner && config.name === "to-codex") throw new Error("Synthetic collision");
@@ -82,6 +82,14 @@ function harness(t, opts = {}) {
     }, spawn: async function* (options) {
       const { argv } = options;
       taps.process.push({ argv, options });
+      if (opts.nativeClipboard !== undefined) {
+        yield { stream: "stdout", text: JSON.stringify({
+          alias: "codex", alias_source: "default", claude_alias: null, claude_alias_source: "default",
+          thread_id: destination, mode: "max", offer_return: true, copy: true,
+          transfer: "initial", excerpt_count: 1, clipboard_copied: opts.nativeClipboard,
+        }) + "\n" };
+        return { code: 0 };
+      }
       const { status, stdout, error } = spawnSync(argv[0], argv.slice(1), {
         cwd: options.cwd, encoding: "utf8", input: options.input,
         env: {
@@ -159,6 +167,18 @@ test("reports only a matched main-conversation failure to the private backend", 
   assert.equal(taps.process.length, 1);
 });
 
+test("passes Windows plugin paths to Python as one argument", async (t) => {
+  const pluginRoot = String.raw`D:\Agent Tests\R&D résumé's cache`;
+  const { event, run, taps } = harness(t, { pluginRoot, promptId: "synthetic-prompt" });
+  await run("to-claude");
+  await event("turn.start", { turnId: "main" });
+  await event("turn.complete", { turnId: "main", reason: "aborted" });
+  assert.deepEqual(taps.process.map(({ argv }) => argv), [
+    ["python3", "-I", "-B", `${pluginRoot}/bin/codexp.py`, "_mod-return"],
+    ["python3", "-I", "-B", `${pluginRoot}/bin/codexp.py`, "_plugin-return-stop"],
+  ]);
+});
+
 test("keeps a conflicting /to-codex owned by its original plugin", async (t) => {
   const { start, run, fail, taps } = harness(t, { otherOwner: "other-plugin" });
   await start();
@@ -211,6 +231,16 @@ for (const copy of ["deny", "throw"]) {
     assert.ok(text.split("\n").includes(taps.copies[0].text));
   });
 }
+
+test("uses the native clipboard result without asking the terminal to copy again", async (t) => {
+  for (const nativeClipboard of [true, false]) {
+    const { run, taps } = harness(t, { nativeClipboard });
+    const { text } = await run("to-codex");
+    assert.ok(text.includes(nativeClipboard ? "Clipboard: Copied" : "Clipboard: Manual copy needed"));
+    assert.ok(text.split("\n").includes(`codex resume ${destination}`));
+    assert.equal(taps.copies.length, 0);
+  }
+});
 
 test("dispatches the namespaced command without next and keeps internal flags out of the resume command", async (t) => {
   const { run, taps } = harness(t, { configuredAlias: "unused-default" });

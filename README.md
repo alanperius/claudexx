@@ -4,7 +4,7 @@
 
 Transfer selected context in either direction between linked conversations, even when both tabs are already open.
 
-[![Beta.5 pre-release](https://img.shields.io/badge/pre--release-v0.3.0--beta.5-blue)](https://github.com/alanperius/claudexx/releases) · [![MIT license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE) · [Install both plugins](#installation) · [Quick start](#quick-start) · [Português do Brasil](README.pt-BR.md)
+[Releases](https://github.com/alanperius/claudexx/releases) · [![MIT license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE) · [Install both plugins](#installation) · [Quick start](#quick-start) · [Português do Brasil](README.pt-BR.md)
 
 ![With both tabs open, the user sends a plan from Claude to Codex, adds Prisma and waits for the turn to finish. In the original Claude tab, the user runs /to-claude and asks what changed. Claude keeps PostgreSQL and recommends Prisma for the data layer.](docs/assets/claudexx-demo.gif)
 
@@ -12,7 +12,7 @@ Transfer selected context in either direction between linked conversations, even
 
 ## Installation
 
-Use Git and Python 3.10+. The test versions are Claude Code 2.1.347 with Mods enabled and Codex CLI 0.177.4. See the [macOS and Linux validation matrix](docs/platform-support.md). The Claude plugin requires 2.1.346 or newer.
+Use Git and Python 3.10+. The test versions are Claude Code 2.1.347 with Mods enabled and Codex CLI 0.177.4. See the [platform validation matrix](docs/platform-support.md). The Claude plugin requires 2.1.346 or newer.
 
 Install in a terminal configured for your separate Claude Code profile. For a new profile, first set `export CLAUDE_CONFIG_DIR="$HOME/.claude-claudexx"` and sign in when Claude Code asks. If you already use a profile alias, use it in place of `claude`.
 
@@ -23,6 +23,8 @@ codex plugin add claudexx@claudexx-local
 ```
 
 The public marketplaces work over HTTPS without a GitHub account or SSH key. Sign in to Claude Code and Codex as usual to send model messages. Claudexx has no separate account or subscription. [Installation, updates and rollback](docs/install.md)
+
+For native Windows, follow the [PowerShell setup](docs/install.md#native-windows-and-wsl2), including the [local Claude catalog option](docs/install.md#install-from-github-over-https) if Claude Code cannot clone directly.
 
 ## Quick start
 

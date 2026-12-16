@@ -4,7 +4,7 @@
 
 Transfira o contexto selecionado nos dois sentidos entre as conversas vinculadas, mesmo com as duas abas abertas.
 
-[![Pré-release beta.5](https://img.shields.io/badge/pr%C3%A9--release-v0.3.0--beta.5-blue)](https://github.com/alanperius/claudexx/releases) · [![Licença MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-blue.svg)](LICENSE) · [Instalação](#instalação) · [Primeira transferência](#primeira-transferência) · [English](README.md)
+[Versões publicadas](https://github.com/alanperius/claudexx/releases) · [![Licença MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-blue.svg)](LICENSE) · [Instalação](#instalação) · [Primeira transferência](#primeira-transferência) · [English](README.md)
 
 ![Com as duas abas abertas, o usuário envia o plano do Claude ao Codex, acrescenta Prisma e espera o turno terminar. Na aba original do Claude, executa /to-claude e pergunta o que mudou. O Claude mantém PostgreSQL e recomenda Prisma para acesso aos dados.](docs/assets/claudexx-demo.gif)
 
@@ -12,7 +12,7 @@ Transfira o contexto selecionado nos dois sentidos entre as conversas vinculadas
 
 ## Instalação
 
-Tenha Git e Python 3.10+. Os testes usam Claude Code 2.1.347 com Mods habilitado e Codex CLI 0.177.4. Consulte a [matriz de validação de macOS e Linux](docs/platform-support.md). O plugin do Claude requer a versão 2.1.346 ou mais recente.
+Tenha Git e Python 3.10+. Os testes usam Claude Code 2.1.347 com Mods habilitado e Codex CLI 0.177.4. Consulte a [matriz de validação por plataforma](docs/platform-support.md). O plugin do Claude requer a versão 2.1.346 ou mais recente.
 
 Use um terminal configurado para seu perfil separado do Claude Code. Para criar um perfil, execute `export CLAUDE_CONFIG_DIR="$HOME/.claude-claudexx"` e entre na sua conta quando o Claude Code solicitar. Se já usar um alias para o perfil, substitua `claude` pelo alias.
 
@@ -23,6 +23,8 @@ codex plugin add claudexx@claudexx-local
 ```
 
 Os marketplaces públicos funcionam por HTTPS sem conta no GitHub nem chave SSH. Use as contas do Claude Code e do Codex normalmente para enviar mensagens aos modelos. O Claudexx dispensa conta e assinatura próprias. [Instalação, atualização e rollback](docs/install.md)
+
+No Windows nativo, siga a [configuração no PowerShell](docs/install.md#native-windows-and-wsl2), com a [opção de catálogo local do Claude](docs/install.md#install-from-github-over-https) se o Claude Code não conseguir clonar diretamente.
 
 ## Primeira transferência
 

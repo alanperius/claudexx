@@ -1,0 +1,219 @@
+"""Exercise the shared archive code with synthetic profiles on Windows NTFS."""
+
+from contextlib import nullcontext, redirect_stdout
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+from uuid import uuid4
+
+from codexp_cli import codexp, history, platform_paths, storage, windows_files as win
+
+
+class NativeWindowsArchive(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix="claudexx-archive-")
+        self.addCleanup(temporary.cleanup)
+        folder = Path(temporary.name).resolve()
+        self.profile = folder / "Isolated profile"
+        project = self.profile / "projects" / "fictional"
+        with win.private_root(self.profile, create=True):
+            pass
+        history.private_dir(self.profile / "projects")
+        history.private_dir(project)
+        self.session = str(uuid4())
+        self.source = project / f"{self.session}.jsonl"
+        self.directory = history.private_dir(folder / "Private archive résumé")
+        self.archive = self.directory / "history.sqlite3"
+
+    def append(self, text, *, parent=None):
+        key = str(uuid4())
+        record = {"type": "user", "uuid": key, "sessionId": self.session,
+                  "cwd": str(self.source.parent), "message": {"role": "user", "content": text}}
+        if parent:
+            record["parentUuid"] = parent
+        if not self.source.exists():
+            win.new_private_file(self.source)
+        with self.source.open("ab") as file:
+            file.write(json.dumps(record).encode("ascii") + b"\n")
+        return key
+
+    def read_rows(self):
+        with storage.archive_reader(self.directory), history.read_archive(self.archive) as database:
+            return [history.row_text(row) for row in database.execute("SELECT * FROM records ORDER BY seq")]
+
+    def test_initial_import_append_reopen_and_reject_rewrite(self):
+        prior = self.append("fictional marker one")
+        with history.locked(self.directory):
+            initial = history.ingest(self.source, self.archive, self.session, self.profile)
+        with win.private_file(self.archive):
+            self.assertEqual(self.read_rows(), ["fictional marker one"])
+        self.assertEqual(initial["checkpoint"], self.source.stat().st_size)
+        self.append("fictional marker two", parent=prior)
+        with history.locked(self.directory):
+            updated = history.ingest(self.source, self.archive, self.session, self.profile)
+            self.assertEqual(history.ingest(self.source, self.archive, self.session, self.profile), updated)
+        self.assertEqual(self.read_rows(), ["fictional marker one", "fictional marker two"])
+        self.source.write_bytes(self.source.read_bytes().replace(b"marker one", b"marker BAD"))
+        with history.locked(self.directory), self.assertRaises(history.TransferError):
+            history.ingest(self.source, self.archive, self.session, self.profile)
+        self.assertEqual(self.read_rows(), ["fictional marker one", "fictional marker two"])
+        self.assertFalse(list(self.directory.glob(".archive-*")))
+
+    def test_incremental_sqlite_journal_has_private_ownership_before_commit(self):
+        parent = self.append("fictional earlier decision")
+        with history.locked(self.directory):
+            history.ingest(self.source, self.archive, self.session, self.profile)
+        self.append("fictional appended decision", parent=parent)
+        journal = self.archive.with_name(self.archive.name + "-journal")
+        persist = history.save_report
+
+        def check_journal(db, report, progress, exists):
+            self.assertTrue(exists)
+            with win.private_file(journal):
+                self.assertGreater(journal.stat().st_size, 0)
+            persist(db, report, progress, exists)
+
+        with history.locked(self.directory), patch.object(history, "save_report", side_effect=check_journal) as checked:
+            history.ingest(self.source, self.archive, self.session, self.profile)
+        checked.assert_called_once()
+        self.assertFalse(journal.exists())
+        self.assertEqual(self.read_rows(), ["fictional earlier decision", "fictional appended decision"])
+
+    def test_incremental_sqlite_refuses_a_linked_journal_without_replacing_it(self):
+        parent = self.append("fictional earlier decision")
+        with history.locked(self.directory):
+            history.ingest(self.source, self.archive, self.session, self.profile)
+        self.append("fictional appended decision", parent=parent)
+        before = self.archive.read_bytes()
+        other = self.directory / "synthetic empty entry"
+        journal = self.archive.with_name(self.archive.name + "-journal")
+        win.new_private_file(other)
+        os.link(other, journal)
+
+        with history.locked(self.directory), self.assertRaisesRegex(ValueError, "hard link"):
+            history.ingest(self.source, self.archive, self.session, self.profile)
+        self.assertEqual(self.archive.read_bytes(), before)
+        self.assertTrue(journal.samefile(other))
+        self.assertEqual(other.read_bytes(), b"")
+
+    def test_distinct_ntfs_profiles_with_the_same_uuid_keep_separate_archives(self):
+        state = history.private_dir(self.profile.parent / "State")
+        history.private_dir(state / "profiles")
+        left, right = (history.private_dir(self.profile.parent / name) for name in ("K", "k"))
+        # pathlib folds these names even though NTFS gives them separate IDs.
+        self.assertEqual(left, right)
+        self.assertFalse(platform_paths.same_profile(left, right))
+        left_state, right_state = (history.private_dir(platform_paths.profile_state(state, profile))
+                                   for profile in (left, right))
+        self.assertNotEqual(left_state, right_state)
+        sources = []
+        for profile, marker in ((left, "fictional left"), (right, "fictional right")):
+            projects = history.private_dir(profile / "projects")
+            directory = history.private_dir(projects / "fictional")
+            self.source = directory / f"{self.session}.jsonl"
+            self.append(marker)
+            sources.append(self.source)
+        with patch.object(win, "binary_stream", wraps=win.binary_stream) as stream:
+            with self.assertRaisesRegex(history.TransferError, "selected Claude profile"):
+                history.validate_source(sources[1], self.session, left / "projects")
+            stream.assert_not_called()
+        for profile, directory, source, expected in zip((left, right), (left_state, right_state), sources,
+                                                        ("fictional left", "fictional right"), strict=True):
+            self.directory = directory
+            self.archive = directory / "history.sqlite3"
+            with history.locked(directory):
+                history.ingest(source, self.archive, self.session, profile)
+            self.assertEqual(self.read_rows(), [expected])
+
+    def test_ascii_profile_alias_uses_the_same_state_and_legacy_state_is_preserved(self):
+        root = history.private_dir(self.profile.parent / "State")
+        profiles = history.private_dir(root / "profiles")
+        alias = self.profile.with_name(self.profile.name.upper())
+        self.assertTrue(platform_paths.same_profile(self.profile, alias))
+        self.assertEqual(platform_paths.profile_state(root, self.profile), platform_paths.profile_state(root, alias))
+        previous = hashlib.sha256(os.fsencode(os.path.normcase(self.profile))).hexdigest()[:32]
+        old = history.private_dir(profiles / previous)
+        marker = old / "fixture-kept"
+        win.atomic_write(marker, b"preserve experimental state")
+        with self.assertRaisesRegex(ValueError, "Experimental Windows profile state"):
+            platform_paths.profile_state(root, self.profile)
+        self.assertEqual(marker.read_bytes(), b"preserve experimental state")
+        self.assertEqual(list(profiles.iterdir()), [old])
+
+    def test_configured_profile_replacement_is_rejected_before_source_read(self):
+        chosen = platform_paths.windows_profile_identity(self.profile)
+        self.profile.rename(self.profile.with_name("Previous isolated profile"))
+        history.private_dir(self.profile)
+        self.assertNotEqual(platform_paths.windows_profile_identity(self.profile), chosen)
+        alias = self.profile.with_name(self.profile.name.upper())
+        with (patch.object(history, "PROFILE", self.profile),
+              patch.object(history, "PROFILE_IDENTITY", chosen),
+              patch.object(history, "require_profile", return_value=alias),
+              patch.object(win, "source_stream") as source):
+            with self.assertRaisesRegex(history.TransferError, "profile changed"):
+                with history.source_file(self.source, self.session, alias):
+                    self.fail("unexpected transcript read")
+            source.assert_not_called()
+
+    def test_existing_link_prepares_return_with_an_ascii_profile_alias(self):
+        self.append("fictional Claude decision")
+        codex_home = self.profile.parent / "Codex fixture"
+        thread = str(uuid4())
+        alias = self.profile.with_name(self.profile.name.upper())
+        state = history.private_dir(history.private_dir(self.directory / "sessions") / self.session)
+        binding = state / "binding.json"
+        history.atomic_json(binding, {"uuid": self.session, "thread_id": thread, "profile_id": self.directory.name,
+                                      "origin_profile": str(alias), "claude_command": "claude"})
+
+        class FixtureServer:
+            def request(self, method, params):
+                if method == "thread/read":
+                    return {"thread": {"id": thread, "status": {"type": "idle"}}}
+                if method == "thread/turns/list":
+                    return {"data": [{"id": "test-turn", "status": "completed", "items": [
+                        {"id": "test-item", "type": "agentMessage", "text": "fictional change"},
+                    ]}]}
+                raise AssertionError("Unexpected fixture request")
+
+        with (patch.object(history, "PROFILE", self.profile),
+              patch.object(history, "PROFILE_IDENTITY", platform_paths.windows_profile_identity(self.profile)),
+              patch.object(history, "ROOT", self.directory),
+              patch.object(codexp, "codex_executable", return_value="fixture-codex"),
+              patch.object(codexp, "linked_codex_home", return_value=codex_home),
+              patch.object(codexp, "AppServer", return_value=nullcontext(FixtureServer()))):
+            result = codexp.prepare_return(thread, None, hook_turn="fixture-hook", source_id=self.session)
+        self.assertTrue(result["available"])
+        self.assertEqual(result["command"], f"claude --resume {self.session}")
+        self.assertEqual(result["record_count"], 1)
+        self.assertEqual(json.loads(binding.read_bytes())["next_prompt_receipt"], result["receipt_id"])
+
+    def test_cleanup_preview_preserves_orphans_without_a_confirmation_token(self):
+        root = history.private_dir(self.directory / "State")
+        self.directory = history.private_dir(history.private_dir(root / "sessions") / self.session)
+        self.archive = self.directory / "history.sqlite3"
+        self.append("fictional archive eligible only for preview")
+        with history.locked(self.directory):
+            history.ingest(self.source, self.archive, self.session, self.profile)
+        with patch.object(history, "ROOT", root), patch.object(history, "PROFILE", self.profile):
+            self.assertEqual(storage.plan(self.session, None), ([], [self.session]))
+            before = self.archive.read_bytes()
+            self.source.unlink()
+            output = io.StringIO()
+            with redirect_stdout(output):
+                self.assertEqual(storage.cleanup(["--session", self.session, "--preview"]), 0)
+            self.assertIn(self.session, output.getvalue())
+            self.assertIn("preview-only", output.getvalue())
+            self.assertNotIn("Confirmation token", output.getvalue())
+            with self.assertRaisesRegex(history.TransferError, "preview-only"):
+                storage.cleanup(["--session", self.session, "--confirm", "previously-generated-token"])
+            self.assertEqual(self.archive.read_bytes(), before)
+            self.assertFalse(list(root.glob(".cleanup-*")))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -12,11 +12,14 @@ secrets or sensitive plain text. Review what you choose to transfer.
 
 The default state directory on macOS is
 `~/Library/Application Support/codexp`. Linux uses `$XDG_STATE_HOME/codexp`
-for an absolute state directory or defaults to `~/.local/state/codexp`. Set
+for an absolute state directory or defaults to `~/.local/state/codexp`.
+On Windows, the default is `%LOCALAPPDATA%\codexp` on local NTFS. Set
 `CODEXP_HOME` explicitly to reuse another private state location. The bridge
 uses per-profile directories for its filtered SQLite archive, bindings,
 checkpoints and JSON return receipts. It restricts access using local
-filesystem ownership and permissions. Claudexx does not encrypt this data
+filesystem ownership and permissions, including a private Windows access
+list for its managed files. The host applications manage their own transcript
+permissions. Claudexx does not encrypt this data
 itself. The default has no automatic expiry.
 
 Deleting the original Claude JSONL can leave its filtered archive searchable.

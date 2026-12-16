@@ -1,4 +1,4 @@
-"""Local WebSocket transport for the native Codex daemon's Unix endpoint."""
+"""Local WebSocket transport for the native Codex daemon's AF_UNIX endpoint."""
 
 import base64
 import ctypes
@@ -15,6 +15,11 @@ import time
 
 from .history import TransferError
 
+if sys.platform == "win32":
+    from . import windows_peer
+else:
+    windows_peer = None
+
 
 CONTROL_SOCKET = "app-server-control.sock"
 WEBSOCKET_GUID = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
@@ -26,6 +31,14 @@ def daemon_socket(home):
     directory = home / "app-server-control"
     link = directory / CONTROL_SOCKET
     error = "The Codex control socket has an unexpected path, owner, or permissions."
+    if windows_peer:
+        try:
+            with windows_peer.endpoint_guard(link):
+                return link
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError) as exc:
+            raise TransferError(error) from exc
     try:
         parent_info = directory.lstat()
     except FileNotFoundError:
@@ -82,13 +95,20 @@ def peer_uid(connection):
 class UnixWebSocket:
     def __init__(self, path):
         self.lock = threading.Lock()
-        self.socket = socket.socket(socket.AF_UNIX)
+        family = windows_peer.AF_UNIX if windows_peer else socket.AF_UNIX
+        self.socket = socket.socket(family)
         self.stream = None
         try:
             self.socket.settimeout(4)
-            self.socket.connect(os.fspath(path))
-            if peer_uid(self.socket) != os.geteuid():
-                raise OSError("Unexpected Unix peer")
+            if windows_peer:
+                with windows_peer.endpoint_guard(path):
+                    started = windows_peer.time_before_connect()
+                    windows_peer.connect(self.socket, path)
+                    windows_peer.verify_peer(self.socket, started)
+            else:
+                self.socket.connect(os.fspath(path))
+                if peer_uid(self.socket) != os.geteuid():
+                    raise OSError("Unexpected Unix peer")
             self.stream = self.socket.makefile("rb")
             self.handshake()
         except (OSError, ValueError) as exc:
@@ -126,6 +146,8 @@ class UnixWebSocket:
                 or b"sec-websocket-protocol" in headers):
             raise ValueError("Unexpected WebSocket negotiation")
         self.socket.settimeout(None)
+        if windows_peer:
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_SNDTIMEO, 1000)
 
     def write(self, payload, opcode=1):
         size = len(payload)
@@ -146,7 +168,7 @@ class UnixWebSocket:
                 if not select.select([], [self.socket], [], max(0, deadline - time.monotonic()))[1]:
                     raise TimeoutError("Codex daemon write timed out")
                 try:
-                    sent = self.socket.send(frame, socket.MSG_DONTWAIT)
+                    sent = self.socket.send(frame, getattr(socket, "MSG_DONTWAIT", 0))
                 except BlockingIOError:
                     if time.monotonic() >= deadline:
                         raise TimeoutError("Codex daemon write timed out") from None

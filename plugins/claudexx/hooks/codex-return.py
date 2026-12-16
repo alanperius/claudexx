@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 import signal
+import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -17,6 +18,22 @@ def deadline_expired(*_):
     raise HookDeadline()
 
 
+def prepare(event, prompt):
+    from codexp_cli.codex_plugin import hook_result
+
+    copy, show_receipt = CODEX_RETURN_COMMANDS[prompt.strip()]
+    return hook_result(event, copy=copy, show_receipt=show_receipt)
+
+
+def windows_prepare(event):
+    process = subprocess.run([sys.executable, "-I", "-B", str(Path(__file__).resolve()), "--prepare-local"],
+                             input=json.dumps(event), encoding="ascii", capture_output=True, check=True, timeout=20)
+    answer = json.loads(process.stdout)
+    if not isinstance(answer, dict) or answer.get("continue") is not False:
+        raise ValueError("Invalid local hook result")
+    return answer
+
+
 def main():
     try:
         event = json.load(sys.stdin)
@@ -27,19 +44,23 @@ def main():
     prompt = event.get("prompt")
     if not isinstance(prompt, str) or prompt.strip() not in CODEX_RETURN_COMMANDS:
         return
-    signal.signal(signal.SIGALRM, deadline_expired)
-    signal.alarm(20)
+    native_alarm = sys.platform != "win32"
+    if native_alarm:
+        signal.signal(signal.SIGALRM, deadline_expired)
+        signal.alarm(20)
     try:
-        from codexp_cli.codex_plugin import hook_result
-        copy, show_receipt = CODEX_RETURN_COMMANDS[prompt.strip()]
-        result = hook_result(event, copy=copy, show_receipt=show_receipt)
-    except HookDeadline:
+        if native_alarm or sys.argv[1:] == ["--prepare-local"]:
+            result = prepare(event, prompt)
+        else:
+            result = windows_prepare(event)
+    except (HookDeadline, subprocess.TimeoutExpired):
         result = {"continue": False,
                   "systemMessage": "Claudexx — Preparation timed out. The last confirmed state is preserved."}
     except Exception:
         result = {"continue": False, "systemMessage": "Claudexx — The local transfer could not finish."}
     finally:
-        signal.alarm(0)
+        if native_alarm:
+            signal.alarm(0)
     print(json.dumps(result))
 
 
