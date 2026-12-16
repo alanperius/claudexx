@@ -1,6 +1,6 @@
 # Claude Code marketplace
 
-Install Claudexx from its marketplace on `main` for the reviewed version. To test a different Git ref, select it in a disposable profile first. A branch pin affects future updates. If switching an existing catalog to a different branch, review the listed plugins before removing the old catalog and adding the new one. You need Python 3.10+, a supported Claude Code terminal, an isolated profile and Codex CLI.
+Install Claudexx from its marketplace on `main` for the reviewed version. To test a different Git ref, select it in a disposable profile first. A branch pin affects future updates. If switching an existing catalog to a different branch, review the listed plugins before removing the old catalog and adding the new one. Use a maintained Python release that meets the [Python 3.10 minimum](install.md), a supported Claude Code terminal, an isolated profile and Codex CLI.
 
 While in your isolated Claude Code profile, enter:
 

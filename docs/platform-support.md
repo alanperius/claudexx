@@ -29,3 +29,20 @@ because they exercise the macOS clipboard interface.
 Linux native integration runs the official binaries with loopback providers in a Debian container on the Ubuntu runner. WSL2 results come from a separate guest boot on a Windows runner. The Windows native-agent evidence covers disposable standard-user accounts and hosted terminal fixtures. The
 [development validation log](development-validation.md) records provider and
 platform evidence for releases.
+
+
+## Python runtime
+
+The bridge requires Python 3.10 or later. Choose a Python release that still
+receives updates when setting up a new installation. Python 3.10 reached
+end-of-life in October 2026. [Python release status](https://devguide.python.org/versions/).
+
+| Environment | Python versions | Evidence |
+| --- | --- | --- |
+| Ubuntu 24.04 x64 | 3.10.22, 3.11.18, 3.15.3 | Synthetic regression, pseudo-terminal and committed package checks |
+| macOS Apple Silicon | 3.14.6 | Synthetic regression, pseudo-terminal and committed package checks on a physical Mac |
+| Windows Server 2025 x64 and hosted Windows 11 ARM64 | 3.15.3 | Native NTFS and command checks, plus committed package checks |
+
+These runs used the same development runtime for the interpreter comparison.
+The [hosted results](https://github.com/alanperius/claudexx/actions/runs/49716655151)
+record the exact versions and fixtures.
