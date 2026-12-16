@@ -4,7 +4,7 @@ name: Disposable WSL2 capability
 on:
   push:
     branches: [ci/wsl2-capability]
-    paths: [.github/workflows/wsl2-capability.yml, tests/wsl2_native_fixture.sh, tests/wsl2_native_observer.py]
+    paths: [.github/workflows/wsl2-capability.yml, tests/wsl2_native_fixture.sh, tests/wsl2_native_observer.py, tests/wsl2_drvfs_probe.py]
 
 permissions:
   contents: read
@@ -137,6 +137,14 @@ jobs:
             }
             Copy-TrackedHelper 'tests/wsl2_native_fixture.sh' 'fixture.sh'
             Copy-TrackedHelper 'tests/wsl2_native_observer.py' 'observer.py'
+            Copy-TrackedHelper 'tests/wsl2_drvfs_probe.py' 'drvfs-probe.py'
+            $mountFixture = Join-Path $fixture 'mounted-probe'
+            New-Item -ItemType Directory -Path $mountFixture | Out-Null
+            $mountState = Join-Path $mountFixture 'synthetic-state'
+            New-Item -ItemType Directory -Path $mountState | Out-Null
+            [IO.File]::WriteAllText((Join-Path $mountFixture 'fixture-marker'), "claudexx-wsl-disposable`n")
+            $access = [System.Security.AccessControl.AccessControlSections]::Access
+            $initialAcl = (Get-Acl -LiteralPath $mountState).GetSecurityDescriptorSddlForm($access)
             [IO.File]::WriteAllText((Join-Path $payload 'SHA256SUMS'), ($manifest -join "`n") + "`n")
             $guestPath = ((& $wsl --distribution $name --user root --cd / --exec /usr/bin/wslpath -a -u $payload 2>$null) -join "`n").Trim()
             if ($LASTEXITCODE -ne 0 -or $guestPath -notmatch "^/mnt/[a-z]/[^\r\n]+/${name}/payload$") {
@@ -146,6 +154,10 @@ jobs:
             if ($LASTEXITCODE -ne 0) {
               throw "The isolated WSL2 tests failed (exit $LASTEXITCODE)."
             }
+            if ($initialAcl -cne (Get-Acl -LiteralPath $mountState).GetSecurityDescriptorSddlForm($access)) {
+              throw 'The Windows DACL changed during the Linux mode test.'
+            }
+            Write-Output 'The DrvFS fixture reported Linux mode 0700 without changing its Windows DACL.'
           } finally {
             if ($registered) {
               & $wsl --unregister $name *> $null

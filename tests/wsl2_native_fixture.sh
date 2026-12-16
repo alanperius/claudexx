@@ -28,7 +28,7 @@ useradd --uid 1000 --gid 1000 --no-create-home --shell /bin/sh fixture
 stage=$(mktemp -d /var/tmp/claudexx-wsl.XXXXXXXX)
 test "$(findmnt -rn -o FSTYPE --target "$stage")" = ext4
 install -d "$stage/repo" "$stage/previous" "$stage/codex" "$stage/claude" "$stage/wheels" "$stage/home" "$stage/tmp"
-for artifact in SHA256SUMS product.bundle codex.tar.gz claude.bin pyte.whl wcwidth.whl fixture.sh observer.py; do
+for artifact in SHA256SUMS product.bundle codex.tar.gz claude.bin pyte.whl wcwidth.whl fixture.sh observer.py drvfs-probe.py; do
     install -m 0600 "$payload/$artifact" "$stage/$artifact"
 done
 (
@@ -144,3 +144,48 @@ paired_env = {**os.environ, "PYTHONPATH": f"{sys.argv[4]}:{os.environ['PYTHONPAT
 run([sys.argv[2], "--claude", sys.argv[1]], check=True, env=paired_env)
 PYTHON
 ISOLATED
+
+# The paired CLIs never run with a Windows drive mounted. In a separate
+# namespace, expose only the disposable Windows subtree to the mode probe.
+probe_root=${payload%/payload}/mounted-probe
+if ! unshare --mount --propagation private --net --pid --fork --mount-proc \
+    /bin/sh -eu -s -- "$stage" "$probe_root" 2>"$stage/drvfs-probe.log" <<'DRVFS'
+stage=$1
+probe_root=$2
+relative=${probe_root#/mnt/}
+drive=${relative%%/*}
+case "$drive" in
+    [a-z]) ;;
+    *) exit 2 ;;
+esac
+windows_root=/${relative#*/}
+volume=$stage/windows-volume
+visible=$stage/windows-fixture
+mkdir "$volume" "$visible"
+
+# Detach drive mounts inherited from the distribution before mounting the
+# same drive with metadata. Changes affect only this private namespace.
+findmnt --raw --noheadings --output TARGET,FSTYPE | while read -r target type; do
+    case "$type" in
+        9p|drvfs|virtiofs)
+            if findmnt --mountpoint "$target" >/dev/null; then
+                umount --recursive "$target"
+            fi ;;
+    esac
+done
+if findmnt --raw --noheadings --output FSTYPE | grep -Eq '^(9p|drvfs|virtiofs)$'; then
+    echo 'Could not isolate the DrvFS mode probe namespace.' >&2
+    exit 1
+fi
+mount -t drvfs "$(printf '%s' "$drive" | tr '[:lower:]' '[:upper:]'):" "$volume" -o metadata,uid=1000,gid=1000
+mount --bind "$volume$windows_root" "$visible"
+umount "$volume"
+ip link set lo up
+exec setpriv --reuid=1000 --regid=1000 --clear-groups --no-new-privs \
+    env -i PATH=/usr/bin:/bin HOME="$stage/home" PYTHONPATH="$stage/repo/plugins/claudexx" \
+    python3 -B "$stage/drvfs-probe.py" "$visible" "$windows_root"
+DRVFS
+then
+    echo 'The disposable DrvFS mode probe did not complete.' >&2
+    exit 1
+fi
