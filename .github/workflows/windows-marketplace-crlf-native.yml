@@ -40,7 +40,7 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
           architecture: ${{ matrix.architecture }}
-      - name: Verify native marketplace caches from the Windows CRLF environment
+      - name: Verify native marketplace caches from an offline default-main fixture
         shell: pwsh
         env:
           CLAUDEXX_RUNNER_ENVIRONMENT: ${{ runner.environment }}

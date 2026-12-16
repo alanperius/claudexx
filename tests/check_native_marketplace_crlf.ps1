@@ -54,6 +54,7 @@ if ([regex]::Matches($source, [regex]::Escape($pack)).Count -ne 1) {
   throw 'The fixture cleanup guard changed unexpectedly.'
 }
 $source = $source.Replace($pack, $pack + "`n" + '        checkout / "claude" / "plugins" / "marketplaces" / "claudexx-marketplace" / ".git" / "objects" / "pack",')
+$source = $source.Replace($pack, $pack + "`n" + '        root / "market-source.git" / "objects" / "pack",')
 [IO.File]::WriteAllText($launcher, $source)
 
 function Get-VerifiedFile($url, $out, $expected) {
@@ -92,5 +93,5 @@ print(f"Native {architecture} confirmed for Python, Claude Code and Codex CLI.")
 $pe | python -B - $Architecture $codex[0].FullName $claude
 if ($LASTEXITCODE -ne 0) { throw 'The native executable architecture check failed.' }
 $env:PYTHONPATH = 'plugins/claudexx'
-& python -B tests/check_native_marketplace_crlf.py --codex $codex[0].FullName --claude $claude --revision $env:GITHUB_SHA
+& python -B tests/check_native_marketplace_crlf.py --codex $codex[0].FullName --claude $claude --revision $env:GITHUB_SHA --offline-default
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
