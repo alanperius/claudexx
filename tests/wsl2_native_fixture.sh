@@ -27,7 +27,7 @@ useradd --uid 1000 --gid 1000 --no-create-home --shell /bin/sh fixture
 
 stage=$(mktemp -d /var/tmp/claudexx-wsl.XXXXXXXX)
 test "$(findmnt -rn -o FSTYPE --target "$stage")" = ext4
-install -d "$stage/repo" "$stage/codex" "$stage/claude" "$stage/wheels" "$stage/home" "$stage/tmp"
+install -d "$stage/repo" "$stage/previous" "$stage/codex" "$stage/claude" "$stage/wheels" "$stage/home" "$stage/tmp"
 for artifact in SHA256SUMS product.bundle codex.tar.gz claude.bin pyte.whl wcwidth.whl fixture.sh observer.py; do
     install -m 0600 "$payload/$artifact" "$stage/$artifact"
 done
@@ -52,6 +52,15 @@ if [ "$archive_tree" != 152c23cd1f3c3098be19693f7dde5728c33f6bcd ]; then
     exit 1
 fi
 echo "The extracted fixture matches the pinned Git tree and file modes."
+
+# The previous release is pinned to the commit behind the published beta.4 tag.
+previous=370ded00c69735802074090a846a1a800219c2e9
+git -C "$stage/product.git" merge-base --is-ancestor "$previous" "$product"
+test "$(git -C "$stage/product.git" rev-parse --verify "${previous}^{tree}")" = cd284a237fdacee9b870c9030bbf0a8f45eec689
+git -C "$stage/product.git" -c tar.umask=0022 archive --format=tar --output="$stage/previous.tar" "$previous" plugins/claudexx
+tar --extract --same-permissions --file "$stage/previous.tar" --directory "$stage/previous"
+test -x "$stage/previous/plugins/claudexx/bin/codexp"
+
 tar --extract --gzip --file "$stage/codex.tar.gz" --directory "$stage/codex"
 install -m 0755 "$stage/claude.bin" "$stage/claude/claude"
 install -m 0644 "$stage/pyte.whl" "$stage/wcwidth.whl" "$stage/wheels/"
@@ -88,12 +97,14 @@ exec setpriv --reuid=1000 --regid=1000 --clear-groups --no-new-privs \
     XDG_CONFIG_HOME="$stage/home/.config" XDG_STATE_HOME="$stage/home/.local/state" \
     GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=file \
     PYTHONPATH="plugins/claudexx:tests:.:$stage/wheels/pyte.whl:$stage/wheels/wcwidth.whl" \
-    python3 -B - "$stage/claude/claude" "$stage/observer.py" <<'PYTHON'
+    python3 -B - "$stage/claude/claude" "$stage/observer.py" "$stage/previous/plugins/claudexx" <<'PYTHON'
 from pathlib import Path
+import json
 import os
 import socket
 import subprocess
 import sys
+import tempfile
 
 assert os.geteuid() == os.getegid() == 1000 and not os.getgroups()
 assert [name for _, name in socket.if_nameindex()] == ["lo"]
@@ -106,7 +117,21 @@ with socket.socket() as probe:
 mount_types = {line.split(" - ", 1)[1].split()[0] for line in Path("/proc/self/mountinfo").read_text().splitlines()}
 assert not mount_types.intersection({"9p", "drvfs", "virtiofs"})
 print("WSL2 fixture verified an unprivileged user, loopback isolation and no Windows drive mounts.", flush=True)
-for arguments in (["tests/run_regression.py"], [sys.argv[2], "--claude", sys.argv[1]]):
-    subprocess.run([sys.executable, "-B", *arguments], stdin=subprocess.DEVNULL, close_fds=True, check=True)
+def run(arguments, **output):
+    return subprocess.run([sys.executable, "-B", *arguments], stdin=subprocess.DEVNULL, close_fds=True, **output)
+
+run(["tests/run_regression.py"], check=True)
+with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
+    result = run(["tests/native_codex_plugin.py", "--beta4", sys.argv[3]], stdout=stdout, stderr=stderr)
+    if result.returncode != 0:
+        raise RuntimeError(f"The isolated WSL2 rollback fixture failed (exit {result.returncode}).")
+    stdout.seek(0)
+    summary = json.loads(stdout.read(4096))
+    assert stdout.read(1) == b""
+    assert summary["older_plugin_roundtrip_and_reinstall"] is True
+    assert summary["native_codex"] is True and summary["same_thread_increment"] is True
+    assert summary["return_through_claude_hooks"] == "simulated"
+print("WSL2 beta.4 rollback and reinstall passed with native Codex and simulated Claude hooks.", flush=True)
+run([sys.argv[2], "--claude", sys.argv[1]], check=True)
 PYTHON
 ISOLATED
