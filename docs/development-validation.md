@@ -122,6 +122,30 @@ the beta.4 rollback and reinstall fixture with native Codex and simulated
 Claude hooks, preserving the linked thread and private archive.
 [Native macOS retest](https://github.com/alanperius/claudexx/actions/runs/49733221667)
 
+The candidate containing the malformed receipt handling rebuilt the same
+32-file ZIP on hosted Windows Server 2025 x64, Windows 11 ARM64, macOS 26
+Apple Silicon, macOS 15 Intel, Ubuntu 22.04 x64 and Ubuntu 24.04 ARM64.
+Each ran ten paired cycles with the official CLIs and simulated providers.
+Windows used the foreground App Server and verified closed-tab resume, retry
+and reinstall. macOS and Ubuntu used ordinary resume through managed Codex.
+[Windows](https://github.com/alanperius/claudexx/actions/runs/49740300903) ·
+[macOS](https://github.com/alanperius/claudexx/actions/runs/49740304350) ·
+[Ubuntu](https://github.com/alanperius/claudexx/actions/runs/49740512706)
+
+Two hosted WSL2 runs on the same package passed ten managed guest ext4 cycles
+and two with a Windows-mounted linked worktree. The ext4 runs verified one
+copy of each fresh marker in the expected loopback model request and a visible
+response. The second run used the default hook launcher and collected the
+additional diagnostic counts after the prompt. Earlier, another run recorded
+a matching pending receipt but did not find the expected marker in the
+request's tagged evidence on the fifth PUSH. The checkpoint stayed pending;
+the later passes leave that earlier omission unexplained. These tests use
+simulated providers. The native Windows 11 Desktop x64 fixture still requires
+an execution on that platform.
+[WSL2 failure](https://github.com/alanperius/claudexx/actions/runs/49741888380) ·
+[WSL2 first pass](https://github.com/alanperius/claudexx/actions/runs/49743418234) ·
+[WSL2 default-launcher control](https://github.com/alanperius/claudexx/actions/runs/49744087288)
+
 On physical Apple Silicon, the published beta.4 launcher and the candidate
 launcher alternated on the same linked return history with synthetic hook
 input. A late acknowledgement of the old receipt advanced its checkpoint and
