@@ -118,13 +118,14 @@ class ClaudeDraftProbe(unittest.TestCase):
             package = root / "codexp_cli"
             package.mkdir()
             (package / "history.py").write_text(f"def step():\n    raise PermissionError({private!r})\n", encoding="utf-8")
+            (package / "delivery.py").write_text("from .history import step\n\ndef transfer():\n    step()\n", encoding="utf-8")
             scripts = root / "bin"
             scripts.mkdir()
             launcher = scripts / "codexp.py"
             launcher.write_text(
                 "import sys\nfrom pathlib import Path\n"
                 "sys.path.insert(0, str(Path(__file__).resolve().parents[1]))\n"
-                "from codexp_cli.history import step\ntry:\n    step()\nexcept PermissionError:\n    sys.exit(1)\n",
+                "from codexp_cli.delivery import transfer\ntry:\n    transfer()\nexcept PermissionError:\n    sys.exit(1)\n",
                 encoding="utf-8")
             test_trace = Path(__file__).with_name("windows_backend_trace.py")
             result = subprocess.run([sys.executable, "-I", "-B", str(test_trace), str(launcher)],

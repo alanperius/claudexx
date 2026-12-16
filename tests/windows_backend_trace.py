@@ -7,7 +7,8 @@ import runpy
 import sys
 
 
-MODULES = ("codexp", "history", "platform_paths", "storage", "transport", "windows_files", "windows_peer")
+MODULES = ("bridge", "codexp", "delivery", "history", "platform_paths", "retrieval", "runtime",
+           "selection", "storage", "transport", "windows_files", "windows_peer")
 ERRORS = ("TransferError", "OSError", "PermissionError", "FileNotFoundError", "TimeoutError",
           "ValueError", "IntegrityError", "OperationalError")
 SITE_PREFIX = "FIXTURE_EXCEPTION_SITE "
@@ -36,7 +37,9 @@ def run(launcher):
         if event == "call":
             frame.f_trace_lines = False
         if event == "exception" and details[0].__name__ in ERRORS:
-            sites.append(f"{module}:{frame.f_lineno}:{details[0].__name__}")
+            error = details[1]
+            if not any(previous is error for previous, _ in sites):
+                sites.append((error, f"{module}:{frame.f_lineno}:{details[0].__name__}"))
         return trace
 
     sys.argv[:] = [str(launcher), "_mod-command"]
@@ -45,7 +48,7 @@ def run(launcher):
         runpy.run_path(str(launcher), run_name="__main__")
     finally:
         sys.settrace(None)
-        for site in sites:
+        for _, site in sites:
             print(SITE_PREFIX + site, file=sys.stderr)
 
 
