@@ -95,6 +95,8 @@ SHORT_RESUME_HINTS = {
     "no conversation found": "missing-thread",
     "cannot resume": "resume-error",
     "failed to connect": "connection-error",
+    "fixture native runner verified the test response": "fixture-history",
+    "openai codex": "codex-header",
     "permission denied": "permission",
     "os error 5": "access-denied",
 }
@@ -432,8 +434,11 @@ def verify_short_resume(codex, workspace, env, server, openai, binding, command,
         raise AssertionError("Unexpected fixture thread before testing the short resume command.")
     original = binding.read_bytes()
     marker = f"synthetic-short-resume-{uuid4().hex}"
-    progress("Opening the short Codex resume command with automatic server selection")
-    with WindowsTerminal([str(codex), *command.decode("ascii").split()[1:]], workspace, env) as terminal:
+    progress("Opening the short Codex resume command with automatic server selection in inline mode")
+    # Keep presentation identical to the validated explicit-remote test. The
+    # resume probe changes only how the CLI discovers its App Server.
+    with WindowsTerminal([str(codex), *command.decode("ascii").split()[1:], "--no-alt-screen"],
+                         workspace, env) as terminal:
         try:
             terminal.wait(b"state=idle:app=codex")
         except AssertionError:
@@ -443,7 +448,8 @@ def verify_short_resume(codex, workspace, env, server, openai, binding, command,
                 hints = sorted({label for text, label in SHORT_RESUME_HINTS.items()
                                 if text in display or text.encode() in raw})
                 progress(f"Short resume startup: closed={terminal.terminal.closed}, "
-                         f"output={bool(raw)}, hints={','.join(hints) or 'none'}.")
+                         f"visible_text={any(char.isalnum() for char in display)}, "
+                         f"hints={','.join(hints) or 'none'}.")
             raise
         progress("The short resume opened an idle Codex terminal.")
         before = len(openai.received)
