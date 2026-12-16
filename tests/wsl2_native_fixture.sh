@@ -39,8 +39,8 @@ git init --bare --quiet "$stage/product.git"
 git -C "$stage/product.git" -c protocol.file.allow=always fetch --quiet --no-tags "$stage/product.bundle" "$fixture_ref"
 product=$(git -C "$stage/product.git" rev-parse --verify FETCH_HEAD)
 product_tree=$(git -C "$stage/product.git" rev-parse --verify 'FETCH_HEAD^{tree}')
-test "$product" = 13405c5b62c37b4858ad9c0b85077da2f08b589b
-test "$product_tree" = 522065dc55abb3285d77008a8cbc9775f4bf0856
+test "$product" = 74af40b1853d2705e84ce8299e4664a2924b96de
+test "$product_tree" = c6c9982490ff3342dd205ede1adfa24f255ee07d
 git -C "$stage/product.git" -c tar.umask=0022 archive --format=tar --output="$stage/product.tar" "$product"
 tar --extract --same-permissions --file "$stage/product.tar" --directory "$stage/repo"
 git init --bare --quiet "$stage/tree-check.git"
@@ -110,6 +110,7 @@ from hashlib import sha256
 from pathlib import Path
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -132,17 +133,18 @@ def run(arguments, **output):
 stage = Path(sys.argv[5])
 archive = stage / "integrated.zip"
 run(["tools/build_plugin.py", str(archive)], check=True)
-assert sha256(archive.read_bytes()).hexdigest() == "fac19d52ba584ab5f20ce341f6845b065ea3c9f56c8457b404c242c2ab654214"
+assert sha256(archive.read_bytes()).hexdigest() == "9979617e44641f631a0b849646edfbba89195905a309d517b822d442dc80459d"
 print("The WSL2 guest rebuilt the exact integrated ZIP.", flush=True)
 
-with tempfile.TemporaryDirectory(prefix="cx-mgr.", dir=stage) as temporary:
-    root = Path(temporary)
-    for name in ("home", "codex", "workspace", "tmp"):
-        (root / name).mkdir(mode=0o700)
-    managed_env = {**os.environ, "HOME": str(root / "home"), "CODEX_HOME": str(root / "codex"),
-                   "TMPDIR": str(root / "tmp"), "XDG_CONFIG_HOME": str(root / "home/.config"),
-                   "XDG_STATE_HOME": str(root / "home/.local/state")}
-    run([str(stage / "managed.py"), str(root)], check=True, env=managed_env)
+root = Path(tempfile.mkdtemp(prefix="cx-mgr.", dir=stage))
+for name in ("home", "codex", "workspace", "tmp"):
+    (root / name).mkdir(mode=0o700)
+managed_env = {**os.environ, "HOME": str(root / "home"), "CODEX_HOME": str(root / "codex"),
+               "TMPDIR": str(root / "tmp"), "XDG_CONFIG_HOME": str(root / "home/.config"),
+               "XDG_STATE_HOME": str(root / "home/.local/state")}
+run([str(stage / "managed.py"), str(root)], check=True, env=managed_env)
+# If the daemon did not confirm shutdown, leave the fixture for WSL teardown.
+shutil.rmtree(root)
 
 run(["tests/run_regression.py"], check=True)
 with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:

@@ -98,9 +98,9 @@ jobs:
               Invoke-WebRequest -TimeoutSec 120 -Uri $uri -OutFile (Join-Path $payload $file)
               Confirm-Artifact $file $digest
             }
-            $product = '13405c5b62c37b4858ad9c0b85077da2f08b589b'
+            $product = '74af40b1853d2705e84ce8299e4664a2924b96de'
             $tree = & git rev-parse "$product^{tree}"
-            if ($LASTEXITCODE -ne 0 -or $tree -cne '522065dc55abb3285d77008a8cbc9775f4bf0856') {
+            if ($LASTEXITCODE -ne 0 -or $tree -cne 'c6c9982490ff3342dd205ede1adfa24f255ee07d') {
               throw 'The requested product tree does not match the pinned integrated candidate.'
             }
             # Preserve the product as Git objects across the Windows-to-Linux
