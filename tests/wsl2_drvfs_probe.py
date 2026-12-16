@@ -1,5 +1,6 @@
-"""WSL2 DrvFS permissions probe for a single dedicated synthetic mount."""
+"""Verify Linux mount identity and permissions on a dedicated WSL2 fixture."""
 
+import errno
 import os
 from pathlib import Path
 import re
@@ -40,6 +41,73 @@ def require_fixture_mount(mountpoint, expected_root):
             raise RuntimeError("The synthetic Windows fixture marker does not match.")
 
 
+def descriptor_mount(fdinfo, mountinfo):
+    ids = [line.partition(":")[2].strip() for line in fdinfo.splitlines() if line.startswith("mnt_id:")]
+    if len(ids) != 1 or not ids[0].isascii() or not ids[0].isdigit():
+        raise ValueError("The open file did not have one valid mount ID.")
+    matches = [line.partition(" - ") for line in mountinfo.splitlines() if line.split(" ", 1)[0] == ids[0]]
+    if len(matches) != 1:
+        raise ValueError("The open file did not have one mount record.")
+    _, separator, details = matches[0]
+    fields = details.split()
+    if not separator or len(fields) != 3:
+        raise ValueError("The open file's mount record has an unexpected format.")
+    return tuple(fields)
+
+
+def existing_directory_mount(path):
+    # O_PATH inspects a directory without obtaining write access or reading it.
+    # A missing state directory uses the mount of the ancestor we actually opened.
+    if not path.is_absolute() or ".." in path.parts:
+        raise ValueError("The fixture requires an absolute path without parent traversal.")
+    flags = os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    descriptor = os.open(path.anchor, flags)
+    try:
+        for part in path.parts[1:]:
+            try:
+                child = os.open(part, flags, dir_fd=descriptor)
+            except FileNotFoundError:
+                break
+            os.close(descriptor)
+            descriptor = child
+        proc = Path("/proc/self")
+        info = (proc / "fdinfo" / str(descriptor)).read_text()
+        mounts = (proc / "mountinfo").read_text(errors="surrogateescape")
+        return descriptor_mount(info, mounts)
+    finally:
+        os.close(descriptor)
+
+
+def verify_descriptor_boundary(fixture, state):
+    guest = Path.home()
+    guest_mount = existing_directory_mount(guest)
+    target_mount = existing_directory_mount(state)
+    if guest_mount[0] != "ext4" or target_mount[0] not in {"9p", "drvfs"}:
+        raise ValueError("Did not observe ext4 guest storage and a Windows-backed state candidate.")
+    missing = "synthetic-not-created"
+    for directory, expected in ((guest, guest_mount), (fixture, target_mount)):
+        if (directory / missing).exists() or existing_directory_mount(directory / missing / "child") != expected:
+            raise ValueError("Could not qualify the existing ancestor of a missing directory.")
+    alias = guest / "synthetic-mount-alias"
+    alias.symlink_to(fixture, target_is_directory=True)
+    try:
+        try:
+            existing_directory_mount(alias / "synthetic-state")
+        except OSError as exc:
+            if exc.errno not in {errno.ENOTDIR, errno.ELOOP}:
+                raise
+        else:
+            raise ValueError("The no-follow mount probe accepted a symlink.")
+    finally:
+        alias.unlink()
+    filesystem, source, options = target_mount
+    mount_tag = bool(re.search(r"(?:^|[,;])aname=drvfs(?:$|[,;])", options))
+    drive_source = bool(re.match(r"^[A-Za-z]:[\\/]", source))
+    print("Descriptor mount IDs distinguished WSL2 ext4 and DrvFS, including missing targets; symlinks were refused.")
+    # Report only fixed categories, never the source, root, path or mount options.
+    print(f"Windows-backed fixture class: {filesystem}, DrvFS tag: {mount_tag}, drive source: {drive_source}.")
+
+
 def main():
     mountpoint, expected_root = sys.argv[1:]
     fixture = Path(mountpoint)
@@ -55,6 +123,7 @@ def main():
             raise RuntimeError("DrvFS did not report the expected Linux metadata mode.")
     finally:
         os.close(fd)
+    verify_descriptor_boundary(fixture, state)
     if private_dir(state) != state:
         raise RuntimeError("The product did not accept the synthetic directory.")
     print("The unchanged POSIX private-directory check accepted the DrvFS fixture's Linux mode.")
