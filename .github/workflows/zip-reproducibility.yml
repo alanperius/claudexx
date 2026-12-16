@@ -34,6 +34,10 @@ jobs:
             version: '3.12'
             arch: x64
             machine: x86_64
+          - runner: macos-26
+            version: '3.12'
+            arch: arm64
+            machine: arm64
           - runner: windows-2025
             version: '3.12'
             arch: x64
@@ -51,7 +55,7 @@ jobs:
         with:
           python-version: ${{ matrix.version }}
           architecture: ${{ matrix.arch }}
-      - name: Record both ZIP encodings and verify their member inventories
+      - name: Verify exact release bytes from a Git export and a normal checkout
         shell: bash
         env:
           FIXTURE_RUNNER: ${{ runner.environment }}

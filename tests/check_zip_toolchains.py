@@ -14,10 +14,9 @@ import zipfile
 import zlib
 
 
-CANDIDATES = {
-    'draft_beta6': ('339056d95409b9cc5b45125be5dcf6890c9bc865', '9717e47c49738ba2f5e047b989e1f528b725057b'),
-    'phase4_lab': ('67525f8c2a8adc7484543434946884ea34e5d9eb', '4cf470a43e64b3d4579215cfeb4f9e9b39d3da2a'),
-}
+COMMIT = "dd83beb791282a501a185f4fb1289e848a9722f4"
+TREE = "48a948b63b88ae343be03c813f914c511415bb0c"
+CANONICAL = "9979617e44641f631a0b849646edfbba89195905a309d517b822d442dc80459d"
 INCLUDE = ('tools/build_plugin.py', 'tools/check_distribution.py', 'LICENSE', '.agents', '.claude-plugin', 'plugins/claudexx')
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -75,11 +74,11 @@ def store_uncompressed(source, destination):
             stored.writestr(member, original.read(info), compress_type=zipfile.ZIP_STORED)
 
 
-def measure(name, commit, tree, root):
-    subset = root / name
-    export(commit, tree, subset)
-    built = root / (name + '.zip')
-    alternative = root / (name + '.stored.zip')
+def measure(root):
+    subset = root / 'integrated'
+    export(COMMIT, TREE, subset)
+    built = root / 'integrated.zip'
+    alternative = root / 'integrated.stored.zip'
     subprocess.run([sys.executable, '-I', '-B', str(subset / 'tools/build_plugin.py'), str(built)],
                    cwd=subset, stdin=subprocess.DEVNULL, check=True)
     subprocess.run([sys.executable, '-B', 'tools/check_distribution.py'], cwd=subset,
@@ -89,13 +88,58 @@ def measure(name, commit, tree, root):
     store_uncompressed(built, alternative)
     manifest = archive_manifest(built)
     assert archive_manifest(alternative) == manifest
-    print(json.dumps({'candidate': name, 'commit': commit, 'tree': tree, 'platform': sys.platform,
+    digest = hashlib.sha256(built.read_bytes()).hexdigest()
+    print(json.dumps({'candidate': 'integrated', 'commit': COMMIT, 'tree': TREE, 'platform': sys.platform,
                       'architecture': platform.machine().lower(), 'python': platform.python_version(),
                       'zlib': zlib.ZLIB_RUNTIME_VERSION, 'members': len(manifest),
                       'manifest_sha256': hashlib.sha256(json.dumps(manifest, separators=(',', ':')).encode()).hexdigest(),
-                      'deflated_sha256': hashlib.sha256(built.read_bytes()).hexdigest(), 'deflated_bytes': built.stat().st_size,
+                      'deflated_sha256': digest, 'deflated_bytes': built.stat().st_size,
                       'stored_sha256': hashlib.sha256(alternative.read_bytes()).hexdigest(),
                       'stored_bytes': alternative.stat().st_size}), flush=True)
+
+
+    assert digest == CANONICAL, 'The release ZIP differs from the canonical build.'
+    return built
+
+
+def verify_checkout(root, built):
+    fixture_home = root / "git-home"
+    fixture_home.mkdir()
+    env = {"HOME": str(fixture_home), "USERPROFILE": str(fixture_home), "PATH": os.environ["PATH"],
+           "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0",
+           "GIT_ALLOW_PROTOCOL": "file", "PYTHONNOUSERSITE": "1",
+           **({"SystemRoot": os.environ["SystemRoot"]} if sys.platform == "win32" else {})}
+
+    def run(arguments, *, cwd=ROOT, **kwargs):
+        return subprocess.run(arguments, cwd=cwd, env=env, stdin=subprocess.DEVNULL, timeout=30, **kwargs)
+
+    origin = root / "default.git"
+    checkout = root / "normal-checkout"
+    run(["git", "init", "--bare", "--quiet", "--initial-branch=main", origin], check=True)
+    run(["git", "-C", origin, "fetch", "--quiet", "--no-tags", ROOT, f"{COMMIT}:refs/heads/main"], check=True)
+    run(["git", "clone", "--no-local", "--quiet", "--config", "core.autocrlf=true", origin, checkout], check=True)
+    installed = run(["git", "rev-parse", "HEAD"], cwd=checkout, capture_output=True, check=True).stdout
+    assert installed.strip().decode("ascii") == COMMIT
+    original_readme = git("show", f"{COMMIT}:README.md")
+    assert b"\n" in original_readme and b"\r\n" not in original_readme
+    assert (checkout / "README.md").read_bytes() == original_readme.replace(b"\n", b"\r\n"), (
+        "The separate README control did not apply autocrlf."
+    )
+    sums = root / "SHA256SUMS"
+    sums.write_bytes(f"{CANONICAL}  {built.name}\n".encode("ascii"))
+    verify = [sys.executable, "-B", "tools/check_distribution.py", "--commit", COMMIT,
+              "--release-tag", "v0.3.0-beta.6", "--archive", built, "--sha256sums", sums]
+    run(verify, cwd=checkout, check=True)
+    version = checkout / "plugins/claudexx/codexp_cli/VERSION"
+    original = version.read_bytes()
+    assert original.endswith(b"\n") and b"\r\n" not in original
+    try:
+        version.write_bytes(original.replace(b"\n", b"\r\n"))
+        rejected = run(verify, cwd=checkout, capture_output=True)
+        assert rejected.returncode == 1 and b"Distribution checkout differs from the committed file" in rejected.stderr
+    finally:
+        version.write_bytes(original)
+    print("Default-branch CRLF checkout matched the pinned ZIP and a forced conversion was rejected.", flush=True)
 
 
 def main(expected):
@@ -103,8 +147,8 @@ def main(expected):
     assert observed == expected, f'Unexpected architecture: {observed}'
     with tempfile.TemporaryDirectory(prefix='cx-package-toolchains-') as name:
         root = Path(name).resolve(strict=True)
-        for candidate, (commit, tree) in CANDIDATES.items():
-            measure(candidate, commit, tree, root)
+        built = measure(root)
+        verify_checkout(root, built)
 
 
 if __name__ == '__main__':
