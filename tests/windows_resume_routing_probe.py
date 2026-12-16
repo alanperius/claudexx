@@ -16,6 +16,7 @@ from windows_native_roundtrip import run_launcher_probe
 OUTCOMES = {
     "background server has incompatible feature settings": "feature-recovery",
     "cannot use the background server": "daemon-recovery",
+    "1 hook is new or changed": "hook-trust",
     "the requested app-server socket is not available": "missing-socket",
     "failed to connect to remote app server": "connection-failed",
 }
@@ -88,6 +89,13 @@ def compare_resume_paths(codex, workspace, env, server, prepared, openai, anthro
     home = Path(env["CODEX_HOME"]).resolve(strict=True)
     config = home / "config.toml"
     daemon_settings = home / "app-server-daemon/settings.json"
+    # This measures startup routing only. Remove the plugin from the isolated
+    # Codex catalog instead of approving its hooks to advance the console.
+    # Preparation already ran through the exact installed Claude package.
+    status, _, _ = run_launcher_probe([codex, "plugin", "remove", "claudexx@claudexx-local"], workspace, env, b"")
+    if status:
+        raise AssertionError("Could not remove the isolated routing fixture plugin.")
+    progress("Removed the disposable Codex plugin before observing route selection; hook trust was not changed.")
     initial = config.read_bytes(), daemon_settings.read_bytes()
 
     def loaded(thread):
@@ -112,4 +120,4 @@ def compare_resume_paths(codex, workspace, env, server, prepared, openai, anthro
     assert initial == (config.read_bytes(), daemon_settings.read_bytes())
     assert not openai.received and not anthropic.captured
     return {"routes": outcomes, "missing_socket": absent, "persistent_settings_preserved": True,
-            "model_requests": 0, "terminal_input_sent": 0}
+            "routing_probe_without_installed_codex_plugin": True, "model_requests": 0, "terminal_input_sent": 0}
