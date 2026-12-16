@@ -190,8 +190,26 @@ exec setpriv --reuid=1000 --regid=1000 --clear-groups --no-new-privs \
     XDG_CONFIG_HOME="$stage/home/.config" XDG_STATE_HOME="$stage/home/.local/state" \
     GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=file \
     PYTHONPATH="$stage/pair-fixture/tests:plugins/claudexx:$stage/wheels/pyte.whl:$stage/wheels/wcwidth.whl" \
-    python3 -B "$stage/observer.py" --claude "$stage/claude/claude" --rounds 2 \
-        --drvfs-workspace "$visible/workspace with spaces" "$windows_root"
+    /bin/sh -eu -s -- "$stage" "$visible" "$windows_root" <<'WORKTREE'
+stage=$1
+visible=$2
+windows_root=$3
+repository=$visible/canonical-repository
+workspace="$visible/workspace with spaces"
+git init --quiet --initial-branch=main "$repository"
+printf 'Only synthetic Git worktree data.\n' > "$repository/synthetic.txt"
+git -C "$repository" add -- synthetic.txt
+git -C "$repository" -c user.name='Claudexx Fixture' -c user.email='fixture@example.invalid' \
+    commit --quiet -m 'Add the synthetic workspace fixture'
+git -C "$repository" worktree add --quiet -b fixture-linked "$workspace"
+test "$(git -C "$workspace" rev-parse --show-toplevel)" = "$workspace"
+test "$(git -C "$workspace" rev-parse --path-format=absolute --git-common-dir)" = "$repository/.git"
+test -f "$workspace/.git"
+test "$(git -C "$workspace" branch --show-current)" = fixture-linked
+printf '%s\n' 'The project is a linked Git worktree on the dedicated Windows-backed mount.'
+exec python3 -B "$stage/observer.py" --claude "$stage/claude/claude" --rounds 2 \
+    --drvfs-workspace "$workspace" "$windows_root"
+WORKTREE
 DRVFS
 then
     echo 'The isolated DrvFS workspace verification did not complete.' >&2
