@@ -7,7 +7,7 @@ import sys
 import time
 from uuid import uuid4
 
-from codexp_cli import history
+from codexp_cli import history, transport
 from native_console_fixture import fixture_transcript
 from windows_native_console import WindowsTerminal
 from windows_native_roundtrip import run_launcher_probe
@@ -18,6 +18,11 @@ OUTCOMES = {
     "cannot use the background server": "daemon-recovery",
     "the requested app-server socket is not available": "missing-socket",
     "failed to connect to remote app server": "connection-failed",
+}
+MODES = {
+    "ordinary": (),
+    "invocation-feature-override": ("-c", "features.daemon_auto_start=false"),
+    "explicit-local": ("--remote", "unix://"),
 }
 
 
@@ -45,23 +50,19 @@ def observe(codex, workspace, env, thread, options, loaded):
         terminal.terminal.close()
 
 
-def compare_resume_paths(codex, workspace, env, server, claude_cache, openai, anthropic, progress):
+def prepare_resume_paths(workspace, env, claude_cache, openai, anthropic):
     root = Path(env["CLAUDEXX_HOSTED_FIXTURE_ROOT"]).resolve(strict=True)
     home = Path(env["CODEX_HOME"]).resolve(strict=True)
     if home != root / "codex" or not workspace.resolve(strict=True).is_relative_to(root):
         raise AssertionError("The Windows probe needs its assigned disposable profile.")
-    count = len(openai.received), len(anthropic.captured)
-    config = home / "config.toml"
-    daemon_settings = home / "app-server-daemon/settings.json"
-    initial = config.read_bytes(), daemon_settings.read_bytes()
     launcher = claude_cache / "bin/codexp.py"
     if not launcher.resolve(strict=True).is_relative_to(root):
         raise AssertionError("The launcher must belong to the isolated package cache.")
-
-    def loaded(thread):
-        return thread in server.request("thread/loaded/list", {}, timeout=3)["data"]
-
-    def prepare():
+    prepared = {}
+    for label in (*MODES, "missing-socket"):
+        # Prepare via owned stdio before the foreground server exists. Its
+        # loaded-thread list will then witness attachment independently.
+        assert transport.daemon_socket(home) is None
         area = root / ("resume-" + uuid4().hex[:8])
         profile = area / "claude"
         profile.mkdir(parents=True)
@@ -77,21 +78,24 @@ def compare_resume_paths(codex, workspace, env, server, claude_cache, openai, an
         assert thread != sid
         binding, = bridge.rglob("binding.json")
         assert json.loads(binding.read_bytes())["thread_id"] == thread
-        until = time.monotonic() + 16
-        while loaded(thread):
-            if time.monotonic() >= until:
-                raise AssertionError("The thread stayed loaded after preparation disconnected.")
-            time.sleep(0.2)
-        return thread, binding
+        prepared[label] = thread, binding
+    assert not openai.received and not anthropic.captured
+    return prepared
 
-    modes = {
-        "ordinary": (),
-        "invocation-feature-override": ("-c", "features.daemon_auto_start=false"),
-        "explicit-local": ("--remote", "unix://"),
-    }
+
+def compare_resume_paths(codex, workspace, env, server, prepared, openai, anthropic, progress):
+    root = Path(env["CLAUDEXX_HOSTED_FIXTURE_ROOT"]).resolve(strict=True)
+    home = Path(env["CODEX_HOME"]).resolve(strict=True)
+    config = home / "config.toml"
+    daemon_settings = home / "app-server-daemon/settings.json"
+    initial = config.read_bytes(), daemon_settings.read_bytes()
+
+    def loaded(thread):
+        return thread in server.request("thread/loaded/list", {}, timeout=3)["data"]
+
     outcomes = {}
-    for label, flags in modes.items():
-        thread, binding = prepare()
+    for label, flags in MODES.items():
+        thread, binding = prepared[label]
         before = binding.read_bytes()
         outcomes[label] = observe(codex, workspace, env, thread, flags, loaded)
         progress(f"Native route {label}: {outcomes[label]}.")
@@ -100,12 +104,12 @@ def compare_resume_paths(codex, workspace, env, server, claude_cache, openai, an
     absent_home = root / "absent-codex"
     absent_home.mkdir()
     shutil.copyfile(config, absent_home / "config.toml")
-    thread, _ = prepare()
-    absent = observe(codex, workspace, {**env, "CODEX_HOME": str(absent_home)}, thread, modes["explicit-local"], loaded)
+    thread, _ = prepared["missing-socket"]
+    absent = observe(codex, workspace, {**env, "CODEX_HOME": str(absent_home)}, thread, MODES["explicit-local"], loaded)
     progress(f"Explicit route with no socket: {absent}.")
     assert absent == "missing-socket"
     assert outcomes["explicit-local"] == "verified-foreground"
     assert initial == (config.read_bytes(), daemon_settings.read_bytes())
-    assert count == (len(openai.received), len(anthropic.captured)) == (0, 0)
+    assert not openai.received and not anthropic.captured
     return {"routes": outcomes, "missing_socket": absent, "persistent_settings_preserved": True,
             "model_requests": 0, "terminal_input_sent": 0}

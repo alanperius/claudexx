@@ -92,11 +92,12 @@ Replace-FixtureValue 'tests/windows_native_preflight.py' 'codex_version, claude_
 Replace-FixtureValue 'tests/windows_temporary_account.py' '"RUNNER_ARCH": "ARM64"' `
   '"RUNNER_ARCH": os.environ["CLAUDEXX_PINNED_NATIVE_ARCH"]'
 
-$roundTripStart = '            if rounds:'
+$roundTripStart = '        with foreground_app_server(codex_binary, workspace, env, codex_root) as server:'
 $routeProbe = @'
-            from windows_resume_routing_probe import compare_resume_paths
-            return compare_resume_paths(codex_binary, workspace, env, server, claude_cache, openai, anthropic, progress)
-            if rounds:
+        from windows_resume_routing_probe import compare_resume_paths, prepare_resume_paths
+        prepared = prepare_resume_paths(workspace, env, claude_cache, openai, anthropic)
+        with foreground_app_server(codex_binary, workspace, env, codex_root) as server:
+            return compare_resume_paths(codex_binary, workspace, env, server, prepared, openai, anthropic, progress)
 '@
 Replace-FixtureValue 'tests/windows_native_preflight.py' $roundTripStart $routeProbe
 
