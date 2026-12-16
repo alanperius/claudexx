@@ -39,8 +39,8 @@ git init --bare --quiet "$stage/product.git"
 git -C "$stage/product.git" -c protocol.file.allow=always fetch --quiet --no-tags "$stage/product.bundle" "$fixture_ref"
 product=$(git -C "$stage/product.git" rev-parse --verify FETCH_HEAD)
 product_tree=$(git -C "$stage/product.git" rev-parse --verify 'FETCH_HEAD^{tree}')
-test "$product" = 18f5ec9c179a701b1646f33c9d0c5fe0cbe28694
-test "$product_tree" = a9a6e8d85ee4249a9356f418bd4c97d3cabd8e4e
+test "$product" = 339056d95409b9cc5b45125be5dcf6890c9bc865
+test "$product_tree" = 9717e47c49738ba2f5e047b989e1f528b725057b
 git -C "$stage/product.git" -c tar.umask=0022 archive --format=tar --output="$stage/product.tar" "$product"
 tar --extract --same-permissions --file "$stage/product.tar" --directory "$stage/repo"
 git init --bare --quiet "$stage/tree-check.git"
