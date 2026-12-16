@@ -5,10 +5,10 @@ import hashlib
 from itertools import chain, islice
 import json
 import re
-import shlex
 import uuid
 
 from . import delivery, history as h
+from .platform_paths import launcher_command, shell_command
 
 from .provenance import RETURN_MARKER, RETURN_OUTPUT, RETURN_REVIEW, is_bridge_text, is_lookup_command
 
@@ -72,7 +72,7 @@ def native_turns(server, thread_id, anchor=None, *, omit_turn=None):
                 continue
             if turn.get("status") not in {"completed", "interrupted", "failed"}:
                 raise h.TransferError("Wait until the current Codex turn has stopped.")
-            if not isinstance(turn.get("items"), list):
+            if turn.get("itemsView", "full") != "full" or not isinstance(turn.get("items"), list):
                 raise h.TransferError("This App Server did not provide full turn items.")
             yield turn
             if turn_id == anchor:
@@ -291,9 +291,16 @@ def publish_return(directory, path, state, previous, *, compact=False):
                 continue
             archived = archived_packet(directory, state["uuid"], receipt)
             materialized = packet_path(directory, receipt)
-            if (materialized.stat().st_nlink == 1
-                    and verified_packet(json.loads(materialized.read_text(encoding="utf-8")),
-                                        state["uuid"], receipt)["checksum"] == archived["checksum"]):
+            if h.win:
+                with (h.win.private_root(directory),
+                      h.win.opened(materialized, publish=True) as (handle, _),
+                      h.win.binary_stream(handle) as stream):
+                    h.win.require_private(handle)
+                    if verified_packet(json.load(stream), state["uuid"], receipt)["checksum"] == archived["checksum"]:
+                        h.win.mark_for_deletion(handle)
+            elif (materialized.stat().st_nlink == 1
+                  and verified_packet(json.loads(materialized.read_text(encoding="utf-8")),
+                                      state["uuid"], receipt)["checksum"] == archived["checksum"]):
                 materialized.unlink()
                 h.sync_dir(directory)
         except (OSError, KeyError, TypeError, ValueError, AttributeError, h.TransferError):
@@ -497,7 +504,7 @@ def validate_command(command):
 
 
 def shell_line(command, source, receipt):
-    return shlex.join([validate_command(command), "--resume", source, prompt(source, receipt)])
+    return shell_command([validate_command(command), "--resume", source, prompt(source, receipt)])
 
 
 def render(value, *, initial=False, start=0, offset=0, limit=OVERVIEW_BYTES, launcher=None, record_offset=0):
@@ -510,8 +517,7 @@ def render(value, *, initial=False, start=0, offset=0, limit=OVERVIEW_BYTES, lau
         header = header.encode()[:limit // 3].decode(errors="ignore")
     hint = ""
     if initial:
-        hint = "Full evidence: " + shlex.join(
-            [str(launcher or "codexp"), "return-history", value["source"], value["receipt"]])
+        hint = "Full evidence: " + shell_command(launcher_command(launcher) + ["return-history", value["source"], value["receipt"]])
         if len(hint.encode()) > limit // 3:
             hint = "Full evidence is available through the installed codexp launcher."
     lines = [header]

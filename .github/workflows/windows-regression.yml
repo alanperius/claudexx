@@ -1,0 +1,71 @@
+name: Windows runtime regression
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/windows-regression.yml'
+      - 'plugins/claudexx/**'
+      - 'tests/windows_*_probe.py'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/windows-regression.yml'
+      - 'plugins/claudexx/**'
+      - 'tests/windows_*_probe.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-regression-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  probes:
+    name: Windows NTFS and command regression on ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-2022, windows-2025]
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: '3.12'
+      - name: Test disposable NTFS archives and launcher commands
+        shell: pwsh
+        env:
+          PYTHONPATH: plugins/claudexx;tests
+        run: |
+          $fixture = Join-Path $env:RUNNER_TEMP ("cx-" + [guid]::NewGuid().ToString("N").Substring(0, 10))
+          foreach ($dir in @('home', 'roaming', 'local', 'tmp', 'claude', 'codex', 'bridge')) {
+            New-Item -ItemType Directory -Path (Join-Path $fixture $dir) -Force | Out-Null
+          }
+          $env:HOME = $env:USERPROFILE = Join-Path $fixture 'home'
+          $env:APPDATA = Join-Path $fixture 'roaming'
+          $env:LOCALAPPDATA = Join-Path $fixture 'local'
+          $env:TEMP = $env:TMP = $env:TMPDIR = Join-Path $fixture 'tmp'
+          $env:CLAUDE_CONFIG_DIR = Join-Path $fixture 'claude'
+          $env:CODEX_HOME = Join-Path $fixture 'codex'
+          $env:CODEXP_HOME = Join-Path $fixture 'bridge'
+          try {
+            $suite = @'
+          import sys
+          import unittest
+
+          tests = unittest.defaultTestLoader.loadTestsFromNames([
+              "windows_storage_probe", "windows_archive_probe", "windows_command_probe",
+          ])
+          result = unittest.TextTestRunner().run(tests)
+          sys.exit(not (result.wasSuccessful() and result.testsRun and not result.skipped))
+          '@
+            $suite | python -B -
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            Remove-Item -LiteralPath $fixture -Force -Recurse
+          }

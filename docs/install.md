@@ -19,6 +19,35 @@ on X11. These commands are optional. If copying cannot be verified,
 use the displayed resume command. Headless and SSH sessions work with the
 same manual resume flow when no clipboard is available.
 
+### Native Windows and WSL2
+
+For native Windows testing, use the marketplaces from PowerShell as a standard
+user. Keep the Claude profile and Claudexx state on local NTFS. The default
+bridge state is `$env:LOCALAPPDATA\codexp`. Run `python3 --version` and
+`python.exe --version` in the terminal that launches the agents. Both must
+resolve to Python 3.10 or later on PATH. The Windows tests use the standard
+executable extensions in PATHEXT. If the clipboard is unavailable, use the
+displayed resume command. See the [platform matrix](platform-support.md) for
+the current Windows test coverage.
+
+If Windows provides `python.exe` without `python3`, use a dedicated virtual
+environment in a new directory from a working Python 3.10+ installation.
+The tested setup placed both names in that environment and changed PATH only
+in the terminal launching the agents.
+
+```powershell
+$bridgePython = Join-Path $env:LOCALAPPDATA 'claudexx-python'
+python.exe -m venv --without-pip $bridgePython
+$bridgePythonBin = Join-Path $bridgePython 'Scripts'
+Copy-Item (Join-Path $bridgePythonBin 'python.exe') (Join-Path $bridgePythonBin 'python3.exe')
+$env:PATH = "$bridgePythonBin;$env:PATH"
+python3 --version
+python.exe --version
+```
+
+In WSL2, follow the Linux steps from the Linux guest. Keep both agents, their
+profiles and the bridge archive on the guest filesystem.
+
 ### Install from GitHub over HTTPS
 
 Choose an existing, separate Claude Code profile or set one up for Claudexx.
@@ -27,6 +56,9 @@ For a new profile, run this in the terminal you will use for Claude:
 ```sh
 export CLAUDE_CONFIG_DIR="$HOME/.claude-claudexx"
 ```
+
+In PowerShell, select the profile in the current terminal with
+`$env:CLAUDE_CONFIG_DIR = Join-Path $HOME '.claude-claudexx'`.
 
 Open `claude` in that terminal and sign in if prompted. Repeat the export in new
 Claude terminals, including the terminal where you run a resume command. If
@@ -46,6 +78,21 @@ four unconfigured plugin options after installation. You can leave them blank
 for the first transfer. A reviewed local checkout also works as the Codex
 marketplace source. Omit `--ref` for a local path.
 
+If Claude Code on Windows reports a Git clone failure while adding the
+marketplace over HTTPS, clone the public catalog with Git and register the
+checkout as a local marketplace. Both installed packages were verified on
+Windows Server using this Claude route and the direct Codex route above.
+
+```powershell
+$catalog = Join-Path $env:LOCALAPPDATA 'claudexx-market'
+git -c core.autocrlf=false clone --branch main --depth 1 https://github.com/alanperius/claudexx.git $catalog
+claude plugin marketplace add $catalog
+claude plugin install claudexx@claudexx-marketplace
+```
+
+To update this local catalog, fetch its changes with
+`git -C $catalog pull --ff-only` before updating the plugin.
+
 ### Start the first transfer
 
 1. Open a fresh Codex tab, run `/hooks` and review the Claudexx hook through
@@ -55,6 +102,9 @@ marketplace source. Omit `--ref` for a local path.
    `/claudexx:to-codex` with the Claudexx Mod loaded.
 3. Run the displayed resume command in another terminal. Choose **Use session
    directory** if Codex asks. Return using [Push, Pull or resume](../README.md#quick-start).
+
+For native Windows, the validated setup uses a foreground Codex App Server.
+See [how to run and attach to it](troubleshooting.md#windows-native-codex-cannot-attach-to-its-local-daemon).
 
 ### Check versions, update or uninstall
 
@@ -68,7 +118,10 @@ marketplace, see the [Claude guide](marketplace.md#update-or-roll-back) and
 
 The two marketplaces use the same packaged Python bridge. The standalone installer below is an alternative for using the CLI and its managed Claude hooks.
 
-Use Python 3.10+ and a Codex CLI executable on PATH. This candidate was tested on Apple Silicon with Codex CLI 0.177.4. Choose a separate physical Claude Code profile that already has a projects directory. The default profile and symbolic-link paths are excluded.
+Use Python 3.10+ and a Codex CLI executable on PATH. The standalone installer
+was tested on Apple Silicon with Codex CLI 0.177.4. On Windows, use the
+marketplaces. Choose a separate physical Claude Code profile that already has
+a projects directory. The default profile and symbolic-link paths are excluded.
 
 ```sh
 python3 -B install.py install --profile-dir "/Users/example/Claude Test Profile" \
