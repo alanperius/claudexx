@@ -616,6 +616,7 @@ def codex_home(value=None):
         home = platform_paths.authorized_path(requested)
     except ValueError as exc:
         raise h.TransferError("CODEX_HOME must be a physical path outside Claude profiles.") from exc
+    platform_paths.require_wsl_guest_path(home)
     if h.PROFILE is not None and (home.is_relative_to(h.PROFILE) or h.PROFILE.is_relative_to(home)):
         raise h.TransferError("CODEX_HOME overlaps the selected Claude profile.")
     return home

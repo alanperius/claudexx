@@ -245,6 +245,8 @@ def read_delta(directory, receipt):
         if (not stat.S_ISREG(info.st_mode) or info.st_uid != h.user_id()
                 or info.st_mode & 0o077 or info.st_nlink != 1):
             raise h.TransferError("The archived return segment is not a private, unshared file.")
+        if h.is_wsl():
+            h.require_guest_mount(stream.fileno())
         return json.load(stream)
 
 

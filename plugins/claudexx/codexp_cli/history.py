@@ -16,7 +16,8 @@ import time
 from typing import NamedTuple
 import uuid
 
-from .platform_paths import acquire_lock, authorized_path, default_state, try_exclusive_lock, user_id
+from .platform_paths import (TransferError, acquire_lock, authorized_path, default_state, is_wsl,
+                             require_guest_mount, require_wsl_guest_path, try_exclusive_lock, user_id)
 from .provenance import is_bridge_text, is_lookup_command
 
 if sys.platform == "win32":
@@ -34,19 +35,16 @@ def require_profile(profile):
     if profile is None:
         raise TransferError("Select an isolated Claude profile with --profile-dir or install one.")
     try:
-        return authorized_path(profile)
+        return require_wsl_guest_path(authorized_path(profile))
     except ValueError as exc:
         raise TransferError(str(exc)) from exc
-
-
-class TransferError(Exception):
-    pass
 
 
 def private(path, directory=False):
     if win:
         with win.private_root(path) if directory else win.private_file(path):
             return path
+    require_wsl_guest_path(path)
     mode = path.lstat()
     right_type = stat.S_ISDIR(mode.st_mode) if directory else stat.S_ISREG(mode.st_mode)
     if not right_type or mode.st_uid != user_id() or mode.st_mode & 0o077:
@@ -58,6 +56,7 @@ def private_dir(path):
     if win:
         with win.private_root(path, create=True):
             return path
+    require_wsl_guest_path(path)
     path.mkdir(mode=0o700, exist_ok=True)
     return private(path, directory=True)
 
@@ -75,6 +74,7 @@ def atomic_json(path, value):
         data = (json.dumps(value, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
         win.atomic_write(path, data)
         return
+    require_wsl_guest_path(path.parent)
     if path.exists() or path.is_symlink():
         private(path)
     fd, temporary = tempfile.mkstemp(dir=path.parent, prefix=".state-")
@@ -101,8 +101,18 @@ def locked(directory, *, wait=0, on_wait=None):
                 stack.enter_context(win.locked_file(path, wait=wait, on_wait=on_wait))
             else:
                 flags = os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW
-                lock = stack.enter_context(os.fdopen(os.open(path, flags, 0o600), "r+"))
+                guest = is_wsl()
+                if guest:
+                    root = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+                    stack.callback(os.close, root)
+                    require_guest_mount(root)
+                    descriptor = os.open(path.name, flags, 0o600, dir_fd=root)
+                else:
+                    descriptor = os.open(path, flags, 0o600)
+                lock = stack.enter_context(os.fdopen(descriptor, "r+"))
                 private(path)
+                if guest:
+                    require_guest_mount(lock.fileno())
                 acquire_lock(lambda: try_exclusive_lock(lock), wait=wait, on_wait=on_wait)
         except BlockingIOError as exc:
             raise TransferError("This transfer or its linked Codex session is still in use.") from exc
@@ -200,6 +210,8 @@ def source_file(source, sid, profile):
                 if (not stat.S_ISREG(inode.st_mode) or inode.st_nlink != 1
                         or inode.st_uid != user_id()):
                     raise TransferError("A transcrição mudou durante a abertura.")
+                if is_wsl():
+                    require_guest_mount(file.fileno())
                 yield file, inode
         finally:
             os.close(project_fd)
