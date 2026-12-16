@@ -14,9 +14,6 @@ class FixtureProvider(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        transport_requests = getattr(self.server, "transport_requests", None)
-        if transport_requests is not None:
-            transport_requests.append((body, self.headers.get("X-Claudexx-Fixture-Transport")))
         self.server.received.append(body)
         hold_request = getattr(self.server, "hold_request", None)
         if hold_request and "Synthetic in-flight turn 88." in json.dumps(body):

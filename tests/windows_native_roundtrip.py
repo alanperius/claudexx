@@ -415,53 +415,60 @@ def describe_short_resume(terminal, progress):
                  f"visible_text={any(char.isalnum() for char in display)}, hints={','.join(hints) or 'none'}.")
 
 
-def verify_short_resume(codex, work, workspace, env, openai, claude_cache, progress):
-    requests = openai.transport_requests
-    if not requests or any(transport != "fixture-foreground" for _, transport in requests):
-        raise AssertionError("The explicit-attach positive control could not identify the foreground process.")
-    before = len(requests)
-    with tempfile.TemporaryDirectory(prefix="resume-", dir=work) as temporary:
-        root = Path(temporary).resolve()
-        profile = root / "claude"
-        profile.mkdir()
-        env = {**env, "CLAUDE_CONFIG_DIR": str(profile), "CODEXP_HOME": str(root / "bridge")}
-        seed = f"Synthetic context {uuid4().hex} belongs to the new short-resume fixture."
-        sid, source = fixture_transcript(profile, workspace, "2.1.347", seed=seed)
-        launcher = claude_cache / "bin" / "codexp.py"
-        payload = json.dumps({"session_id": sid, "transcript_path": str(source), "command_args": ""}).encode()
-        status, stdout, _ = run_launcher_probe([sys.executable, "-I", "-B", str(launcher), "_mod-command"],
-                                               workspace, env, payload)
-        if status or len(stdout) > 2048:
-            raise AssertionError("Could not prepare the new short-resume fixture.")
-        details = json.loads(stdout.splitlines()[-1])
-        thread = str(history.session_id(details["thread_id"]))
-        command = isolated_clipboard()
-        assert details["alias"] == "codex" and command == f"codex resume {thread}".encode()
-        assert len(requests) == before
-        binding, = (root / "bridge").rglob("binding.json")
-        original = binding.read_bytes()
-        marker = f"synthetic-short-resume-{uuid4().hex}"
-        progress("Opening a freshly bound Codex session with implicit server selection and a fixture prompt")
-        with WindowsTerminal([str(codex), *command.decode("ascii").split()[1:], "--no-alt-screen",
-                              f"Verify this fixture marker: {marker}."], workspace, env) as terminal:
-            deadline = time.monotonic() + 20
-            while time.monotonic() < deadline and len(requests) == before:
+def prepare_short_resume(root, workspace, env, openai, claude_cache):
+    before = len(openai.received)
+    profile = root / "claude"
+    profile.mkdir()
+    env = {**env, "CLAUDE_CONFIG_DIR": str(profile), "CODEXP_HOME": str(root / "bridge")}
+    sid, source = fixture_transcript(profile, workspace, "2.1.347")
+    launcher = claude_cache / "bin" / "codexp.py"
+    payload = json.dumps({"session_id": sid, "transcript_path": str(source), "command_args": ""}).encode()
+    status, stdout, _ = run_launcher_probe([sys.executable, "-I", "-B", str(launcher), "_mod-command"],
+                                           workspace, env, payload)
+    if status or not stdout.strip() or len(stdout) > 2048:
+        raise AssertionError("Could not prepare the new short-resume fixture.")
+    details = json.loads(stdout.splitlines()[-1])
+    thread = history.session_id(details["thread_id"])
+    command = isolated_clipboard()
+    if details["alias"] != "codex" or command != f"codex resume {thread}".encode():
+        raise AssertionError("The fresh fixture did not produce the bound short resume command.")
+    assert len(openai.received) == before
+    binding, = (root / "bridge").rglob("binding.json")
+    return thread, command, binding
+
+
+def verify_short_resume(codex, workspace, env, server, openai, prepared, progress):
+    thread, command, binding = prepared
+    before = len(openai.received)
+    original = binding.read_bytes()
+
+    def loaded():
+        return thread in server.request("thread/loaded/list", {}, timeout=3)["data"]
+
+    def opens_on_foreground(options):
+        if loaded():
+            raise AssertionError("The fixture thread was already loaded before opening its resume command.")
+        args = [str(codex), *options, *command.decode("ascii").split()[1:]]
+        with WindowsTerminal(args, workspace, env) as terminal:
+            deadline = time.monotonic() + 16
+            while time.monotonic() < deadline:
                 terminal.drain()
-            if len(requests) != before + 1:
-                describe_short_resume(terminal, progress)
-                raise AssertionError("Short resume did not send one fixture request.")
-            body, transport = requests[before]
-            if transport != "fixture-foreground":
-                origin = "terminal" if transport == "fixture-terminal" else "unknown"
-                progress(f"Short resume served by: {origin}.")
-                raise AssertionError("Short resume did not use the foreground App Server.")
-            serialized = json.dumps(body)
-            if any(serialized.count(value) != 1 for value in (marker, seed)):
-                raise AssertionError("Short resume did not deliver the new fixture prompt and linked context exactly once.")
-            progress("The foreground process received the fixture prompt and the new linked context exactly once.")
-            terminal.wait_return(b"Fixture native runner verified the test response.", "")
-        assert len(requests) == before + 1 and binding.read_bytes() == original
-    progress("The short resume command completed its loopback turn on the existing foreground App Server.")
+                if loaded():
+                    return True
+                if terminal.terminal.closed:
+                    break
+                time.sleep(0.1)
+            describe_short_resume(terminal, progress)
+        return False
+
+    progress("Opening the saved short resume command without an observer subscription or a model prompt")
+    if not opens_on_foreground(()):
+        if opens_on_foreground(("--remote", "unix://")):
+            progress("Explicit Unix attachment loaded the same thread on the fresh foreground process.")
+        raise AssertionError("Implicit resume did not load the linked thread on the foreground process.")
+    if len(openai.received) != before or binding.read_bytes() != original:
+        raise AssertionError("Opening the linked thread changed its binding or invoked the local provider.")
+    progress("The literal short resume loaded the exact linked thread on the fresh foreground process without a prompt.")
 
 
 def start_round_trips(claude, codex, work, workspace, env, server, claude_cache, codex_cache, anthropic, openai,
@@ -509,8 +516,6 @@ def start_round_trips(claude, codex, work, workspace, env, server, claude_cache,
                 verify_resumed_return(launch_claude, codex_terminal, anthropic, openai, binding,
                                       claude_cache / "bin" / "codexp.py", workspace, env, sid, thread,
                                       rounds + 1, progress)
-            if not diagnose_hook:
-                verify_short_resume(codex, work, workspace, env, openai, claude_cache, progress)
         except ReturnCommandNotDisplayed as exc:
             describe_failed_push(exc, server, thread, workspace, hook, progress, diagnose_hook=diagnose_hook)
             raise

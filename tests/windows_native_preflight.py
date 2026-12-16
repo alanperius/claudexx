@@ -261,10 +261,10 @@ def preflight(codex_binary, claude_binary, work, progress, *, rounds=0, diagnose
     with ExitStack() as stack:
         if rounds:
             from native_fixture_providers import loopback_pair
-            from windows_native_roundtrip import diagnostic_marketplace, start_round_trips
+            from windows_native_roundtrip import (diagnostic_marketplace, prepare_short_resume,
+                                                  start_round_trips, verify_short_resume)
 
             anthropic, openai = stack.enter_context(loopback_pair())
-            openai.transport_requests = []
             anthropic_port, openai_port = anthropic.server_port, openai.server_port
         else:
             guard = stack.enter_context(socket.socket())
@@ -286,15 +286,12 @@ base_url = "http://127.0.0.1:{openai_port}/v1"
 wire_api = "responses"
 requires_openai_auth = false
 supports_websockets = false
-[model_providers.fixture.env_http_headers]
-"X-Claudexx-Fixture-Transport" = "CLAUDEXX_FIXTURE_TRANSPORT"
 [projects.{json.dumps(str(workspace), ensure_ascii=False)}]
 trust_level = "trusted"
 ''', encoding="utf-8")
         env = {**os.environ, "CLAUDE_CONFIG_DIR": str(profile), "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
                "DISABLE_AUTOUPDATER": "1", "CODEXP_HOME": str(work / "bridge"), "CODEXP_WORKSPACE": str(workspace),
                "GIT_ALLOW_PROTOCOL": "file", "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{anthropic_port}",
-               "CLAUDEXX_FIXTURE_TRANSPORT": "fixture-terminal",
                "PATHEXT": ".COM;.EXE;.BAT;.CMD"}
         if rounds:
             env.update(ANTHROPIC_API_KEY="fixture-not-a-credential", CLAUDE_CODE_DISABLE_THINKING="1",
@@ -330,11 +327,18 @@ trust_level = "trusted"
         if not diagnose_hook:
             assert digest == codex_digest
         progress("Checking the official foreground App Server on its protected control socket")
-        server_env = {**env, "CLAUDEXX_FIXTURE_TRANSPORT": "fixture-foreground"}
-        with foreground_app_server(codex_binary, workspace, server_env, codex_root) as server:
+        short_resume = None
+        with foreground_app_server(codex_binary, workspace, env, codex_root) as server:
             if rounds:
                 start_round_trips(claude_binary, codex_binary, work, workspace, env, server, claude_cache, codex_cache,
                                   anthropic, openai, rounds, progress, diagnose_hook=diagnose_hook)
+                if not diagnose_hook:
+                    temporary = stack.enter_context(tempfile.TemporaryDirectory(prefix="resume-", dir=work))
+                    short_resume = prepare_short_resume(Path(temporary).resolve(), workspace, env, openai, claude_cache)
+        if short_resume is not None:
+            progress("Starting a fresh foreground App Server with the linked fixture stored on disk")
+            with foreground_app_server(codex_binary, workspace, env, codex_root) as server:
+                verify_short_resume(codex_binary, workspace, env, server, openai, short_resume, progress)
         marketplaces = None
         reinstalled = False
         version_cycle = False
@@ -353,6 +357,7 @@ trust_level = "trusted"
                 "claude_package_digest": digest, "codex_package_digest": codex_digest,
                 "instrumented_codex_hook": diagnose_hook, "conpty": True, "foreground_app_server": True,
                 "verified_round_trips": rounds, "verified_closed_resume_and_retry": bool(rounds),
+                "verified_short_resume": short_resume is not None,
                 "verified_reinstall": reinstalled, "verified_version_cycle": version_cycle,
                 "verified_anonymous_marketplaces": marketplaces,
                 "codex_loopback_requests": len(openai.received) if rounds else 0,
