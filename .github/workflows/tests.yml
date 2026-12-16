@@ -71,10 +71,18 @@ jobs:
       - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
         with:
           python-version: '3.12'
-      - name: Validate relative links and build the package twice
+      - name: Validate relative links and verify the release package
+        shell: bash
         run: |
+          set -euo pipefail
           python3 -B tools/check_doc_links.py
-          python3 -B tools/check_distribution.py --committed
+          fixture=$(mktemp -d "${RUNNER_TEMP}/claudexx-release.XXXXXXXX")
+          version=$(python3 -B -c 'from pathlib import Path; print(Path("plugins/claudexx/codexp_cli/VERSION").read_text().strip())')
+          commit=$(git rev-parse HEAD)
+          python3 -B tools/build_plugin.py "$fixture/candidate.zip"
+          (cd "$fixture" && sha256sum candidate.zip > SHA256SUMS)
+          python3 -B tools/check_distribution.py --commit "$commit" --release-tag "v$version" \
+            --archive "$fixture/candidate.zip" --sha256sums "$fixture/SHA256SUMS"
       - name: Scan tracked history for secrets
         shell: bash
         run: |

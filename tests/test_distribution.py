@@ -3,8 +3,10 @@
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -43,6 +45,62 @@ class Distribution(unittest.TestCase):
                     self.assertEqual(info.external_attr >> 16, mode)
             with patch.object(install, "SOURCE", package), zipfile.ZipFile(io.BytesIO(install.bundle())) as output:
                 self.assertEqual(set(output.namelist()), {"__main__.py", *(p.as_posix() for p in package_files.BACKEND)})
+
+    def test_release_archive_requires_exact_commit_version_bytes_and_checksum(self):
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name).resolve()
+            source = folder / "release source"
+            source.mkdir()
+            paths = [Path("LICENSE"), Path(".agents/plugins/marketplace.json"), Path(".claude-plugin/marketplace.json"),
+                     Path("tools/build_plugin.py"), Path("tools/check_distribution.py"),
+                     *(Path("plugins/claudexx") / item for item in package_files.PLUGIN)]
+            for relative in paths:
+                destination = source / relative
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                destination.write_bytes(package_files.read_member(build_plugin.ROOT, relative))
+            git_env = {**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
+            subprocess.run(["git", "init", "-q"], cwd=source, env=git_env, check=True)
+            subprocess.run(["git", "-c", "core.autocrlf=false", "add", "--", "."], cwd=source, env=git_env, check=True)
+            subprocess.run(["git", "-c", "user.name=Claudexx Fixture", "-c", "user.email=fixture@example.invalid",
+                            "commit", "-qm", "Synthetic release source"], cwd=source, env=git_env, check=True)
+            commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=source, env=git_env, text=True).strip()
+            tag = "v" + (source / "plugins/claudexx/codexp_cli/VERSION").read_text().strip()
+            archive = folder / f"claudexx-{tag}.zip"
+            checksum = folder / "SHA256SUMS"
+            subprocess.run([sys.executable, "-B", "tools/build_plugin.py", str(archive)], cwd=source, check=True)
+            canonical = archive.read_bytes()
+            digest = hashlib.sha256(canonical).hexdigest()
+            command = [sys.executable, "-B", "tools/check_distribution.py", "--archive", str(archive),
+                       "--sha256sums", str(checksum)]
+
+            def verify(revision, version):
+                return subprocess.run([*command, "--commit", revision, "--release-tag", version], cwd=source,
+                                      env=git_env, capture_output=True, text=True, timeout=30)
+
+            checksum.write_text(f"{digest}  {archive.name}\n", encoding="utf-8")
+            verified = verify(commit, tag)
+            self.assertEqual(verified.returncode, 0, verified.stderr)
+            self.assertIn(digest, verified.stdout)
+            for revision, version, detail in (("0" * 40, tag, "exact reviewed commit"),
+                                               (commit, "v0.0.0", "committed package version")):
+                with self.subTest(detail=detail):
+                    result = verify(revision, version)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(detail, result.stderr)
+            checksum.write_text(f"{digest}  ../{archive.name}\n", encoding="utf-8")
+            result = verify(commit, tag)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("one entry naming the supplied ZIP", result.stderr)
+            checksum.write_text(f"{'0' * 64}  {archive.name}\n", encoding="utf-8")
+            result = verify(commit, tag)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("does not match SHA256SUMS", result.stderr)
+            corrupt = canonical[:-1] + bytes([canonical[-1] ^ 1])
+            archive.write_bytes(corrupt)
+            checksum.write_text(f"{hashlib.sha256(corrupt).hexdigest()}  {archive.name}\n", encoding="utf-8")
+            result = verify(commit, tag)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("bytes differ from the rebuilt package", result.stderr)
 
     def test_git_ignore_excludes_local_state_and_keeps_fixture_source(self):
         with tempfile.TemporaryDirectory() as name:
