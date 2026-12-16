@@ -59,7 +59,7 @@ jobs:
           }
           try {
             $base = Get-VerifiedExport 6462953e6cc9b483f8d85ecf70172b4a3152b5e2 24f8b1e0e1f79ce5ddd27cad849fbffcc167707f 'baseline'
-            $candidate = Get-VerifiedExport 8db5e0b46bf461094f00b1faed767821e8b2356b 862b256371f34a6c3209fe4fd126887c1ec20d34 'candidate'
+            $candidate = Get-VerifiedExport 339056d95409b9cc5b45125be5dcf6890c9bc865 9717e47c49738ba2f5e047b989e1f528b725057b 'candidate'
             foreach ($dir in @('home', 'roaming', 'local', 'tmp')) {
               New-Item -ItemType Directory -Path (Join-Path $fixture $dir) | Out-Null
             }
