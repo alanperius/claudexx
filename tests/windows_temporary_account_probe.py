@@ -2,6 +2,9 @@
 
 import ctypes
 import os
+from pathlib import Path
+import stat
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -9,6 +12,35 @@ import windows_temporary_account as fixture
 
 
 class TemporaryAccountCleanup(unittest.TestCase):
+    def test_guest_cleanup_clears_readonly_packs_only_in_the_verified_catalogs(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve() / "guest"
+            for pack_dir in (
+                root / "public HTTPS fixture/codex/.tmp/marketplaces/claudexx-local/.git/objects/pack",
+                root / "public HTTPS fixture/direct-checkout/.git/objects/pack",
+            ):
+                pack_dir.mkdir(parents=True)
+                pack = pack_dir / f"pack-{'a' * 40}.idx"
+                pack.write_bytes(b"synthetic fixture")
+                pack.chmod(stat.S_IREAD)
+            fixture.remove_guest_directories(root)
+            self.assertFalse(root.exists())
+
+    def test_guest_cleanup_keeps_readonly_files_outside_the_known_git_pack_paths(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve() / "guest"
+            root.mkdir()
+            unrelated = root / f"pack-{'b' * 40}.idx"
+            unrelated.write_bytes(b"unrelated fixture")
+            unrelated.chmod(stat.S_IREAD)
+            try:
+                with self.assertRaises(PermissionError):
+                    fixture.remove_guest_directories(root)
+                self.assertEqual(unrelated.read_bytes(), b"unrelated fixture")
+                self.assertTrue(unrelated.stat().st_file_attributes & stat.FILE_ATTRIBUTE_READONLY)
+            finally:
+                unrelated.chmod(stat.S_IWRITE)
+
     def test_requires_official_hosted_push_context_before_account_creation(self):
         with patch.dict(os.environ, {}, clear=True), patch.object(fixture, "add_user") as add:
             with self.assertRaises(PermissionError), fixture.temporary_account():

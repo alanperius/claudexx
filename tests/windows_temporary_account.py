@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import secrets
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -242,7 +243,32 @@ def guest_directories(guest_sid):
         exc.add_note("Fixture directory cleanup deferred to hosted runner teardown.")
         raise
     else:
-        shutil.rmtree(root)
+        remove_guest_directories(root)
+
+
+def remove_guest_directories(root):
+    """Clear the read-only flag only on Git pack files created by the HTTPS test."""
+    checkout = root / "public HTTPS fixture"
+    pack_dirs = (
+        checkout / "codex" / ".tmp" / "marketplaces" / "claudexx-local" / ".git" / "objects" / "pack",
+        checkout / "direct-checkout" / ".git" / "objects" / "pack",
+    )
+
+    def remove_readonly_pack(function, filename, error):
+        path = Path(filename)
+        if (function is not os.unlink or not isinstance(error, PermissionError)
+                or getattr(error, "winerror", None) != 5 or path.parent not in pack_dirs
+                or not re.fullmatch(r"pack-(?:[0-9a-f]{40}|[0-9a-f]{64})\.(?:idx|pack|rev)", path.name)):
+            raise error
+        with win.pinned_directory(path.parent):
+            with win.opened(path):
+                attributes = path.lstat().st_file_attributes
+                if not attributes & stat.FILE_ATTRIBUTE_READONLY:
+                    raise error
+                os.chmod(path, stat.S_IWRITE)
+            function(filename)
+
+    shutil.rmtree(root, onexc=remove_readonly_pack)
 
 
 if __name__ == "__main__":
