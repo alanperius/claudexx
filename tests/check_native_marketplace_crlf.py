@@ -1,0 +1,168 @@
+"""Install the verified package in a disposable Windows account with Git CRLF enabled."""
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+from codexp_cli.package_files import PLUGIN, read_member
+
+
+ROOT = Path(__file__).resolve().parents[1]
+REPOSITORY = 'https://github.com/alanperius/claudexx.git'
+BRANCH = 'ci/windows-marketplace-crlf-native'
+VERSION = '0.3.0-beta.6'
+DIGEST = 'a70ecd8db46ebeff444e39d176ac2c165eaf9b5f296cd3adb958678b419cd8bd'
+
+
+def command(label, arguments, directory, env, *, optional=False, limit=90):
+    with tempfile.TemporaryFile() as logs:
+        result = subprocess.run(arguments, cwd=directory, env=env, stdin=subprocess.DEVNULL,
+                                stdout=logs, stderr=subprocess.STDOUT, timeout=limit)
+        size = logs.seek(0, os.SEEK_END)
+        logs.seek(max(0, size - 4096))
+        output = logs.read(4096)
+    if result.returncode:
+        text = output.decode(errors='replace').lower()
+        categories = {'could not read username': 'Git authentication requested', 'failed to clone': 'clone failed',
+                      'not found': 'file unavailable', 'access is denied': 'access denied', 'ssl': 'Git TLS failed'}
+        reason = next((name for marker, name in categories.items() if marker in text), 'unclassified')
+        print(f'{label} returned {result.returncode} ({reason}).', flush=True)
+        if optional:
+            return None
+        raise RuntimeError(f'{label} did not complete.')
+    return output
+
+
+def verify_package(directory):
+    source = ROOT / 'plugins' / 'claudexx'
+    expected = {part.as_posix(): read_member(source, part) for part in PLUGIN}
+    installed = {file.relative_to(directory).as_posix(): file.read_bytes()
+                 for file in directory.rglob('*') if file.is_file()}
+    if installed != expected:
+        shared = installed.keys() & expected.keys()
+        changed = [name for name in shared if installed[name] != expected[name]]
+        newlines = sum(installed[name].replace(b'\r\n', b'\n') == expected[name] for name in changed)
+        print(f'Cache differs: missing={len(expected.keys() - installed.keys())} extra={len(installed.keys() - expected.keys())} '
+              f'changed={len(changed)} line_endings_only={newlines}.', flush=True)
+        raise RuntimeError('The installed files differ from the official package.')
+    content_hash = hashlib.sha256()
+    for name in sorted(installed):
+        content_hash.update(name.encode() + b'\x00' + hashlib.sha256(installed[name]).digest())
+    assert len(installed) == 32 and content_hash.hexdigest() == DIGEST
+    return content_hash.hexdigest()
+
+
+def new_profiles(root, base):
+    paths = {key: root / name for key, name in (('USERPROFILE', 'home'), ('APPDATA', 'roaming'),
+                                                ('LOCALAPPDATA', 'local'), ('CLAUDE_CONFIG_DIR', 'claude'),
+                                                ('CODEX_HOME', 'codex'))}
+    for path in paths.values():
+        path.mkdir(parents=True)
+    return {**base, **{key: str(path) for key, path in paths.items()}, 'HOME': str(paths['USERPROFILE'])}
+
+
+def install(codex, claude, temporary, revision):
+    work = temporary / 'public HTTPS fixture'
+    workspace = temporary / 'workspace'
+    workspace.mkdir()
+    git_directory = Path(os.environ['SYSTEMROOT']).parent / 'Program Files' / 'Git' / 'cmd'
+    git = git_directory / 'git.exe'
+    assert git.is_file()
+    env = new_profiles(work, os.environ)
+    env |= {'PATH': os.pathsep.join((str(git_directory), env['PATH'])), 'GIT_ALLOW_PROTOCOL': 'https',
+            'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': os.devnull, 'GIT_TERMINAL_PROMPT': '0',
+            'GCM_INTERACTIVE': 'Never', 'GIT_CONFIG_COUNT': '3', 'GIT_CONFIG_KEY_0': 'credential.helper',
+            'GIT_CONFIG_VALUE_0': '', 'GIT_CONFIG_KEY_1': 'core.autocrlf', 'GIT_CONFIG_VALUE_1': 'true',
+            'GIT_CONFIG_KEY_2': 'core.eol', 'GIT_CONFIG_VALUE_2': 'crlf', 'OPENAI_BASE_URL': 'http://127.0.0.1:1/v1',
+            'ANTHROPIC_BASE_URL': 'http://127.0.0.1:1', 'DISABLE_TELEMETRY': '1', 'DISABLE_AUTOUPDATER': '1'}
+    assert command('Git CRLF policy', [git, 'config', '--type=bool', '--get', 'core.autocrlf'], workspace, env).strip() == b'true'
+    reference = command('Anonymous Git branch check', [git, 'ls-remote', '--heads', REPOSITORY, f'refs/heads/{BRANCH}'], workspace, env)
+    assert reference.split(b'\t')[0].decode('ascii') == revision
+    codex_version = command('Codex version', [codex, '--version'], workspace, env).strip()
+    claude_version = command('Claude version', [claude, '--version'], workspace, env).strip()
+    assert codex_version in (b'0.178.0', b'codex-cli 0.178.0')
+    assert claude_version in (b'2.1.347', b'2.1.347 (Claude Code)')
+    command('Codex marketplace', [codex, 'plugin', 'marketplace', 'add', REPOSITORY, '--ref', BRANCH], workspace, env)
+    command('Codex plugin install', [codex, 'plugin', 'add', 'claudexx@claudexx-local'], workspace, env)
+    codex_cache = Path(env['CODEX_HOME']) / 'plugins/cache/claudexx-local/claudexx' / VERSION
+    codex_digest = verify_package(codex_cache)
+
+    claude_env = {**env, 'GIT_ALLOW_PROTOCOL': 'https:file'}
+    source = f'{REPOSITORY}#{BRANCH}'
+    mode = 'native-https'
+    first = command('Claude HTTPS marketplace', [claude, 'plugin', 'marketplace', 'add', source], workspace, claude_env, optional=True)
+    if first is None:
+        checkout = work / 'direct-checkout'
+        command('Anonymous Git for Claude', [git, 'clone', '--quiet', '--single-branch', '--depth', '1', '--no-tags',
+                                               '--branch', BRANCH, REPOSITORY, str(checkout)], workspace, env)
+        commit = command('Claude catalog commit', [git, 'rev-parse', 'HEAD'], checkout, env)
+        assert commit.strip().decode('ascii') == revision
+        assert verify_package(checkout / 'plugins/claudexx') == DIGEST
+        fallback = work / 'claude-local-catalog'
+        fallback.mkdir()
+        claude_env |= {'CLAUDE_CONFIG_DIR': str(fallback), 'GIT_ALLOW_PROTOCOL': 'file'}
+        command('Claude local marketplace', [claude, 'plugin', 'marketplace', 'add', str(checkout)], workspace, claude_env)
+        mode = 'local-catalog-from-anonymous-https'
+    command('Claude plugin install', [claude, 'plugin', 'install', 'claudexx@claudexx-marketplace'], workspace, claude_env)
+    claude_cache = Path(claude_env['CLAUDE_CONFIG_DIR']) / 'plugins/cache/claudexx-marketplace/claudexx' / VERSION
+    assert verify_package(claude_cache) == codex_digest
+    final = command('Final anonymous Git branch check', [git, 'ls-remote', '--heads', REPOSITORY, f'refs/heads/{BRANCH}'], workspace, env)
+    assert final == reference
+    return {'version': VERSION, 'auto_crlf': True, 'codex': 'native-https', 'claude': mode,
+            'package_members_per_cli': 32, 'sha256_inventory': codex_digest, 'prompts_submitted': 0}
+
+
+def launch(codex, claude, revision):
+    from windows_temporary_account import fixture, guest_directories, require_hosted_fixture, run_on_desktop, temporary_account
+
+    require_hosted_fixture()
+    runner = Path(os.environ['RUNNER_TEMP']).resolve(strict=True)
+    binaries = [item.resolve(strict=True) for item in (codex, claude)]
+    if not all(path.is_relative_to(runner) and path.suffix.lower() == '.exe' for path in binaries):
+        raise ValueError('Native executables must be staged inside the disposable runner.')
+    with temporary_account() as account, guest_directories(account[2]) as (root, env):
+        with fixture.fixture_desktop(account[2]) as desktop:
+            path = root / 'result.txt'
+            args = ['--guest', '--report', str(path), '--revision', revision,
+                    '--codex', str(binaries[0]), '--claude', str(binaries[1])]
+            status = run_on_desktop(account, Path(__file__).resolve(), args, env, desktop, deadline_ms=420_000)
+            if path.is_file():
+                print(path.read_text(encoding='utf-8'), end='')
+            if status or not path.is_file():
+                raise RuntimeError(f'The disposable marketplace fixture did not pass (exit 0x{status:08x}).')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--codex', required=True, type=Path)
+    parser.add_argument('--claude', required=True, type=Path)
+    parser.add_argument('--revision', required=True)
+    parser.add_argument('--guest', action='store_true')
+    parser.add_argument('--report', type=Path)
+    args = parser.parse_args()
+    assert len(args.revision) == 40 and all(letter in '0123456789abcdef' for letter in args.revision)
+    if not args.guest:
+        launch(args.codex, args.claude, args.revision)
+        return
+    from contextlib import redirect_stdout
+
+    root = Path(os.environ['CLAUDEXX_HOSTED_FIXTURE_ROOT']).resolve(strict=True)
+    if args.report != root / 'result.txt' or Path(os.environ['CODEX_HOME']) != root / 'codex':
+        raise ValueError('The guest account requires its assigned disposable fixtures.')
+    with args.report.open('x', encoding='utf-8', buffering=1) as report, redirect_stdout(report):
+        try:
+            print(json.dumps(install(args.codex, args.claude, root, args.revision)), flush=True)
+        except (RuntimeError, ValueError, OSError, AssertionError, subprocess.SubprocessError) as error:
+            print(f'The marketplace verification stopped ({type(error).__name__}).', flush=True)
+            if isinstance(error, RuntimeError):
+                print(str(error), flush=True)
+            raise SystemExit(1) from None
+
+
+if __name__ == '__main__':
+    main()
