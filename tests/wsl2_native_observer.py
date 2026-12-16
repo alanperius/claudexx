@@ -3,6 +3,7 @@
 from contextlib import suppress
 import json
 import re
+import time
 from unittest.mock import patch
 
 import native_agent_pair as fixture
@@ -55,23 +56,39 @@ def packet_indicators(path, receipt, prior, expected):
 
 
 class ObservedClaude(fixture.ClaudeTerminal):
+    def wait_for_matching_return(self, number):
+        updates = self.codex_requests[-1:]
+        marker = re.search(rf"Codex-cycle-{number}-[a-f0-9]{{24}}", json.dumps(updates))
+        if not marker:
+            raise AssertionError(f"WSL2 round {number} has no verified Codex fixture update.")
+        prior = getattr(self, "previous_round_receipt", None)
+        deadline = time.monotonic() + 8
+        facts = {}
+        while time.monotonic() < deadline:
+            self.drain()
+            state = json.loads(self.bridge_binding.read_bytes())
+            receipt = (state.get("return_pending") or {}).get("receipt")
+            try:
+                facts = packet_indicators(self.bridge_binding, receipt, prior, marker[0])
+            except FileNotFoundError:
+                # The current packet may change under us while the bridge compacts old receipts.
+                continue
+            facts["was_armed"] = bool(receipt and receipt == state.get("next_prompt_receipt"))
+            if facts["was_armed"] and facts["marker_in_active_packet"] and not facts["same_receipt_as_previous_round"]:
+                self.previous_round_receipt = receipt
+                self.before_turn = state
+                self.packet_facts = {"round": number} | facts
+                return
+        print("WSL2 packet before the ordinary Claude message: " + json.dumps({"round": number} | facts), flush=True)
+        raise AssertionError("WSL2 did not publish a fresh matching return receipt.")
+
     def submit(self, text):
         self.observed_prompt = text
         self.observed_offset = len(getattr(self, "provider_requests", ()))
         self.before_turn = {}
         self.packet_facts = {}
-        if hasattr(self, "bridge_binding"):
-            with suppress(OSError, ValueError):
-                self.before_turn = json.loads(self.bridge_binding.read_bytes())
         if question := QUESTION.fullmatch(text):
-            with suppress(OSError, ValueError, AttributeError):
-                updates = self.codex_requests[-1:]
-                marker = re.search(rf"Codex-cycle-{question[1]}-[a-f0-9]{{24}}", json.dumps(updates))
-                receipt = (self.before_turn.get("return_pending") or {}).get("receipt")
-                prior = getattr(self, "previous_round_receipt", None)
-                self.previous_round_receipt = receipt
-                self.packet_facts = {"round": int(question[1])} | packet_indicators(
-                    self.bridge_binding, receipt, prior, marker[0] if marker else None)
+            self.wait_for_matching_return(int(question[1]))
         return super().submit(text)
 
     def wait_screen(self, predicate, label, timeout=18, stable=0):
