@@ -47,6 +47,15 @@ while the Windows access control list stayed unchanged. Keep private state on
 the guest filesystem.
 [Windows-mounted project result](https://github.com/alanperius/claudexx/actions/runs/49698344774)
 
+The integrated stabilization candidate at `13405c5` repeated both WSL2
+workspace cases. It rebuilt the exact ZIP and verified the expected Git file
+modes. An isolated Codex 0.178.0 managed daemon started on guest ext4, accepted
+a local Claudexx connection and stopped without an agent prompt. The storage
+tests rejected eight Windows-backed private operations, including lock and
+receipt writes. The two paired hosts ran inside the guest with simulated
+providers. [Integrated WSL2 result](https://github.com/alanperius/claudexx/actions/runs/49721492731)
+
+
 ## 0.3.0-beta.4
 
 On macOS Apple Silicon, ten cycles alternated Push and Pull with Claude Code
