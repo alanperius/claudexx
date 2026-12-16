@@ -1,5 +1,6 @@
 """Verify that ConPTY drafts cannot accidentally submit a history line or modal."""
 
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -7,7 +8,8 @@ from unittest.mock import MagicMock, patch
 
 import windows_native_console as fixture
 from windows_native_roundtrip import (HOOK_STDERR, STDERR_REDIRECT, describe_claude_timeout, describe_failed_push,
-                                     diagnostic_marketplace, fixture_hook_command, report_hook_failure, report_stderr)
+                                     diagnostic_marketplace, fixture_hook_command, probe_incremental_backend,
+                                     report_hook_failure, report_stderr)
 
 
 class DraftProbe(unittest.TestCase):
@@ -81,6 +83,25 @@ class DraftProbe(unittest.TestCase):
 
 
 class ClaudeDraftProbe(unittest.TestCase):
+    def test_direct_backend_diagnostic_does_not_log_untrusted_result_or_stderr(self):
+        private = "synthetic output not for logging"
+        launcher, workspace, source = map(Path, ("cache/codexp.py", "workspace", "isolated-profile/fixture.jsonl"))
+        for status, result, category in ((0, "incremental", "incremental"), (0, private, "unverified"),
+                                         (1, "incremental", "unverified")):
+            with self.subTest(status=status, category=category):
+                logs = []
+                stdout = b'{"progress":"fictional"}\n' + json.dumps({"transfer": result}).encode()
+                with patch("windows_native_roundtrip.run_launcher_probe",
+                           return_value=(status, stdout, private.encode())) as probe:
+                    probe_incremental_backend(launcher, {}, workspace, source, "synthetic-session", ([], []), logs.append)
+                    command, working_directory, _, event = probe.call_args.args
+                    self.assertEqual(command[-2:], [str(launcher), "_mod-command"])
+                    self.assertEqual(working_directory, workspace)
+                    self.assertEqual(json.loads(event), {"session_id": "synthetic-session", "transcript_path": str(source),
+                                                        "command_args": "--no-copy"})
+                self.assertEqual(logs, [f"Direct Claude backend after TUI timeout: exit={status}, transfer={category}, "
+                                        "stderr_present=True, new_loopback_requests=False"])
+
     def test_timeout_diagnoses_incremental_draft_without_dumping_the_screen(self):
         terminal = object.__new__(fixture.WindowsClaude)
         terminal.checking_incremental_draft = True

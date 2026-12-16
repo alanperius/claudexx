@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import stat
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -152,6 +153,25 @@ def describe_claude_timeout(claude, exc, anthropic, progress):
                  f"command_visible={expected in screen}, blocked={blocked}")
 
 
+def probe_incremental_backend(launcher, env, workspace, source, sid, providers, progress):
+    """Compare the exact installed backend after a failed TUI transfer in the test fixture."""
+    counts = tuple(map(len, providers))
+    event = json.dumps({"session_id": sid, "transcript_path": str(source), "command_args": "--no-copy"}).encode()
+    status, stdout, stderr = run_launcher_probe([sys.executable, "-I", "-B", str(launcher), "_mod-command"],
+                                               workspace, env, event)
+    if stdout.strip() and len(stdout) <= 2048:
+        try:
+            result = json.loads(stdout.splitlines()[-1])
+        except ValueError:
+            result = {}
+    else:
+        result = {}
+    transfer = result.get("transfer") if isinstance(result, dict) else None
+    category = transfer if status == 0 and transfer in ("initial", "incremental", "reuse", "no-excerpts") else "unverified"
+    progress(f"Direct Claude backend after TUI timeout: exit={status}, transfer={category}, "
+             f"stderr_present={bool(stderr)}, new_loopback_requests={tuple(map(len, providers)) != counts}")
+
+
 def check_fixture_hook_launcher(hook, workspace, env, progress):
     """Reproduce the installed launcher through CMD and Codex's PowerShell fallback."""
     command = fixture_hook_command(hook).removesuffix(STDERR_REDIRECT)
@@ -270,8 +290,8 @@ def isolated_clipboard():
         clipboard.close_clipboard()
 
 
-def start_round_trips(claude, codex, work, workspace, env, server, codex_cache, anthropic, openai, rounds, progress,
-                      *, diagnose_hook=False):
+def start_round_trips(claude, codex, work, workspace, env, server, claude_cache, codex_cache, anthropic, openai,
+                      rounds, progress, *, diagnose_hook=False):
     hook = codex_cache / "hooks" / "codex.json"
     progress("Checking the installed Windows hook launcher with synthetic input")
     check_fixture_hook_launcher(hook, workspace, env, progress)
@@ -311,4 +331,8 @@ def start_round_trips(claude, codex, work, workspace, env, server, codex_cache, 
         except ClaudeScreenTimeout as exc:
             with suppress(Exception):
                 describe_claude_timeout(claude_terminal, exc, anthropic, progress)
+            if exc.stage == "incremental transfer":
+                with suppress(Exception):
+                    probe_incremental_backend(claude_cache / "bin" / "codexp.py", env, workspace, source, sid,
+                                              (openai.received, anthropic.captured), progress)
             raise
