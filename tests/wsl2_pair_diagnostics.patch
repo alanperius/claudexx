@@ -1,32 +1,89 @@
 --- a/native_agent_pair.py
 +++ b/native_agent_pair.py
-@@ -277,7 +277,28 @@
+@@ -8,6 +8,7 @@
+ from datetime import datetime, timezone
+ import errno
+ import fcntl
++from hashlib import sha256
+ from http.server import BaseHTTPRequestHandler
+ import json
+ import os
+@@ -28,7 +29,7 @@
  
+ import pyte
+ 
+-from codexp_cli import codexp
++from codexp_cli import bridge, codexp
+ from native_codex import FixtureProvider, ThreadingHTTPServer, native_environment
+ from native_codex_plugin import Terminal
+ 
+@@ -203,6 +204,11 @@
+     board = root / "clipboard"
+     env.update(FIXTURE_CLIPBOARD=str(board),
+                PATH=os.pathsep.join((str(root), str(Path(claude).parent), str(Path(sys.executable).parent), env["PATH"])))
++    observer = Path(os.environ["CLAUDEXX_WSL_HOOK_OBSERVER"]).resolve(strict=True)
++    shim = root / "python3"
++    shutil.copyfile(observer, shim)
++    shim.chmod(0o700)
++    (root / "hook-observations").mkdir(mode=0o700)
+     for binary, action, name in (
+         (claude, "install", "claudexx@claudexx-marketplace"),
+         (codex, "add", "claudexx@claudexx-local"),
+@@ -256,6 +262,8 @@
+         assert forwarded.count(forward or SEED) == 1
+ 
+         counts = len(openai.received), len(anthropic.captured)
++        prior = json.loads(binding.read_bytes())
++        prior_id = (prior.get("return_pending") or {}).get("receipt")
+         if number % 2:
+             offset = len(codex_tui.output)
+             codex_tui.prompt("$to-claude")
+@@ -275,11 +283,46 @@
+         receipt = state["return_pending"]["receipt"]
+         assert receipt == state["next_prompt_receipt"] == state["resume_receipt"]
+ 
++        packet = bridge.pending_packet(binding.parent, state)
++        skipped = bridge.attempted_prefix(binding.parent, state, packet)
++        overview = packet | {"records": packet["records"][skipped:]}
++        preview = bridge.render(overview, initial=True, record_offset=skipped)
          question = f"Native Claude fixture question {number}. What changed?"
          claude.submit(question)
 -        claude.wait_screen(lambda view: marker in view and claude.ready(view), "marker recovery")
+-        request, = [item for item in anthropic.captured[counts[1]:] if question in json.dumps(item)]
++        error = None
 +        try:
 +            claude.wait_screen(lambda view: marker in view and claude.ready(view), "marker recovery")
-+        except AssertionError:
-+            received = [item for item in anthropic.captured[counts[1]:] if question in json.dumps(item)]
-+            snapshot = "\n".join(claude.screen.display)
-+            observed = json.loads(binding.read_bytes())
-+            attempt = observed.get("return_attempt") or {}
-+            selected = observed.get("return_pending") or {}
-+            print("WSL2 marker timeout signals: " + json.dumps({
-+                "round": number, "path": "push" if number % 2 else "pull",
-+                "question_requests": len(received),
-+                "evidence_occurrences": [sum(block.count(marker) for block in text_blocks(item))
-+                                         for item in received[:6]],
-+                "pending_matches_before_prompt": selected.get("receipt") == receipt,
-+                "attempt_matches_pending": attempt.get("receipt") == receipt,
-+                "checkpoint_present": "return_checkpoint" in observed,
-+                "question_visible": question in snapshot,
-+                "marker_visible": marker in snapshot,
-+                "composer_ready": claude.ready(snapshot),
-+                "known_interrupt_status": "esc to interrupt" in snapshot.lower(),
-+            }, sort_keys=True), flush=True)
-+            raise
-         request, = [item for item in anthropic.captured[counts[1]:] if question in json.dumps(item)]
++        except AssertionError as caught:
++            error = caught
++        received = [item for item in anthropic.captured[counts[1]:] if question in json.dumps(item)]
++        expected = sha256(marker.encode()).hexdigest()
++        observation = board.parent / "hook-observations" / f"{number}.jsonl"
++        observations = [json.loads(line) for line in observation.read_text().splitlines()] if observation.is_file() else []
++        observed = json.loads(binding.read_bytes())
++        attempt = observed.get("return_attempt") or {}
++        snapshot = "\n".join(claude.screen.display)
++        occurrences = [sum(block.count(marker) for block in text_blocks(item)) for item in received[:6]]
++        print("WSL2 return boundaries: " + json.dumps({
++            "round": number, "path": "push" if number % 2 else "pull",
++            "receipt_changed": prior_id != receipt,
++            "records": len(packet["records"]), "skipped": skipped,
++            "packet_marker": sum(row.get("text", "").count(marker) for row in packet["records"]),
++            "derived_preview_marker": preview.count(marker),
++            "hook_observations": [{"rc": row["hook_rc"], "bytes": row["context_bytes"],
++                                   "blocked": row["blocked"], "matches": row["markers"].count(expected)}
++                                  for row in observations[:6]],
++            "question_requests": len(received), "evidence_occurrences": occurrences,
++            "whole_request_occurrences": [json.dumps(item).count(marker) for item in received[:6]],
++            "system_occurrences": [json.dumps(item.get("system")).count(marker) for item in received[:6]],
++            "attempt_matches_pending": attempt.get("receipt") == receipt,
++            "checkpoint_present": "return_checkpoint" in observed,
++            "marker_visible": marker in snapshot, "composer_ready": claude.ready(snapshot),
++        }, sort_keys=True), flush=True)
++        if error is not None:
++            raise error
++        request, = received
          assert sum(text.count(marker) for text in text_blocks(request)) == 1
++        assert len(observations) == 1 and observations[0]["markers"].count(expected) == 1
          assert "return_checkpoint" not in json.loads(binding.read_bytes())
+ 
+         previous_requests = len(anthropic.captured)
