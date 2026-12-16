@@ -147,6 +147,26 @@ class ForegroundPreflightTest(unittest.TestCase):
                 fixture.verify_reinstall(*args)
             run.assert_called_once()
 
+    def test_version_cycle_rejects_modified_catalog_before_marketplace_commands(self):
+        bridge = self.work / "bridge"
+        bridge.mkdir()
+        (bridge / "binding.json").write_bytes(b'{"return_checkpoint":{"last_receipt":"fixture"}}')
+        (bridge / "history.sqlite3").write_bytes(b"stub for the fixture archive fingerprint")
+        catalog = fixture.copy_lifecycle_catalog(self.work)
+        package = catalog / "plugins" / "claudexx"
+        baseline = fixture.assert_package(package, package)
+        fixture.set_fixture_version(package, fixture.BASELINE, fixture.CANDIDATE)
+        self.assertEqual(fixture.assert_package(package, package), fixture.CANDIDATE_CACHE_DIGEST)
+        fixture.set_fixture_version(package, fixture.CANDIDATE, fixture.BASELINE)
+        self.assertEqual(fixture.assert_package(package, package), baseline)
+        changed = package / "hooks" / "codex.json"
+        changed.write_bytes(changed.read_bytes() + b"\n")
+        with patch.object(fixture, "run") as run:
+            with self.assertRaisesRegex(AssertionError, "differs from the qualified distribution"):
+                fixture.verify_version_cycle("claude", "codex", self.work, self.work, {}, catalog,
+                                             baseline, lambda _: None)
+            run.assert_not_called()
+
     def test_disappearing_endpoint_blocks_a_stdio_fallback(self):
         home = Path.cwd() / "fake-codex-home"
         server_endpoint = home / "app-server-control" / "app-server-control.sock"

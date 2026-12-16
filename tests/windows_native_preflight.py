@@ -22,6 +22,10 @@ from codexp_cli import codexp, package_files, transport
 from windows_conpty import PseudoTerminal
 
 ROOT = Path(__file__).resolve().parents[1]
+BASELINE = "0.3.0-beta.5"
+CANDIDATE = "0.3.0-beta.6"
+CANDIDATE_CACHE_DIGEST = "becc6d855ca35f62bbb0b298e5e8f91a11151d363e7c3359c7a0245daed6518a"
+VERSION_FILES = (Path(".claude-plugin/plugin.json"), Path(".codex-plugin/plugin.json"), Path("codexp_cli/VERSION"))
 
 
 class NativeCommandError(RuntimeError):
@@ -68,29 +72,77 @@ def assert_package(cache, plugin):
     return digest.hexdigest()
 
 
-def verify_reinstall(claude, codex, work, workspace, env, claude_cache, codex_cache, digest):
-    bridge = work / "bridge"
-    binding, = bridge.rglob("binding.json")
+def archived_state(work):
+    binding, = (work / "bridge").rglob("binding.json")
     archive = binding.with_name("history.sqlite3")
-    artifacts = (binding, archive)
-
-    def fingerprints():
-        return tuple(hashlib.sha256(path.read_bytes()).digest() for path in artifacts)
-
     if not archive.stat().st_size or not json.loads(binding.read_bytes()).get("return_checkpoint"):
-        raise AssertionError("Reinstall requires an exercised fixture archive and checkpoint.")
-    before = fingerprints()
+        raise AssertionError("The Windows lifecycle fixture requires an exercised archive and checkpoint.")
+    return tuple(hashlib.sha256(path.read_bytes()).digest() for path in (binding, archive))
+
+
+def verify_reinstall(claude, codex, work, workspace, env, claude_cache, codex_cache, digest):
+    before = archived_state(work)
     for binary, remove, install, name, cache, remove_options in (
         (claude, "uninstall", "install", "claudexx@claudexx-marketplace", claude_cache, ("--keep-data",)),
         (codex, "remove", "add", "claudexx@claudexx-local", codex_cache, ()),
     ):
         run([binary, "plugin", remove, name, *remove_options], workspace, env)
-        if fingerprints() != before:
+        if archived_state(work) != before:
             raise AssertionError("The fixture binding or archive changed during plugin removal.")
         run([binary, "plugin", install, name], workspace, env)
         if (assert_package(cache, ROOT / "plugins" / "claudexx") != digest
-                or fingerprints() != before):
+                or archived_state(work) != before):
             raise AssertionError("The installed package, fixture binding or archive changed during reinstall.")
+
+
+def copy_lifecycle_catalog(work):
+    catalog = work / "versioned fixture catalog"
+    catalog.mkdir()
+    package = Path("plugins") / "claudexx"
+    for member in (Path(".claude-plugin/marketplace.json"), Path(".agents/plugins/marketplace.json"),
+                   *(package / path for path in package_files.PLUGIN)):
+        target = catalog / member
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(package_files.read_member(ROOT, member))
+    return catalog
+
+
+def set_fixture_version(package, previous, version):
+    old, new = previous.encode(), version.encode()
+    for relative in VERSION_FILES:
+        path = package / relative
+        data = path.read_bytes()
+        if data.count(old) != 1 or new in data:
+            raise AssertionError("Unexpected version fields in the fixture catalog.")
+        path.write_bytes(data.replace(old, new))
+
+
+def verify_version_cycle(claude, codex, work, workspace, env, catalog, baseline_digest, progress):
+    plugin = catalog / "plugins" / "claudexx"
+    state = archived_state(work)
+    for previous, version, expected in ((BASELINE, CANDIDATE, CANDIDATE_CACHE_DIGEST),
+                                        (CANDIDATE, BASELINE, baseline_digest)):
+        set_fixture_version(plugin, previous, version)
+        if assert_package(plugin, plugin) != expected:
+            raise AssertionError("The versioned fixture differs from the qualified distribution.")
+        progress(f"Refreshing both local-catalog plugin caches for {version}")
+        for command in (
+            [claude, "plugin", "marketplace", "update", "claudexx-marketplace"],
+            [claude, "plugin", "update", "claudexx@claudexx-marketplace", "--scope", "user"],
+            [codex, "plugin", "remove", "claudexx@claudexx-local"],
+            [codex, "plugin", "add", "claudexx@claudexx-local"],
+        ):
+            run(command, workspace, env)
+            if archived_state(work) != state:
+                raise AssertionError("A version change modified the fixture archive or binding.")
+        listings = json.loads(run([claude, "plugin", "list", "--json"], workspace, env))
+        entries = [item for item in listings if item.get("id") == "claudexx@claudexx-marketplace"]
+        if len(entries) != 1 or entries[0].get("version") != version:
+            raise AssertionError("Claude has not switched to the expected version.")
+        for profile, marketplace in (("CLAUDE_CONFIG_DIR", "claudexx-marketplace"), ("CODEX_HOME", "claudexx-local")):
+            cache = Path(env[profile]) / "plugins" / "cache" / marketplace / "claudexx" / version
+            if assert_package(cache, plugin) != expected:
+                raise AssertionError("A versioned installed package differs from the qualified distribution.")
 
 
 def verify_https_marketplaces(claude, codex, work, workspace, env, version, progress):
@@ -257,8 +309,9 @@ trust_level = "trusted"
         assert codex_reported in (codex_version, f"codex-cli {codex_version}"), "Unexpected Codex CLI version."
         assert claude_reported in (claude_version, f"{claude_version} (Claude Code)"), "Unexpected Claude CLI version."
         progress("Installing both official plugins from the fixture marketplace")
-        codex_market = diagnostic_marketplace(ROOT, work) if diagnose_hook else ROOT
-        for binary, action, name, marketplace in ((claude_binary, "install", "claudexx@claudexx-marketplace", ROOT),
+        lifecycle_market = copy_lifecycle_catalog(work) if rounds and not diagnose_hook else ROOT
+        codex_market = diagnostic_marketplace(ROOT, work) if diagnose_hook else lifecycle_market
+        for binary, action, name, marketplace in ((claude_binary, "install", "claudexx@claudexx-marketplace", lifecycle_market),
                                                   (codex_binary, "add", "claudexx@claudexx-local", codex_market)):
             run([binary, "plugin", "marketplace", "add", str(marketplace)], workspace, env)
             run([binary, "plugin", action, name], workspace, env)
@@ -279,19 +332,24 @@ trust_level = "trusted"
                                   anthropic, openai, rounds, progress, diagnose_hook=diagnose_hook)
         marketplaces = None
         reinstalled = False
+        version_cycle = False
         if rounds and not diagnose_hook:
             progress("Verifying Windows reinstall after closing the fixture sessions")
             before = len(openai.received), len(anthropic.captured)
             verify_reinstall(claude_binary, codex_binary, work, workspace, env, claude_cache, codex_cache, digest)
             assert before == (len(openai.received), len(anthropic.captured))
             reinstalled = True
+            verify_version_cycle(claude_binary, codex_binary, work, workspace, env, lifecycle_market, digest, progress)
+            assert before == (len(openai.received), len(anthropic.captured))
+            version_cycle = True
             progress("Checking official Windows marketplace clients over anonymous HTTPS")
             marketplaces = verify_https_marketplaces(claude_binary, codex_binary, work, workspace, env, version, progress)
         return {"codex": codex_version, "claude": claude_version, "plugin_packages": version,
                 "claude_package_digest": digest, "codex_package_digest": codex_digest,
                 "instrumented_codex_hook": diagnose_hook, "conpty": True, "foreground_app_server": True,
                 "verified_round_trips": rounds, "verified_closed_resume_and_retry": bool(rounds),
-                "verified_reinstall": reinstalled, "verified_anonymous_marketplaces": marketplaces,
+                "verified_reinstall": reinstalled, "verified_version_cycle": version_cycle,
+                "verified_anonymous_marketplaces": marketplaces,
                 "codex_loopback_requests": len(openai.received) if rounds else 0,
                 "claude_loopback_requests": len(anthropic.captured) if rounds else 0}
 
