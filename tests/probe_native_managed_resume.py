@@ -4,7 +4,9 @@ from contextlib import ExitStack, contextmanager
 from functools import partial
 import json
 import os
+import platform
 from pathlib import Path
+import shlex
 import socket
 import subprocess
 import sys
@@ -99,8 +101,15 @@ def prove_embedded_control(binary, provider, marker):
 
 
 def run(claude, binary, rounds):
-    require(sys.platform == "linux" and os.geteuid() == 1000, "Expected the unprivileged Linux fixture.")
-    require([name for _, name in socket.if_nameindex()] == ["lo"], "The fixture contains a non-loopback interface.")
+    if sys.platform == "darwin":
+        home = Path.home()
+        require(os.environ.get("CLAUDEXX_HOSTED_MANAGED_FIXTURE") == "1"
+                and platform.machine() == "arm64" and home.name == "home"
+                and home.parent.name.startswith("cx-managed.") and home.parent.parent == Path("/private/tmp")
+                and tempfile.gettempdir() == "/private/tmp", "Expected the hosted Apple Silicon fixture.")
+    else:
+        require(sys.platform == "linux" and os.geteuid() == 1000, "Expected the unprivileged Linux fixture.")
+        require([name for _, name in socket.if_nameindex()] == ["lo"], "The fixture contains a non-loopback interface.")
 
     embedded_origin, managed_origin = uuid4().hex, uuid4().hex
     original_start = pair.start_clis
@@ -122,6 +131,16 @@ def run(claude, binary, rounds):
                 if not started:
                     home = Path(env["CODEX_HOME"])
                     require(home.parent == root and home.name == "codex-state", "Unexpected paired fixture home.")
+                    if sys.platform == "darwin":
+                        executables = {
+                            "python3": f'#!/bin/sh\nexec {shlex.quote(sys.executable)} "$@"\n',
+                            "pbcopy": '#!/bin/sh\nexec /bin/cat > "$FIXTURE_CLIPBOARD"\n',
+                            "pbpaste": '#!/bin/sh\nexec /bin/cat "$FIXTURE_CLIPBOARD"\n',
+                        }
+                        for name, script in executables.items():
+                            helper = root / name
+                            helper.write_text(script)
+                            helper.chmod(0o700)
                     set_origin_header(home)
                     # Preserve the already prepared fixture's Python, shims and profile
                     # paths. Only the daemon inherits the managed origin marker.
