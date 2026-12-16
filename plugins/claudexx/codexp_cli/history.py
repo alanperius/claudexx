@@ -968,8 +968,8 @@ def first_visible(db):
     return row[0] if row else None
 
 
-def history_rows(db, *, start, end=None, mid=None, scope="verified", reverse=False):
-    """Stream ordered rows from the existing archive, with no index changes."""
+def history_rows(db, *, start, end=None, mid=None, scope="verified", reverse=False, page=None):
+    """Stream ordered rows, or return only the sequence numbers for a bounded page."""
     where, params = ["seq >= ?"], [start]
     if end is not None:
         where.append("seq <= ?")
@@ -982,7 +982,11 @@ def history_rows(db, *, start, end=None, mid=None, scope="verified", reverse=Fal
     if scope == "prior":
         where.append("lane = 'other'")
     order = "DESC" if reverse else "ASC"
-    return db.execute(f"SELECT * FROM records WHERE {' AND '.join(where)} ORDER BY seq {order}", params)
+    columns, bounds = "*", ""
+    if page is not None:
+        columns, bounds = "seq", " LIMIT ? OFFSET ?"
+        params.extend(page)
+    return db.execute(f"SELECT {columns} FROM records WHERE {' AND '.join(where)} ORDER BY seq {order}{bounds}", params)
 
 
 def markers(db, sequences=None):

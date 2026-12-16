@@ -1677,9 +1677,12 @@ def print_history(db, args):
         upper = min(upper, first - 1) if upper is not None else first - 1
         print("Contexto anterior preservado nesta sessão. Ancestralidade não confirmada em relação ao ramo atual.")
     rank = args.rank or len(terms) > 1 and not args.reverse
-    rows = h.history_rows(db, start=args.start, end=upper, mid=args.id, scope=scope, reverse=args.reverse)
+    page_size = args.limit + 1
+    page = (page_size, args.skip) if not terms and not args.file else None
+    rows = h.history_rows(db, start=args.start, end=upper, mid=args.id, scope=scope,
+                          reverse=args.reverse, page=page)
     hits = retrieval.find(rows, terms=terms, file=args.file, any_term=args.any_term,
-                          rank=rank, limit=args.limit + 1, skip=args.skip, text=h.row_text)
+                          rank=rank, limit=page_size, skip=args.skip if page is None else 0, text=h.row_text)
     if not hits:
         print("Nenhum registro no intervalo ou filtro informado.")
         if scope == "verified" and first and first > args.start:
