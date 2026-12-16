@@ -125,6 +125,10 @@ with socket.socket() as probe:
 mount_types = {line.split(" - ", 1)[1].split()[0] for line in Path("/proc/self/mountinfo").read_text().splitlines()}
 assert not mount_types.intersection({"9p", "drvfs", "virtiofs"})
 print("WSL2 fixture verified an unprivileged user, loopback isolation and no Windows drive mounts.", flush=True)
+version = subprocess.run(["codex", "--version"], stdin=subprocess.DEVNULL, capture_output=True, check=True,
+                         timeout=5, close_fds=True).stdout.strip()
+assert version == b"codex-cli 0.178.0"
+print("codex-cli 0.178.0", flush=True)
 def run(arguments, **output):
     return subprocess.run([sys.executable, "-B", *arguments], stdin=subprocess.DEVNULL, close_fds=True, **output)
 
