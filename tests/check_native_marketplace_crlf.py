@@ -28,7 +28,12 @@ def command(label, arguments, directory, env, *, optional=False, limit=90):
         output = logs.read(4096)
     if result.returncode:
         text = output.decode(errors='replace').lower()
-        categories = {'could not read username': 'Git authentication requested', 'failed to clone': 'clone failed',
+        categories = {'could not read username': 'Git authentication requested', 'dubious ownership': 'Git ownership mismatch',
+                      "transport 'file' not allowed": 'file transport refused', "transport 'https' not allowed": 'HTTPS transport refused',
+                      'does not appear to be a git repository': 'local repository unavailable',
+                      'cannot run git-upload-pack': 'Git upload helper unavailable',
+                      'could not read from remote repository': 'Git could not open the fixture source',
+                      'could not resolve': 'Git name resolution failed', 'failed to clone': 'clone failed',
                       'not found': 'file unavailable', 'access is denied': 'access denied', 'ssl': 'Git TLS failed'}
         reason = next((name for marker, name in categories.items() if marker in text), 'unclassified')
         print(f'{label} returned {result.returncode} ({reason}).', flush=True)
@@ -93,8 +98,12 @@ def install(codex, claude, temporary, revision, *, offline_default):
         command('Load verified fixture into the default branch', [git, '-C', fixture, 'fetch', '--no-tags', bundle,
                                                                  f'refs/heads/{BRANCH}:refs/heads/main'], workspace, env)
         repository, branch = 'https://marketplace-fixture.invalid/claudexx.git', 'main'
-        env |= {'GIT_CONFIG_COUNT': '4', 'GIT_CONFIG_KEY_3': f'url.{fixture.as_uri()}.insteadOf',
+        direct = command('Direct offline fixture branch check', [git, 'ls-remote', '--heads', fixture, 'refs/heads/main'], workspace, env)
+        assert direct.split(b'\t')[0].decode('ascii') == revision
+        env |= {'GIT_CONFIG_COUNT': '4', 'GIT_CONFIG_KEY_3': f'url.{fixture.as_posix()}.insteadOf',
                 'GIT_CONFIG_VALUE_3': repository}
+        effective = command('Git URL fixture policy', [git, 'config', '--get', env['GIT_CONFIG_KEY_3']], workspace, env)
+        assert effective.strip().decode('ascii') == repository
         mode = 'native-git-with-offline-default-main'
     reference = command('Git branch check', [git, 'ls-remote', '--heads', repository, f'refs/heads/{branch}'], workspace, env)
     assert reference.split(b'\t')[0].decode('ascii') == revision
