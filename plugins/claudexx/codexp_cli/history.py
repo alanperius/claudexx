@@ -566,7 +566,7 @@ def source_identity(source):
     return (info.st_dev, info.st_ino) if stat.S_ISREG(info.st_mode) else None
 
 
-def stable_source(file, source, inode, checkpoint, expected, progress):
+def stable_source(file, source, inode, checkpoint, expected, progress, *, committing=False):
     after = os.fstat(file.fileno())
     identity = (inode.st_dev, inode.st_ino)
     if (source_identity(source) != identity
@@ -574,20 +574,20 @@ def stable_source(file, source, inode, checkpoint, expected, progress):
             or (after.st_size == inode.st_size and
                 (after.st_mtime_ns, after.st_ctime_ns) != (inode.st_mtime_ns, inode.st_ctime_ns))):
         raise TransferError("The transcript was replaced or rewritten while reading. The prior archive is preserved.")
-    if win or after.st_size > inode.st_size:
-        # Windows can defer the modification timestamp while another writer is open.
-        # Appends are normal in a still-open Claude tab. Verify the consumed range
-        # again so concurrent rewrites mixed with appends cannot commit old data.
-        rechecked = hash_prefix(file, checkpoint, progress, "Verifying the growing transcript")
-        if progress:
-            progress.counts["full_reads" if checkpoint == inode.st_size else "partial_reads"] += 1
-        if rechecked.hexdigest() != expected:
-            raise TransferError("The transcript changed while growing. The prior archive is preserved.")
-        final = os.fstat(file.fileno())
-        if (source_identity(source) != identity
-                or final.st_size < after.st_size or (final.st_size == after.st_size and
-                   (final.st_mtime_ns, final.st_ctime_ns) != (after.st_mtime_ns, after.st_ctime_ns))):
-            raise TransferError("The transcript changed during prefix verification. The prior archive is preserved.")
+    if not (committing or win or after.st_size > inode.st_size):
+        return
+    # File timestamps can coincide across writes or be updated after a writer
+    # closes. Verify the consumed bytes when publishing any new checkpoint.
+    rechecked = hash_prefix(file, checkpoint, progress, "Verifying the transcript snapshot")
+    if progress:
+        progress.counts["full_reads" if checkpoint == inode.st_size else "partial_reads"] += 1
+    if rechecked.hexdigest() != expected:
+        raise TransferError("The transcript changed during byte verification. The prior archive is preserved.")
+    final = os.fstat(file.fileno())
+    if (source_identity(source) != identity
+            or final.st_size < after.st_size or (final.st_size == after.st_size and
+               (final.st_mtime_ns, final.st_ctime_ns) != (after.st_mtime_ns, after.st_ctime_ns))):
+        raise TransferError("The transcript changed during prefix verification. The prior archive is preserved.")
 
 
 def confirm_prefix(old_path, new_db, progress):
@@ -703,7 +703,7 @@ def ingest(source, archive, sid, profile=None, progress=None):
                     report = parse_source(file, inode.st_size, db, sid, progress=progress, prior=prior, raw=raw)
                     if progress:
                         progress.counts["full_reads"] += 1
-                    stable_source(file, source, inode, report["checkpoint"], report["sha256"], progress)
+                    stable_source(file, source, inode, report["checkpoint"], report["sha256"], progress, committing=True)
                     report["source_identity"] = current_identity
                     save_report(db, report, progress, exists=True)
                 return report
@@ -719,10 +719,10 @@ def ingest(source, archive, sid, profile=None, progress=None):
                 report = parse_source(file, inode.st_size, db, sid, progress=progress)
                 if progress:
                     progress.counts["full_reads"] += 1
-                stable_source(file, source, inode, report["checkpoint"], report["sha256"], progress)
                 report["source_identity"] = current_identity
                 if prior:
                     confirm_prefix(archive, db, progress)
+                stable_source(file, source, inode, report["checkpoint"], report["sha256"], progress, committing=True)
                 save_report(db, report, progress, exists=False)
             started = time.perf_counter_ns()
             replace_archive(temporary, archive, identity)

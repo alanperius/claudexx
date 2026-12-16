@@ -10,8 +10,8 @@ if ($env:GITHUB_ACTIONS -cne 'true' -or
   throw 'The test requires its pinned GitHub-hosted Windows runner.'
 }
 
-$product = '4b5029af52697183610f340c3eab7dc49d233ef5'
-$productTree = '1c4bce6d636ce82ae94a97684cc7570ddbae8cfe'
+$product = '6c673e7c22072e53235b89dde9a200a1f467477d'
+$productTree = '4805ac0f4b73b32fc070e225e64a308c60522f9e'
 if ($Architecture -ceq 'x64') {
   $codexTarget = 'x86_64-pc-windows-msvc'
   $codexSha = 'b46485bda8f31d2368e59f6afab21dacc0497b2324c72c64ed36e3cbc017ba64'
@@ -62,7 +62,7 @@ try {
   $zip = Join-Path $lab 'candidate.zip'
   & python -B tools/build_plugin.py $zip
   if ($LASTEXITCODE -ne 0 -or (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() -cne
-      '40e15aaf0ef27e5a6168ef02b3818be202267213769d17af7bda34ed7abc1dd8') {
+      '0d552fc53b7ddf89618acaad45d683cf96d8381b8526efdc8daa8d3959e65784') {
     throw 'The Windows candidate ZIP did not match the reviewed contents.'
   }
   Write-Output 'Exact Windows candidate ZIP verified.'

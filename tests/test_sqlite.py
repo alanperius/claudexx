@@ -44,6 +44,56 @@ class SQLiteTest(unittest.TestCase):
     def ingest(self):
         return history.ingest(self.source, self.archive, self.uuid, self.profile)
 
+    def test_publishing_rechecks_consumed_bytes_when_timestamps_do_not_change(self):
+        opening = line(row(self.uuid, "original", "user", "Keep this fictional requirement."))
+        tail = line(row(self.uuid, "next", "assistant", "Fictional marker A.", "original"))
+        fstat = os.fstat
+        parse = history.parse_source
+        check_source = history.stable_source
+
+        for incremental in (False, True):
+            with self.subTest(incremental=incremental):
+                archive = self.session / ("incremental.sqlite3" if incremental else "initial.sqlite3")
+                self.source.write_bytes(opening)
+                if incremental:
+                    before = history.ingest(self.source, archive, self.uuid, self.profile)
+                with self.source.open("ab") as stream:
+                    stream.write(tail)
+                original = self.source.stat()
+
+                def rewrite_after_parse(*args, **kwargs):
+                    report = parse(*args, **kwargs)
+                    with self.source.open("r+b") as stream:
+                        stream.seek(len(opening))
+                        stream.write(tail.replace(b"marker A", b"marker B"))
+                    os.utime(self.source, ns=(original.st_atime_ns, original.st_mtime_ns))
+                    return report
+
+                def same_clock_tick(descriptor):
+                    observed = fstat(descriptor)
+                    if os.path.samestat(observed, original):
+                        return SimpleNamespace(st_size=observed.st_size, st_mtime_ns=observed.st_mtime_ns,
+                                               st_ctime_ns=original.st_ctime_ns)
+                    return observed
+
+                def verify(*args, **kwargs):
+                    with patch.object(history.os, "fstat", side_effect=same_clock_tick):
+                        return check_source(*args, **kwargs)
+
+                with (patch.object(history, "parse_source", side_effect=rewrite_after_parse),
+                      patch.object(history, "stable_source", side_effect=verify),
+                      self.assertRaisesRegex(history.TransferError, "transcript changed")):
+                    history.ingest(self.source, archive, self.uuid, self.profile)
+                if incremental:
+                    self.assertEqual(history.archive_report(archive, self.uuid), before)
+                else:
+                    self.assertFalse(archive.exists())
+                updated = history.ingest(self.source, archive, self.uuid, self.profile)
+                self.assertEqual(updated["checkpoint"], self.source.stat().st_size)
+                with history.read_archive(archive) as database:
+                    bodies = [history.row_text(record) for record in database.execute("SELECT * FROM records ORDER BY seq")]
+                self.assertEqual(bodies, ["Keep this fictional requirement.", "Fictional marker B."])
+
     def test_append_across_two_compaction_boundaries_matches_full_archive(self):
         events = [row(self.uuid, "one", "user", "Origin before both compact boundaries"),
                   row(self.uuid, "two", "assistant", "Discard the unstable variant", "one")]
