@@ -1,0 +1,62 @@
+name: Linux managed Codex 0.178 compatibility
+
+on:
+  push:
+    branches: [ci/linux-managed-daemon-178]
+    paths: [.github/workflows/linux-managed-daemon-178.yml, tests/managed_daemon_probe.py]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-managed-daemon-178-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native:
+    if: github.repository == 'alanperius/claudexx' && github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the pinned package and test the managed daemon offline
+        shell: bash
+        env:
+          CLAUDEXX_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_ACTIONS" = true
+          test "$GITHUB_REPOSITORY_ID" = 1496798655
+          test "$GITHUB_REF" = refs/heads/ci/linux-managed-daemon-178
+          test "$CLAUDEXX_RUNNER_ENVIRONMENT" = github-hosted
+          test "$RUNNER_OS" = Linux
+          test "$RUNNER_ARCH" = X64
+          test "$(uname -m)" = x86_64
+          lab=$(mktemp -d "$RUNNER_TEMP/cx-mgr.XXXXXXXX")
+          chmod 755 "$lab"
+          mkdir "$lab/native" "$lab/repo"
+          candidate=339056d95409b9cc5b45125be5dcf6890c9bc865
+          test "$(git rev-parse "$candidate^{tree}")" = 9717e47c49738ba2f5e047b989e1f528b725057b
+          git archive "$candidate" | tar -xf - -C "$lab/repo"
+          curl --disable --fail --silent --show-error --location --retry 2 --max-time 120 \
+            'https://github.com/openai/codex/releases/download/rust-v0.178.0/codex-package-x86_64-unknown-linux-musl.tar.gz' \
+            -o "$lab/codex.tgz"
+          printf '%s  %s\n' 493626d618ba486c9322d273f475d28ab55d45301c4827f148b702a39377a84d "$lab/codex.tgz" | sha256sum --check
+          tar -xzf "$lab/codex.tgz" -C "$lab/native"
+          docker run --rm --network none --read-only --cap-drop ALL \
+            --security-opt no-new-privileges --user 1000:1000 \
+            --tmpfs /tmp:rw,exec,mode=1777 --tmpfs /fixture:rw,exec,mode=1777 \
+            --mount "type=bind,source=$lab/repo,target=/repo,readonly" \
+            --mount "type=bind,source=$lab/native,target=/native,readonly" \
+            --mount "type=bind,source=$PWD/tests/managed_daemon_probe.py,target=/probe.py,readonly" \
+            docker.io/library/node@sha256:a9d1a8d55c021ed343f07bf360b214da01a663c00e1ea1ab925e64b296611a31 \
+            sh -eu -c '
+              test "$(uname -m)" = x86_64
+              root=$(mktemp -d /fixture/cx-mgr.XXXXXXXX)
+              mkdir "$root/home" "$root/codex" "$root/workspace"
+              exec env -i HOME="$root/home" TMPDIR=/tmp CODEX_HOME="$root/codex" PATH=/usr/bin:/bin \
+                PYTHONPATH=/repo/plugins/claudexx python3 -B /probe.py "$root"
+            '

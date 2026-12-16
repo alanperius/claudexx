@@ -3,7 +3,7 @@ name: macOS managed Codex 0.178 compatibility
 on:
   push:
     branches: [ci/windows-codex-178]
-    paths: [.github/workflows/macos-managed-daemon-178.yml, tests/macos_managed_daemon_probe.py]
+    paths: [.github/workflows/macos-managed-daemon-178.yml, tests/managed_daemon_probe.py]
 
 permissions:
   contents: read
@@ -47,4 +47,4 @@ jobs:
           tar -xzf "$lab/codex.tgz" -C "$lab/native"
           PYTHON_BIN=$(command -v python3)
           env -i HOME="$lab/home" TMPDIR=/private/tmp CODEX_HOME="$lab/codex" PATH=/usr/bin:/bin \
-            PYTHONPATH="$PWD/plugins/claudexx" "$PYTHON_BIN" -B tests/macos_managed_daemon_probe.py "$lab"
+            PYTHONPATH="$PWD/plugins/claudexx" "$PYTHON_BIN" -B tests/managed_daemon_probe.py "$lab"

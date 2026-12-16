@@ -19,12 +19,21 @@ def require(condition, reason):
 
 def main(root):
     root = root.resolve(strict=True)
-    require(root.parent == Path('/private/tmp') and root.name.startswith('cx-mgr.'),
+    if sys.platform == 'darwin':
+        fixture_parent = Path('/private/tmp')
+        binary = root / 'native/bin/codex'
+        architectures = {'arm64'}
+    else:
+        require(sys.platform == 'linux' and os.geteuid() == 1000, 'Expected the unprivileged Linux container user.')
+        fixture_parent = Path('/fixture')
+        binary = Path('/native/bin/codex')
+        architectures = {'aarch64', 'x86_64'}
+    require(root.parent == fixture_parent and root.name.startswith('cx-mgr.'),
             'The managed-daemon test requires the dedicated temporary root.')
-    require(platform.machine() == 'arm64' and root / 'home' == Path.home(), 'Unexpected architecture or fixture home.')
+    require(platform.machine() in architectures and root / 'home' == Path.home(),
+            'Unexpected architecture or fixture home.')
     home = root / 'codex'
     workspace = root / 'workspace'
-    binary = root / 'native/bin/codex'
     require(home == Path(os.environ['CODEX_HOME']) and not list(home.iterdir()), 'The fixture home must start empty.')
     require(binary.is_file() and binary.resolve(strict=True) == binary, 'Expected one pinned native binary.')
     env = {**os.environ, 'OPENAI_BASE_URL': 'http://127.0.0.1:1/v1', 'GIT_ALLOW_PROTOCOL': 'file'}
