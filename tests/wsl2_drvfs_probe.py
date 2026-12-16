@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import socket
 import stat
+import subprocess
 import sys
 from unittest.mock import patch
 
@@ -114,7 +115,7 @@ def main():
     fixture = Path(mountpoint)
     require_fixture_mount(fixture, expected_root)
 
-    from codexp_cli import codexp, history, platform_paths
+    from codexp_cli import codex_plugin, codexp, history, platform_paths
 
     state = fixture / "synthetic-state"
     fd = os.open(state, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -142,6 +143,18 @@ def main():
     require_rejection(lambda: history.atomic_json(state / "test.json", {"synthetic": True}))
     with patch.dict(os.environ, {"CODEXP_HOME": str(absent)}):
         require_rejection(platform_paths.private_state)
+    guidance = "Keep private Claudexx and agent data on the WSL guest filesystem."
+    launcher = Path.cwd() / "plugins/claudexx/bin/codexp"
+    result = subprocess.run([launcher, "storage"], env={**os.environ, "CODEXP_HOME": str(absent)},
+                            stdin=subprocess.DEVNULL, capture_output=True, timeout=10, text=True, close_fds=True)
+    if result.returncode != 1 or guidance not in result.stderr or str(fixture) in result.stderr:
+        raise RuntimeError("The CLI did not expose the expected private-storage guidance.")
+    with patch.dict(os.environ, {"CODEX_HOME": str(state)}):
+        hook = codex_plugin.hook_result({"session_id": "00000000-0000-4000-8000-000000000001", "turn_id": "synthetic-turn"},
+                                        copy=False)
+    if hook.get("continue") is not False or guidance not in hook.get("systemMessage", ""):
+        raise RuntimeError("The Codex hook did not stop with the expected private-storage guidance.")
+    print("The CLI and Codex hook reported the guest-storage guidance without exposing the fixture path.")
     if absent.exists() or (state / "test.json").exists():
         raise RuntimeError("The rejected operations modified the Windows-backed fixture.")
     print("The prototype refused six Windows-backed private paths before mutation.")

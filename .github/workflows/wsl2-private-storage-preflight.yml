@@ -97,9 +97,9 @@ jobs:
               Invoke-WebRequest -TimeoutSec 120 -Uri $uri -OutFile (Join-Path $payload $file)
               Confirm-Artifact $file $digest
             }
-            $product = '8e43dac3d2da6ca9e4f5425d42b727b67e5486a8'
+            $product = '14a42abfb3facf49946f817d4093706b6341ab2d'
             $tree = & git rev-parse "$product^{tree}"
-            if ($LASTEXITCODE -ne 0 -or $tree -cne 'fa9d2041ea8a361999e5ff50caac0f06540fba25') {
+            if ($LASTEXITCODE -ne 0 -or $tree -cne 'ec8ffe68f82c4189ca0b259091778520bd98ed6d') {
               throw 'The requested product tree does not match the private-storage prototype.'
             }
             # Preserve the product as Git objects across the Windows-to-Linux
