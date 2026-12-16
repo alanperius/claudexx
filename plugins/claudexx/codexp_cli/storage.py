@@ -318,8 +318,35 @@ def plan(session, cutoff):
             protected.append(directory.name)
     return selected, protected
 
-def token(selected):
-    scope = [str(h.ROOT), [(directory.name, info) for directory, info in selected]]
+def archive_fingerprint(descriptor, name, expected):
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    digest = hashlib.sha256()
+    with os.fdopen(os.open(name, flags, dir_fd=descriptor), "rb") as stream:
+        if snapshot(os.fstat(stream.fileno())) != expected or not expected.private_file:
+            raise h.TransferError("The archive changed.")
+        remaining = expected.size
+        while remaining:
+            chunk = stream.read(min(remaining, 1024 * 1024))
+            if not chunk:
+                raise h.TransferError("The archive changed while reading it.")
+            digest.update(chunk)
+            remaining -= len(chunk)
+        if stream.read(1) or snapshot(os.fstat(stream.fileno())) != expected:
+            raise h.TransferError("The archive changed while reading it.")
+    return digest.hexdigest()
+
+
+def fingerprints(selected):
+    digests = []
+    for directory, info in selected:
+        with protected_directory(directory) as descriptor:
+            digests.append(archive_fingerprint(descriptor, "history.sqlite3", info))
+    return digests
+
+
+def token(selected, digests):
+    scope = [str(h.ROOT), [(directory.name, info, digest)
+                           for (directory, info), digest in zip(selected, digests, strict=True)]]
     return hashlib.sha256(json.dumps(scope).encode()).hexdigest()[:16]
 
 
@@ -338,7 +365,7 @@ def quarantine():
                 os.rmdir(name, dir_fd=root)
 
 
-def remove_archive(directory, expected, descriptor, vault, vault_fd):
+def remove_archive(directory, expected, digest, descriptor, vault, vault_fd):
     name = "history.sqlite3"
     _, files = inspect_open(directory.name, descriptor)
     if not orphan_files(files) or files[name] != expected:
@@ -361,6 +388,8 @@ def remove_archive(directory, expected, descriptor, vault, vault_fd):
             verify_path(directory, descriptor)
             if set(os.listdir(descriptor)) - {"lock", "archive-access.lock"}:
                 raise h.TransferError("Unexpected session data appeared during removal.")
+            if archive_fingerprint(vault_fd, quarantine_name, moved) != digest:
+                raise h.TransferError("The archive contents changed during removal.")
             os.unlink(quarantine_name, dir_fd=vault_fd)
         except (OSError, ValueError, h.TransferError, KeyboardInterrupt):
             try:
@@ -403,9 +432,10 @@ def cleanup(argv):
         elif h.win:
             print("Archive cleanup is preview-only on Windows. The listed archives were preserved.")
         else:
-            print(f"Confirmation token: {token(selected)}")
+            print(f"Confirmation token: {token(selected, fingerprints(selected))}")
         return 0
-    if not selected or args.confirm != token(selected):
+    digests = fingerprints(selected)
+    if not selected or args.confirm != token(selected, digests):
         raise h.TransferError("The selection or archive changed. Run cleanup with --preview again.")
     removed = 0
     with ExitStack() as locks:
@@ -414,8 +444,8 @@ def cleanup(argv):
             raise h.TransferError("The selection changed while acquiring locks. Nothing was removed.")
         try:
             with quarantine() as (vault, vault_fd):
-                for (directory, expected), descriptor in zip(selected, descriptors):
-                    remove_archive(directory, expected, descriptor, vault, vault_fd)
+                for (directory, expected), digest, descriptor in zip(selected, digests, descriptors, strict=True):
+                    remove_archive(directory, expected, digest, descriptor, vault, vault_fd)
                     removed += 1
                     os.fsync(descriptor)
                     print(f"Removed the filtered archive for {directory.name}.")
