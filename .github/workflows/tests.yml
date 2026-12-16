@@ -56,7 +56,7 @@ jobs:
           python3 -B tests/run_regression.py
           node --experimental-default-type=module --test tests/test_mod.mjs
           python3 -B tests/test_pty_flow.py
-          python3 -B tools/check_distribution.py
+          python3 -B tools/check_distribution.py --committed
           TESTS
 
   repository:
@@ -74,7 +74,7 @@ jobs:
       - name: Validate relative links and build the package twice
         run: |
           python3 -B tools/check_doc_links.py
-          python3 -B tools/check_distribution.py
+          python3 -B tools/check_distribution.py --committed
       - name: Scan tracked history for secrets
         shell: bash
         run: |
@@ -111,11 +111,11 @@ jobs:
           python-version: ${{ matrix.python }}
       - name: Check both marketplace manifests and ZIPs
         shell: pwsh
-        run: python -B tools/check_distribution.py
+        run: python -B tools/check_distribution.py --committed
       - name: Check the package contract from Git Bash
         if: matrix.runner == 'windows-2025'
         shell: bash
-        run: python -B tools/check_distribution.py
+        run: python -B tools/check_distribution.py --committed
 
   benchmark:
     if: github.event_name == 'workflow_dispatch' && inputs.benchmarks
