@@ -60,7 +60,7 @@ class ClaudeConsole:
         self.wait_screen(self.ready, "Claude editor")
 
 
-def fixture_transcript(root, cwd, version):
+def fixture_transcript(root, cwd, version, *, seed=SEED):
     sid, initial = str(uuid.uuid4()), str(uuid.uuid4())
     project = root / "projects" / re.sub(r"[^a-zA-Z0-9]", "-", str(cwd))
     project.mkdir(parents=True)
@@ -68,7 +68,7 @@ def fixture_transcript(root, cwd, version):
     record = {"sessionId": sid, "cwd": str(cwd), "version": version,
               "timestamp": datetime.now(timezone.utc).isoformat(), "isSidechain": False}
     user = dict(record, uuid=initial, parentUuid=None, type="user",
-                message={"role": "user", "content": SEED})
+                message={"role": "user", "content": seed})
     assistant = dict(record, uuid=str(uuid.uuid4()), parentUuid=initial, type="assistant",
                      message={"role": "assistant", "model": "claude-haiku-5-5",
                               "content": [{"type": "text", "text": "Acknowledged for testing."}]})

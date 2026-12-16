@@ -17,7 +17,7 @@ from codexp_cli import windows_clipboard as clipboard
 from native_console_fixture import (ClaudeScreenTimeout, assert_request_budget, codex_turn, exercise_rounds,
                                     fixture_transcript, new_return, text_blocks)
 from windows_backend_trace import parse_sites
-from windows_native_console import MODAL_HEADINGS, ReturnCommandNotDisplayed, WindowsClaude, WindowsTerminal
+from windows_native_console import ReturnCommandNotDisplayed, WindowsClaude, WindowsTerminal
 
 HOOK_STDERR = "claudexx-fixture-hook.stderr"
 STDERR_REDIRECT = " 2>" + HOOK_STDERR
@@ -100,7 +100,6 @@ SHORT_RESUME_HINTS = {
     "permission denied": "permission",
     "os error 5": "access-denied",
 }
-SHORT_RESUME_BLOCKERS = MODAL_HEADINGS + ("sign in", "api key")
 
 
 def diagnostic_marketplace(repository, work):
@@ -406,72 +405,62 @@ def verify_resumed_return(launch_claude, codex_tui, anthropic, openai, binding, 
     progress("Closed Claude resumed by UUID; explicit retry and acknowledgement passed with no local preparation requests.")
 
 
-def observe_resume_turn(server, thread, marker):
-    deadline = time.monotonic() + 16
-    observed_turn = None
-    try:
-        while time.monotonic() < deadline:
-            event = server.receive(deadline)
-            params = event.get("params", {})
-            if params.get("threadId") != thread:
-                continue
-            item = params.get("item", {})
-            if (event.get("method") in ("item/started", "item/completed") and item.get("type") == "userMessage"
-                    and any(part.get("type") == "text" and marker in part.get("text", "")
-                            for part in item.get("content", []))):
-                observed_turn = params.get("turnId")
-            if observed_turn and event.get("method") == "turn/completed":
-                turn = params.get("turn", {})
-                if turn.get("id") == observed_turn:
-                    return turn.get("status") == "completed"
-    except history.TransferError:
-        pass
-    return False
-
-
-def wait_short_resume_composer(terminal, progress):
-    deadline = time.monotonic() + 16
-    display = ""
-    while time.monotonic() < deadline:
-        display = terminal.return_view().lower()
-        line = terminal.screen.display[terminal.screen.cursor.y].lstrip()
-        if line.startswith("› ") and not any(blocker in display for blocker in SHORT_RESUME_BLOCKERS):
-            return
+def describe_short_resume(terminal, progress):
     with suppress(Exception):
+        display = terminal.return_view().lower()
         raw = bytes(terminal.output).lower()
         hints = sorted({label for text, label in SHORT_RESUME_HINTS.items()
                         if text in display or text.encode() in raw})
         progress(f"Short resume startup: closed={terminal.terminal.closed}, "
                  f"visible_text={any(char.isalnum() for char in display)}, hints={','.join(hints) or 'none'}.")
-    raise AssertionError("Short resume did not display a usable fixture composer.")
 
 
-def verify_short_resume(codex, workspace, env, server, openai, binding, command, thread, progress):
-    reopened = server.request("thread/resume", {"threadId": thread, "excludeTurns": True})
-    if reopened["thread"]["id"] != thread:
-        raise AssertionError("Unexpected fixture thread before testing the short resume command.")
-    original = binding.read_bytes()
-    marker = f"synthetic-short-resume-{uuid4().hex}"
-    progress("Opening the short Codex resume command with automatic server selection in inline mode")
-    # Keep presentation identical to the validated explicit-remote test. The
-    # resume probe changes only how the CLI discovers its App Server.
-    with WindowsTerminal([str(codex), *command.decode("ascii").split()[1:], "--no-alt-screen"],
-                         workspace, env) as terminal:
-        wait_short_resume_composer(terminal, progress)
-        progress("The short resume displayed a ready Codex composer.")
-        before = len(openai.received)
-        prompt = f"Verify this fixture marker: {marker}."
-        terminal.draft(prompt, marker)
-        if any(blocker in terminal.return_view().lower() for blocker in SHORT_RESUME_BLOCKERS):
-            raise AssertionError("A modal appeared in the short-resume fixture.")
-        terminal.submit_draft(prompt)
-        completed = observe_resume_turn(server, thread, marker)
-        requests = openai.received[before:]
-        if len(requests) != 1 or marker not in json.dumps(requests[0]) or binding.read_bytes() != original:
-            raise AssertionError("Short resume did not preserve the binding and the single fixture request.")
-        progress("The resumed terminal completed one loopback request without changing the binding.")
-        if not completed:
-            raise AssertionError("The foreground App Server did not observe the marked short-resume turn.")
+def verify_short_resume(codex, work, workspace, env, openai, claude_cache, progress):
+    requests = openai.transport_requests
+    if not requests or any(transport != "fixture-foreground" for _, transport in requests):
+        raise AssertionError("The explicit-attach positive control could not identify the foreground process.")
+    before = len(requests)
+    with tempfile.TemporaryDirectory(prefix="resume-", dir=work) as temporary:
+        root = Path(temporary).resolve()
+        profile = root / "claude"
+        profile.mkdir()
+        env = {**env, "CLAUDE_CONFIG_DIR": str(profile), "CODEXP_HOME": str(root / "bridge")}
+        seed = f"Synthetic context {uuid4().hex} belongs to the new short-resume fixture."
+        sid, source = fixture_transcript(profile, workspace, "2.1.347", seed=seed)
+        launcher = claude_cache / "bin" / "codexp.py"
+        payload = json.dumps({"session_id": sid, "transcript_path": str(source), "command_args": ""}).encode()
+        status, stdout, _ = run_launcher_probe([sys.executable, "-I", "-B", str(launcher), "_mod-command"],
+                                               workspace, env, payload)
+        if status or len(stdout) > 2048:
+            raise AssertionError("Could not prepare the new short-resume fixture.")
+        details = json.loads(stdout.splitlines()[-1])
+        thread = str(history.session_id(details["thread_id"]))
+        command = isolated_clipboard()
+        assert details["alias"] == "codex" and command == f"codex resume {thread}".encode()
+        assert len(requests) == before
+        binding, = (root / "bridge").rglob("binding.json")
+        original = binding.read_bytes()
+        marker = f"synthetic-short-resume-{uuid4().hex}"
+        progress("Opening a freshly bound Codex session with implicit server selection and a fixture prompt")
+        with WindowsTerminal([str(codex), *command.decode("ascii").split()[1:], "--no-alt-screen",
+                              f"Verify this fixture marker: {marker}."], workspace, env) as terminal:
+            deadline = time.monotonic() + 20
+            while time.monotonic() < deadline and len(requests) == before:
+                terminal.drain()
+            if len(requests) != before + 1:
+                describe_short_resume(terminal, progress)
+                raise AssertionError("Short resume did not send one fixture request.")
+            body, transport = requests[before]
+            if transport != "fixture-foreground":
+                origin = "terminal" if transport == "fixture-terminal" else "unknown"
+                progress(f"Short resume served by: {origin}.")
+                raise AssertionError("Short resume did not use the foreground App Server.")
+            serialized = json.dumps(body)
+            if any(serialized.count(value) != 1 for value in (marker, seed)):
+                raise AssertionError("Short resume did not deliver the new fixture prompt and linked context exactly once.")
+            progress("The foreground process received the fixture prompt and the new linked context exactly once.")
+            terminal.wait_return(b"Fixture native runner verified the test response.", "")
+        assert len(requests) == before + 1 and binding.read_bytes() == original
     progress("The short resume command completed its loopback turn on the existing foreground App Server.")
 
 
@@ -502,8 +491,7 @@ def start_round_trips(claude, codex, work, workspace, env, server, claude_cache,
             raise
         binding, = (work / "bridge").rglob("binding.json")
         thread = json.loads(binding.read_bytes())["thread_id"]
-        short_resume = isolated_clipboard()
-        assert short_resume == f"codex resume {thread}".encode()
+        assert isolated_clipboard() == f"codex resume {thread}".encode()
         assert not openai.received and not anthropic.captured
         server.request("thread/name/set", {"threadId": thread, "name": "Claudexx synthetic fixture"})
         progress("Opening Codex on the already prepared native thread")
@@ -522,7 +510,7 @@ def start_round_trips(claude, codex, work, workspace, env, server, claude_cache,
                                       claude_cache / "bin" / "codexp.py", workspace, env, sid, thread,
                                       rounds + 1, progress)
             if not diagnose_hook:
-                verify_short_resume(codex, workspace, env, server, openai, binding, short_resume, thread, progress)
+                verify_short_resume(codex, work, workspace, env, openai, claude_cache, progress)
         except ReturnCommandNotDisplayed as exc:
             describe_failed_push(exc, server, thread, workspace, hook, progress, diagnose_hook=diagnose_hook)
             raise
