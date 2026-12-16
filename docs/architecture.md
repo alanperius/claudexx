@@ -13,6 +13,11 @@ differ from what was parsed, the bridge aborts the write and preserves any
 previous archive. A later transfer can retry. The native agent may still
 append to its transcript independently of the bridge.
 
+Managed private files must have a single filesystem link. On macOS and
+Linux, the bridge checks the archive and any existing SQLite sidecar before
+opening the database. If a link shares one file between two profile
+directories, the bridge stops and preserves both directory entries.
+
 The model window and local budget are in tokens. The local selection also uses a conservative UTF-8 byte limit. The displayed token estimate is approximately one token per three UTF-8 bytes and is intended for comparison. History queries use a separate byte budget. The model's own context management remains authoritative.
 
 
