@@ -56,7 +56,12 @@ def assert_package(cache, plugin):
     expected = {relative: package_files.read_member(plugin, relative) for relative in package_files.PLUGIN}
     installed = {path.relative_to(cache): path.read_bytes() for path in cache.rglob("*") if path.is_file()}
     if installed != expected:
-        raise AssertionError("The Windows installed cache differs from the fixture marketplace.")
+        changed = [path for path in expected.keys() & installed.keys() if installed[path] != expected[path]]
+        line_endings = sum(installed[path].replace(b"\r\n", b"\n") == expected[path].replace(b"\r\n", b"\n")
+                           for path in changed)
+        raise AssertionError(f"Windows cache mismatch: missing={len(expected.keys() - installed.keys())}, "
+                             f"extra={len(installed.keys() - expected.keys())}, changed={len(changed)}, "
+                             f"line_endings_only={line_endings}.")
     digest = hashlib.sha256()
     for path, data in sorted(installed.items()):
         digest.update(path.as_posix().encode() + b"\x00" + hashlib.sha256(data).digest())
@@ -77,12 +82,13 @@ def verify_https_marketplaces(claude, codex, work, workspace, env, version, prog
     public = {**env, **{key: str(path) for key, path in locations.items()}, "HOME": str(locations["USERPROFILE"]),
               "PATH": os.pathsep.join((str(git_directory), env["PATH"])),
               "GIT_ALLOW_PROTOCOL": "https", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
-              "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "Never", "GIT_CONFIG_COUNT": "1",
+              "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "Never", "GIT_CONFIG_COUNT": "2",
               "GIT_CONFIG_KEY_0": "credential.helper", "GIT_CONFIG_VALUE_0": "",
+              "GIT_CONFIG_KEY_1": "core.autocrlf", "GIT_CONFIG_VALUE_1": "false",
               "OPENAI_BASE_URL": "http://127.0.0.1:1/v1", "ANTHROPIC_BASE_URL": "http://127.0.0.1:1"}
     public.pop("ANTHROPIC_API_KEY", None)
     repository = "https://github.com/alanperius/claudexx.git"
-    branch = "feature/beta6-windows"
+    branch = "ci-beta6-https-fixture"
 
     def attempt(label, command, command_env):
         progress(label)
@@ -108,14 +114,18 @@ def verify_https_marketplaces(claude, codex, work, workspace, env, version, prog
         codex, "plugin", "marketplace", "add", repository, "--ref", branch], public)
     codex_installed = codex_added and attempt("Codex candidate install", [
         codex, "plugin", "add", "claudexx@claudexx-local"], public)
-    if claude_installed:
-        assert_package(claude_profile / "plugins/cache/claudexx-marketplace/claudexx" / version,
-                       ROOT / "plugins" / "claudexx")
-        progress("Verified Claude cache bytes from anonymous HTTPS.")
-    if codex_installed:
-        assert_package(locations["CODEX_HOME"] / "plugins/cache/claudexx-local/claudexx" / version,
-                       ROOT / "plugins" / "claudexx")
-        progress("Verified Codex cache bytes from anonymous HTTPS.")
+    for label, installed, location, marketplace in (
+        ("Claude", claude_installed, claude_profile, "claudexx-marketplace"),
+        ("Codex", codex_installed, locations["CODEX_HOME"], "claudexx-local"),
+    ):
+        if installed:
+            cache = location / "plugins" / "cache" / marketplace / "claudexx" / version
+            try:
+                assert_package(cache, ROOT / "plugins" / "claudexx")
+            except AssertionError as exc:
+                progress(f"{label} fixture cache verification failed ({exc}).")
+                raise
+            progress(f"Verified {label} cache bytes from anonymous HTTPS.")
     if not (claude_installed and codex_installed):
         reachable = attempt("Direct Git HTTPS clone for comparison", [
             git_directory / "git.exe", "clone", "--quiet", "--depth", "1", "--single-branch", "--no-tags",

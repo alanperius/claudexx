@@ -105,6 +105,16 @@ class ForegroundPreflightTest(unittest.TestCase):
         packages.assert_called_once()
         self.assertIn("Direct anonymous HTTPS clone succeeded=True", notes)
 
+    def test_https_cache_verification_never_accepts_line_ending_changes(self):
+        source = self.work / "source"
+        source.mkdir()
+        member = Path("fictional.txt")
+        (source / member).write_bytes(b"synthetic\n")
+        (self.home / member).write_bytes(b"synthetic\r\n")
+        with patch.object(fixture.package_files, "PLUGIN", [member]):
+            with self.assertRaisesRegex(AssertionError, "changed=1, line_endings_only=1"):
+                fixture.assert_package(self.home, source)
+
     def test_disappearing_endpoint_blocks_a_stdio_fallback(self):
         home = Path.cwd() / "fake-codex-home"
         server_endpoint = home / "app-server-control" / "app-server-control.sock"
