@@ -1,0 +1,64 @@
+name: ZIP reproducibility diagnostic
+
+on:
+  push:
+    branches: [ci/zip-reproducibility]
+    paths: [.github/workflows/zip-reproducibility.yml, tests/check_zip_toolchains.py]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zip-toolchain-diagnostic-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  zip:
+    if: github.repository == 'alanperius/claudexx' && github.event_name == 'push'
+    name: ZIP check on ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            version: '3.12'
+            arch: x64
+            machine: x86_64
+          - runner: ubuntu-24.04-arm
+            version: '3.12'
+            arch: arm64
+            machine: aarch64
+          - runner: macos-15-intel
+            version: '3.12'
+            arch: x64
+            machine: x86_64
+          - runner: windows-2025
+            version: '3.12'
+            arch: x64
+            machine: amd64
+          - runner: windows-11-arm
+            version: '3.13'
+            arch: arm64
+            machine: arm64
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: ${{ matrix.version }}
+          architecture: ${{ matrix.arch }}
+      - name: Record both ZIP encodings and verify their member inventories
+        shell: bash
+        env:
+          FIXTURE_RUNNER: ${{ runner.environment }}
+          EXPECTED_MACHINE: ${{ matrix.machine }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY_ID" = 1496798655
+          test "$GITHUB_REF" = refs/heads/ci/zip-reproducibility
+          test "$FIXTURE_RUNNER" = github-hosted
+          python -I -B tests/check_zip_toolchains.py --architecture "$EXPECTED_MACHINE"
