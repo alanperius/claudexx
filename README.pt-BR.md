@@ -1,6 +1,8 @@
 # ![Claudexx — Troque de agente. Mantenha o contexto.](docs/assets/github-banner.png)
 
-**Alterne entre o Claude Code e o OpenAI Codex sem explicar a tarefa duas vezes.** O Claudexx vincula as duas conversas que você escolher. Envie o contexto selecionado nos dois sentidos e continue nas mesmas abas.
+**Já usa o Claude Code e o Codex?** Mantenha seus terminais, suas sessões e seu fluxo de trabalho. O Claudexx conecta os dois.
+
+Transfira o contexto selecionado nos dois sentidos entre as conversas vinculadas, mesmo com as duas abas abertas.
 
 [![Pré-release beta.5](https://img.shields.io/badge/pr%C3%A9--release-v0.3.0--beta.5-blue)](https://github.com/alanperius/claudexx/releases) · [![Licença MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-blue.svg)](LICENSE) · [Instalação](#instalação) · [Primeira transferência](#primeira-transferência) · [English](README.md)
 
