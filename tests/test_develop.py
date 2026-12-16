@@ -37,13 +37,15 @@ class Native:
         self.injected = []
         self.status = "idle"
         self.cwd = None
+        self.rollout = None
 
     def request(self, method, params):
         self.calls.append(method)
         if "threadId" in params:
             assert params["threadId"] == self.tid
         if method == "thread/read":
-            return {"thread": {"id": self.tid, "status": {"type": self.status}, "cwd": self.cwd}}
+            return {"thread": {"id": self.tid, "status": {"type": self.status}, "cwd": self.cwd,
+                               "path": self.rollout}}
         if method == "thread/turns/list":
             assert params["itemsView"] == "full" and params["sortDirection"] == "desc"
             page = int(params.get("cursor", "0"))
@@ -929,6 +931,47 @@ class DevelopTest(unittest.TestCase):
             bridge.collect(native, self.tid, {})
         self.assertEqual(self.state_path.read_bytes(), before)
 
+    def test_return_preserves_the_binding_if_codex_reports_a_different_home(self):
+        target = self.root / "linked-codex"
+        target.mkdir()
+        rollout = target / "linked-rollout.jsonl"
+        rollout.touch()
+        foreign = self.root / "other-rollout.jsonl"
+        foreign.touch()
+
+        cases = (
+            ("pull with misplaced rollout", None, 1, {"path": str(foreign)}),
+            ("push with a new rollout after listing", "fixture-hook", 2, {"path": str(foreign)}),
+            ("push with an ephemeral thread", "fixture-hook", 1, {"ephemeral": True, "path": None}),
+            ("pull with a relative rollout", None, 1, {"path": "relative.jsonl"}),
+        )
+        for label, hook, changed_read, metadata in cases:
+            with self.subTest(label=label), self.return_fixture([
+                native_turn("completed", message("item", "agentMessage", "Fictional linked report")),
+            ]) as server:
+                original = server.request
+
+                def checked(method, params):
+                    result = original(method, params)
+                    if method == "thread/read":
+                        result["thread"]["path"] = str(rollout)
+                        if server.calls.count(method) == changed_read:
+                            result["thread"].update(metadata)
+                    return result
+
+                before = self.state_path.read_bytes()
+                existing = set(self.directory.iterdir()) - {self.directory / "lock"}
+                with (patch.object(c, "linked_codex_home", return_value=target),
+                      patch.object(server, "request", side_effect=checked),
+                      self.assertRaisesRegex(h.TransferError, "selected Codex home")):
+                    c.prepare_return(self.tid, "fixture-claude", source_id=self.sid, hook_turn=hook)
+                self.assertEqual(self.state_path.read_bytes(), before)
+                self.assertEqual(set(self.directory.iterdir()) - {self.directory / "lock"}, existing)
+                self.assertEqual(server.calls.count("thread/read"), changed_read)
+                self.assertNotIn("thread/resume", server.calls)
+                if changed_read == 1:
+                    self.assertNotIn("thread/turns/list", server.calls)
+
     def test_duplicate_user_wording_at_different_turns_is_preserved(self):
         native = Native(self.tid, [
             native_turn("turn1", message("u1", "userMessage", "Use the original ordering.")),
@@ -996,6 +1039,10 @@ class DevelopTest(unittest.TestCase):
         self.state.update(origin_profile=str(self.profile), projects=[{"root": str(self.root)}])
         h.atomic_json(self.state_path, self.state)
         home = self.root / "isolated-codex"
+        home.mkdir()
+        rollout = home / "linked-rollout.jsonl"
+        rollout.touch()
+        native.rollout = str(rollout)
         with (patch.object(c, "AppServer", return_value=contextlib.nullcontext(native)),
               patch.object(c, "actual_dir", return_value=self.root),
               patch.object(c, "codex_executable", return_value="synthetic"),

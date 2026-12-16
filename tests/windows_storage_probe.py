@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from codexp_cli import windows_files as win
+from codexp_cli import bridge, windows_files as win
 
 FILE_CASE_SENSITIVE_INFO = 23
 file_info_ex = win.api(win.kernel, "GetFileInformationByHandleEx", win.BOOL, win.HANDLE,
@@ -114,12 +114,15 @@ class NativeWindowsStorage(unittest.TestCase):
         rollout.write_bytes(b"synthetic rollout")
         for spelling in (str(rollout), win.native_path(rollout)):
             self.assertTrue(win.rollout_in_home(spelling, home))
+            self.assertTrue(bridge.matches_reported_storage({"path": spelling}, home))
 
         other = self.directory / "Another Codex home"
         other.mkdir()
         foreign = other / rollout.name
         foreign.write_bytes(b"unrelated synthetic rollout")
         self.assertFalse(win.rollout_in_home(win.native_path(foreign), home))
+        self.assertFalse(bridge.matches_reported_storage({"path": win.native_path(foreign)}, home))
+        self.assertFalse(bridge.matches_reported_storage({"path": str(rollout), "ephemeral": True}, home))
 
         junction = home / "alias"
         self.create_junction(junction, other)

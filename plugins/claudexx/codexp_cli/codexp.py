@@ -635,23 +635,7 @@ def linked_codex_home(state, *, requested=None, default=None):
 
 def confirm_native_thread(binary, cwd, env, thread_id, target):
     with AppServer(binary, cwd, env, use_daemon=True) as server:
-        thread = bridge.read_native_thread(server, thread_id)
-    rollout = thread.get("path")
-    if thread.get("ephemeral"):
-        raise h.TransferError("The linked Codex session is not stored in the selected Codex home.")
-    if rollout:
-        if sys.platform == "win32":
-            from .windows_files import rollout_in_home
-
-            try:
-                contained = isinstance(rollout, str) and rollout_in_home(rollout, target)
-            except (OSError, ValueError):
-                contained = False
-        else:
-            contained = Path(rollout).resolve().is_relative_to(target)
-        if not contained:
-            raise h.TransferError("The linked Codex session is not stored in the selected Codex home.")
-    return thread
+        return bridge.read_native_thread(server, thread_id, codex_home=target)
 
 
 def cached_window(model, home=None):
@@ -818,7 +802,7 @@ def prepare_return(thread_id, command, *, codex_command=None, lock_wait=0, hook_
         with AppServer(executable, opening, {**os.environ, "CODEX_HOME": str(target)},
                        use_daemon=bool(hook_turn or state.get("native_reference")), deadline=deadline) as server:
             evidence, checkpoint = bridge.collect(server, thread_id, state.get("return_checkpoint", {}),
-                                                  omit_turn=hook_turn)
+                                                  omit_turn=hook_turn, codex_home=target)
         save_commands(path, state, claude=command, codex=codex_command)
         if not evidence and not state.get("return_pending"):
             return {"empty": True}

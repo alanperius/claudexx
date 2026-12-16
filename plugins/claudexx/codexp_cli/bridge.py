@@ -6,8 +6,10 @@ import hashlib
 from itertools import chain, islice
 import json
 import os
+from pathlib import Path
 import re
 import stat
+import sys
 import uuid
 
 from . import delivery, history as h
@@ -37,7 +39,28 @@ def stable_digest(value):
     return digest.hexdigest()
 
 
-def read_native_thread(server, thread_id, *, allow_active=False):
+def matches_reported_storage(thread, home):
+    ephemeral = thread.get("ephemeral")
+    if ephemeral is not None and ephemeral is not False:
+        return False
+    rollout = thread.get("path")
+    # App Server documents this unstable field as nullable. The exact UUID
+    # and selected local server still apply when no rollout path is exposed.
+    if rollout is None:
+        return True
+    if not isinstance(rollout, str) or not rollout:
+        return False
+    try:
+        if sys.platform == "win32":
+            from .windows_files import rollout_in_home
+            return rollout_in_home(rollout, home)
+        path = Path(rollout)
+        return path.is_absolute() and home in path.resolve().parents
+    except (OSError, RuntimeError, ValueError):
+        return False
+
+
+def read_native_thread(server, thread_id, *, allow_active=False, codex_home=None):
     response = server.request("thread/read", {"threadId": thread_id})
     thread = response.get("thread") or {}
     if thread.get("id") != thread_id:
@@ -48,6 +71,9 @@ def read_native_thread(server, thread_id, *, allow_active=False):
         if isinstance(status, dict) and status.get("type") == "active":
             raise h.TransferError("The linked Codex session is busy. Retry after its turn finishes.")
         raise h.TransferError("The linked Codex session is unavailable. Reopen it in Codex and retry.")
+    if codex_home is not None and not matches_reported_storage(thread, codex_home):
+        raise h.TransferError("The linked session is not stored in the selected Codex home. "
+                              "Reopen the original Codex session and retry.")
     return thread
 
 
@@ -170,8 +196,8 @@ def normalized(turn, seen_text):
     return records
 
 
-def collect(server, thread_id, receipt, *, omit_turn=None):
-    status = {"allow_active": omit_turn is not None}
+def collect(server, thread_id, receipt, *, omit_turn=None, codex_home=None):
+    status = {"allow_active": omit_turn is not None, "codex_home": codex_home}
     read_native_thread(server, thread_id, **status)
     anchor = receipt.get("anchor") or {}
     newest = []
