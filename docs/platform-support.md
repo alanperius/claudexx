@@ -8,9 +8,9 @@ agent or exercise Windows session handling.
 | --- | --- | --- |
 | macOS Apple Silicon | Tested with both official CLIs and simulated providers | POSIX regressions, package, and native paired transfers through ordinary resume on the managed daemon in hosted macOS 26 |
 | macOS 15 Intel | Tested with both official CLIs, simulated providers and clipboard shim | POSIX regressions, package, native integration diagnostic |
-| Ubuntu 22.04 x64 | Partially tested (synthetic POSIX regression) | POSIX regressions, package |
-| Linux x64 on the Ubuntu 24.04 runner | Tested with both official CLIs and simulated providers in a Debian container | POSIX regressions, package, and native paired transfers through ordinary resume on the managed daemon |
-| Linux ARM64 | Tested with both official CLIs and simulated providers in a virtualized Debian container | Ubuntu 24.04 ARM64 POSIX regressions and package |
+| Ubuntu 22.04 x64 | Tested with both official CLIs and simulated providers in an Ubuntu container | POSIX regressions, package, and ten native paired transfers through ordinary resume on the managed daemon |
+| Ubuntu 24.04 x64 | Tested with both official CLIs and simulated providers in an Ubuntu container | POSIX regressions, package, and ten native paired transfers through ordinary resume on the managed daemon |
+| Ubuntu 24.04 ARM64 | Tested with both official CLIs and simulated providers in an Ubuntu container | POSIX regressions, package, and ten native paired transfers through ordinary resume on the managed daemon |
 | Windows Server 2022 and 2025 x64 | Experimental | NTFS archive and command fixtures on both versions. Server 2025 passed ten bidirectional cycles, closed-tab resume, retry, acknowledgement and plugin reinstall with the official CLIs, a foreground App Server and simulated providers. Managed daemon startup remains unverified. |
 | Windows 11 ARM64 (hosted) | Experimental | Native ARM64 NTFS and command regressions, package, and ten paired cycles with the official ARM64 CLIs, a foreground App Server and simulated providers. Managed daemon startup remains unverified. |
 | Windows 11 x64 desktop | Not yet verified | Windows Server results do not cover the desktop environment |
@@ -26,7 +26,11 @@ for executed jobs and their results. CI uses standard GitHub-hosted runners
 and fixture data. The macOS pasteboard tests are reported as skipped on Linux
 because they exercise the macOS clipboard interface.
 
-Linux native integration runs the official binaries with loopback providers in a Debian container on the Ubuntu runner. WSL2 results come from a separate guest boot on a Windows runner. The Windows native-agent evidence covers disposable standard-user accounts and hosted terminal fixtures. The
+Linux native integration runs the official binaries with loopback providers
+in disposable Ubuntu and Debian containers on matching hosted CPU
+architectures. WSL2 results come from a separate guest boot on a Windows
+runner. The Windows native-agent evidence covers disposable standard-user
+accounts and hosted terminal fixtures. The
 [development validation log](development-validation.md) records provider and
 platform evidence for releases.
 
