@@ -97,10 +97,10 @@ jobs:
               Invoke-WebRequest -TimeoutSec 120 -Uri $uri -OutFile (Join-Path $payload $file)
               Confirm-Artifact $file $digest
             }
-            $product = 'a1aac8699a4973b2d720b559462cecee893955dd'
+            $product = '18f5ec9c179a701b1646f33c9d0c5fe0cbe28694'
             $tree = & git rev-parse "$product^{tree}"
-            if ($LASTEXITCODE -ne 0 -or $tree -cne '25c7677c722a84efc655e7c6d554cc43987ac889') {
-              throw 'The requested product tree does not match the tested Windows development commit.'
+            if ($LASTEXITCODE -ne 0 -or $tree -cne 'a9a6e8d85ee4249a9356f418bd4c97d3cabd8e4e') {
+              throw 'The requested product tree does not match the tested beta.6 candidate.'
             }
             # Preserve the product as Git objects across the Windows-to-Linux
             # boundary so the guest can create the archive with Linux file modes.
