@@ -90,6 +90,21 @@ class NativeWindowsArchive(unittest.TestCase):
         self.directory.rename(rename_destination)
         rename_destination.rename(self.directory)
 
+    def test_malformed_ntfs_delta_keeps_the_materialized_receipt(self):
+        state = {"uuid": self.session, "thread_id": str(uuid4())}
+        binding = self.directory / "binding.json"
+        evidence = [{"kind": "userMessage", "text": "fictional recorded marker"}]
+        packet = bridge.prepare(self.directory, state, binding, evidence, (None, []), [], push=True)
+        receipt = packet["receipt"]
+        segment = bridge.delta_path(self.directory, receipt)
+        history.atomic_json(segment, [])
+        saved = binding.read_bytes()
+        with self.assertRaisesRegex(history.TransferError, "archived return segment is malformed"):
+            bridge.archived_packet(self.directory, self.session, receipt)
+        self.assertEqual(binding.read_bytes(), saved)
+        self.assertEqual(segment.read_bytes().strip(), b"[]")
+        self.assertEqual(bridge.packet(self.directory, self.session, receipt), packet)
+
     def test_return_delta_refuses_an_ntfs_hardlink_and_preserves_receipt(self):
         thread = str(uuid4())
         state = {"uuid": self.session, "thread_id": thread}

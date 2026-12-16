@@ -28,7 +28,11 @@ If the host correlates a failure or interruption with that attempt, Claudexx can
 
 Run `/to-claude --retry` in the linked Claude tab to requeue the pending receipt. Your next ordinary prompt receives a bounded preview. Use **Full evidence** in the recovery output to look up the remaining records. If you need to inspect or confirm it explicitly, use `/to-claude --show-receipt`, then submit the displayed recovery prompt in the linked Claude conversation. On hosts that report the same prompt ID at submission and completion, the recovery prompt can confirm the preview with a fresh challenge. To verify and acknowledge it locally, use the packaged CLI with `codexp return-history <Claude UUID> <receipt UUID> --ack` in the linked profile. Acknowledge only after verifying the evidence you want to confirm. Closing Codex is only needed if a legacy standalone wrapper is holding the binding.
 
-After rollback to an older plugin, use the beta.4 helper from an archived receipt’s **Full evidence** command to read that receipt. The active receipt remains available in the older JSON format.
+After rollback to a version that cannot read archived return receipts, use
+the lookup helper named in the original **Full evidence** command. The active
+receipt remains available in the older JSON format. If the helper reports a
+malformed receipt or segment, keep its files and avoid acknowledging the
+update until you can inspect the evidence with a verified helper.
 
 ## Claudexx cannot verify the linked Codex home
 

@@ -122,6 +122,15 @@ the beta.4 rollback and reinstall fixture with native Codex and simulated
 Claude hooks, preserving the linked thread and private archive.
 [Native macOS retest](https://github.com/alanperius/claudexx/actions/runs/49733221667)
 
+On physical Apple Silicon, the published beta.4 launcher and the candidate
+launcher alternated on the same linked return history with synthetic hook
+input. A late acknowledgement of the old receipt advanced its checkpoint and
+kept the newer suffix pending. The suffix attached once on a normal prompt.
+Both launchers rendered the same retired receipt from its saved segments, and
+a different profile could not acknowledge it. When a receipt or segment was
+malformed, the candidate lookup returned a short error and preserved the
+binding and files.
+
 ### Archive compatibility and scale
 
 On physical Apple Silicon, the published beta.4 runtime and the stabilized

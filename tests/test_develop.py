@@ -124,6 +124,34 @@ class DevelopTest(unittest.TestCase):
     def acknowledge(self, receipt):
         self.return_event("Stop", **self.review_fields(receipt))
 
+    def test_malformed_return_lookup_keeps_binding_and_redacts_diagnostics(self):
+        receipt = str(uuid.uuid4())
+        full = self.directory / f"{receipt}.return.json"
+        delta = bridge.delta_path(self.directory, receipt)
+        state = self.state_path.read_bytes()
+        for path, corrupted in (
+            (full, []), (full, {"records": {}}), (delta, []),
+            (delta, {"packet": [], "suffix": [], "base": None, "count": 1}),
+            (delta, {"packet": {"thread": self.tid}, "suffix": [{}], "base": [], "count": 1}),
+        ):
+            with self.subTest(path=path.suffixes, corrupted=corrupted):
+                h.atomic_json(path, corrupted)
+                original = path.read_bytes()
+                try:
+                    with (patch.object(c, "configure"),
+                          patch.object(c.sys, "argv", ["codexp", "return-history", self.sid, receipt, "--ack"]),
+                          contextlib.redirect_stdout(io.StringIO()) as output,
+                          contextlib.redirect_stderr(io.StringIO()) as error):
+                        self.assertEqual(c.entry(), 1)
+                    self.assertFalse(output.getvalue())
+                    self.assertIn("is malformed. Its files were preserved.", error.getvalue())
+                    self.assertNotIn(str(path), error.getvalue())
+                    self.assertNotIn(receipt, error.getvalue())
+                    self.assertEqual(path.read_bytes(), original)
+                    self.assertEqual(self.state_path.read_bytes(), state)
+                finally:
+                    path.unlink()
+
     def test_completed_and_failed_turns_without_receipt_never_replay_or_confirm(self):
         examples = ("blue", '{"color":"blue"}', "return 'blue'", "No confirmation requested")
         for index, (action, text) in enumerate(zip(("PUSH", "PULL", "PUSH", "PULL"), examples)):

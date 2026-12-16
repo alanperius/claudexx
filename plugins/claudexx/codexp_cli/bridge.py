@@ -245,6 +245,8 @@ def delta_path(directory, receipt):
 
 
 def verified_packet(value, sid, receipt):
+    if not isinstance(value, dict) or not isinstance(value.get("records"), list):
+        raise h.TransferError("The return receipt is malformed. Its files were preserved.")
     unsigned = {key: data for key, data in value.items() if key != "checksum"}
     if (value.get("source") != sid or value.get("receipt") != receipt
             or value.get("checksum") != stable_digest(unsigned)):
@@ -286,8 +288,17 @@ def archived_packet(directory, sid, receipt):
     return reconstruct_packet(sid, receipt, partial(read_delta, directory))
 
 
+def checked_segment(delta):
+    if (not isinstance(delta, dict) or not isinstance(delta.get("packet"), dict)
+            or not isinstance(delta["packet"].get("thread"), str) or not isinstance(delta.get("suffix"), list)
+            or type(delta.get("count")) is not int or "base" not in delta
+            or (delta["base"] is not None and not isinstance(delta["base"], str))):
+        raise h.TransferError("The archived return segment is malformed. Its files were preserved.")
+    return delta
+
+
 def reconstruct_packet(sid, receipt, read_segment):
-    head = read_segment(receipt)
+    head = checked_segment(read_segment(receipt))
     thread = head["packet"]["thread"]
     segments, visited = [], set()
     current, remaining = receipt, head["count"]
@@ -295,11 +306,11 @@ def reconstruct_packet(sid, receipt, read_segment):
         if current in visited:
             raise h.TransferError("The archived return contains a cycle.")
         visited.add(current)
-        delta = head if current == receipt else read_segment(current)
+        delta = head if current == receipt else checked_segment(read_segment(current))
         metadata, suffix = delta["packet"], delta["suffix"]
         if (metadata.get("source") != sid or metadata.get("thread") != thread
-                or metadata.get("receipt") != current or not isinstance(suffix, list)
-                or delta["count"] != remaining or not 0 < len(suffix) <= remaining):
+                or metadata.get("receipt") != current or delta["count"] != remaining
+                or not 0 < len(suffix) <= remaining):
             raise h.TransferError("The archived return chain does not match the linked session.")
         segments.append(suffix)
         remaining -= len(suffix)
