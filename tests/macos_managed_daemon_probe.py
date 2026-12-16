@@ -1,0 +1,87 @@
+"""Verify official managed-daemon lifecycle and local attachment with no prompts."""
+
+import json
+import os
+from pathlib import Path
+import platform
+import subprocess
+import sys
+
+from codexp_cli.codexp import AppServer
+from codexp_cli.history import TransferError
+from codexp_cli.transport import daemon_socket
+
+
+def require(condition, reason):
+    if not condition:
+        raise RuntimeError(reason)
+
+
+def main(root):
+    root = root.resolve(strict=True)
+    require(root.parent == Path('/private/tmp') and root.name.startswith('cx-mgr.'),
+            'The managed-daemon test requires the dedicated temporary root.')
+    require(platform.machine() == 'arm64' and root / 'home' == Path.home(), 'Unexpected architecture or fixture home.')
+    home = root / 'codex'
+    workspace = root / 'workspace'
+    binary = root / 'native/bin/codex'
+    require(home == Path(os.environ['CODEX_HOME']) and not list(home.iterdir()), 'The fixture home must start empty.')
+    require(binary.is_file() and binary.resolve(strict=True) == binary, 'Expected one pinned native binary.')
+    env = {**os.environ, 'OPENAI_BASE_URL': 'http://127.0.0.1:1/v1', 'GIT_ALLOW_PROTOCOL': 'file'}
+    (home / 'config.toml').write_text('''model = "fixture"
+model_provider = "fixture"
+[analytics]
+enabled = false
+[feedback]
+enabled = false
+[model_providers.fixture]
+name = "Fixture"
+base_url = "http://127.0.0.1:1/v1"
+wire_api = "responses"
+requires_openai_auth = false
+''', encoding='utf-8')
+    state = home / 'app-server-daemon'
+    state.mkdir(mode=0o700)
+    settings = {'remoteControlEnabled': False, 'shutdownGraceSeconds': 1, 'updater': {'autoUpdateEnabled': False}}
+    (state / 'settings.json').write_text(json.dumps(settings), encoding='utf-8')
+
+    def lifecycle(action):
+        response = subprocess.run([binary, 'app-server', 'daemon', action], check=False, env=env, cwd=workspace,
+                                  stdin=subprocess.DEVNULL, capture_output=True, timeout=35)
+        require(response.returncode == 0, f'The managed daemon {action} command failed ({response.returncode}).')
+        result = json.loads(response.stdout)
+        require(Path(result['socketPath']).is_relative_to(home), 'The managed daemon addressed a different home.')
+        return result
+
+    status = lifecycle('version')
+    require(status['status'] == 'notRunning', 'The disposable daemon must be stopped before the test.')
+    try:
+        started = lifecycle('start')
+        require(started['status'] == 'started' and started['appServerVersion'] == '0.178.0',
+                'The fixture did not start the pinned managed server.')
+        endpoint = daemon_socket(home)
+        require(endpoint is not None, 'Claudexx did not find the managed daemon endpoint.')
+        with AppServer(str(binary), workspace, env, use_daemon=True) as server:
+            require(server.web_socket is not None, 'Claudexx did not attach to the managed endpoint.')
+            require(server.request('thread/list', {'limit': 1})['data'] == [], 'The clean fixture has unexpected sessions.')
+    except BaseException:
+        try:
+            lifecycle('stop')
+        except (RuntimeError, OSError, ValueError, subprocess.TimeoutExpired):
+            print('The disposable runner will clean up the fixture daemon.', file=sys.stderr)
+        raise
+    stopped = lifecycle('stop')
+    require(stopped['status'] in {'stopped', 'notRunning'}, 'The dedicated daemon did not stop.')
+    require(lifecycle('version')['status'] == 'notRunning', 'The managed daemon is still running in the fixture.')
+    print('Official managed Codex 0.178.0 started, accepted the Claudexx connection, and stopped; zero prompts.')
+
+
+if __name__ == '__main__':
+    try:
+        main(Path(sys.argv[1]))
+    except RuntimeError as error:
+        print(str(error), file=sys.stderr)
+        raise SystemExit(1) from None
+    except (OSError, KeyError, ValueError, subprocess.TimeoutExpired, TransferError) as error:
+        print(f'The managed daemon test could not complete ({type(error).__name__}).', file=sys.stderr)
+        raise SystemExit(1) from None
