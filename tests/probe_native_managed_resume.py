@@ -146,9 +146,24 @@ def run(claude, binary, rounds):
         pair.main()
 
 
+def failure_checkpoint(error):
+    modules = {"managed_resume.py": "managed-resume", "probe_native_managed_resume.py": "managed-resume",
+               "native_agent_pair.py": "agent-pair", "native_codex.py": "native-codex",
+               "transport.py": "transport", "codexp.py": "bridge"}
+    frames = []
+    trace = error.__traceback__
+    while trace is not None:
+        label = modules.get(Path(trace.tb_frame.f_code.co_filename).name)
+        if label:
+            frames.append(f"{label}:{trace.tb_lineno}")
+        trace = trace.tb_next
+    return " / ".join(frames[-4:]) or "unclassified"
+
+
 if __name__ == "__main__":
     try:
         run(sys.argv[1], sys.argv[2], int(sys.argv[3]))
     except (AssertionError, KeyError, OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
-        print(f"Managed resume diagnostic failed ({type(error).__name__}).", file=sys.stderr)
+        print(f"Managed resume diagnostic failed ({type(error).__name__}, {failure_checkpoint(error)}).",
+              file=sys.stderr)
         raise SystemExit(1) from None

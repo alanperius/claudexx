@@ -158,7 +158,10 @@ with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
     assert summary["native_codex"] is True and summary["same_thread_increment"] is True
     assert summary["return_through_claude_hooks"] == "simulated"
 print("WSL2 beta.4 rollback and reinstall passed with native Codex and simulated Claude hooks.", flush=True)
-run([str(stage / "managed_resume.py"), sys.argv[1], str(stage / "codex/bin/codex"), "10"], check=True)
+result = run([str(stage / "managed_resume.py"), sys.argv[1], str(stage / "codex/bin/codex"), "10"])
+if result.returncode:
+    print(f"The managed-resume fixture failed (exit {result.returncode}).", file=sys.stderr, flush=True)
+    raise SystemExit(1)
 PYTHON
 ISOLATED
 
