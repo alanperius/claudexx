@@ -29,7 +29,9 @@ def git(*args):
 def export(revision, expected_tree, directory):
     assert git('rev-parse', f'{revision}^{{tree}}').decode().strip() == expected_tree
     path = directory.parent / (directory.name + '.git.zip')
-    path.write_bytes(git('archive', '--format=zip', revision, *INCLUDE))
+    # Package exact tracked bytes regardless of the diagnostic checkout's newline setting.
+    path.write_bytes(git('-c', 'core.autocrlf=false', '-c', 'core.eol=lf',
+                         'archive', '--format=zip', revision, *INCLUDE))
     with zipfile.ZipFile(path) as archive:
         names = set()
         for info in archive.infolist():
@@ -50,7 +52,7 @@ def export(revision, expected_tree, directory):
         relative = PurePosixPath(raw_path.decode('utf-8'))
         data = (directory / relative).read_bytes()
         header = f'blob {len(data)}\0'.encode('ascii')
-        assert hashlib.sha1(header + data).hexdigest().encode('ascii') == expected
+        assert hashlib.sha1(header + data).hexdigest().encode('ascii') == expected, str(relative)
         files.add(relative.as_posix())
     assert {file.relative_to(directory).as_posix() for file in directory.rglob('*') if file.is_file()} == files
 
