@@ -12,7 +12,7 @@ agent or exercise Windows session handling.
 | Linux x64 on the Ubuntu 24.04 runner | Tested with both official CLIs and simulated providers in a Debian container | POSIX regressions, package, native integration |
 | Linux ARM64 | Tested with both official CLIs and simulated providers in a virtualized Debian container | Ubuntu 24.04 ARM64 POSIX regressions and package |
 | Windows Server 2022 and 2025 x64 | Experimental | NTFS archive and command fixtures on both versions. Server 2025 passed ten bidirectional cycles, closed-tab resume, retry, acknowledgement and plugin reinstall with the official CLIs, a foreground App Server and simulated providers. Managed daemon startup remains unverified. |
-| Windows 11 ARM64 | Runtime unsupported | Package in PowerShell |
+| Windows 11 ARM64 (hosted) | Experimental | Native ARM64 NTFS and command regressions, package, and ten paired cycles with the official ARM64 CLIs, a foreground App Server and simulated providers. Managed daemon startup remains unverified. |
 | Windows 11 x64 desktop | Not yet verified | Windows Server results do not cover the desktop environment |
 | WSL2 Ubuntu 24.04 x64 | Tested on ext4 with both official CLIs and simulated providers | Genuine WSL2 on Windows Server 2025 passed ten bidirectional cycles and a separate beta.4 rollback fixture. Both agents and their state were inside the Linux guest. Windows-mounted drives and mixed Windows/WSL profiles remain unverified. |
 
@@ -26,6 +26,6 @@ for executed jobs and their results. CI uses standard GitHub-hosted runners
 and fixture data. The macOS pasteboard tests are reported as skipped on Linux
 because they exercise the macOS clipboard interface.
 
-Linux native integration runs the official binaries with loopback providers in a Debian container on the Ubuntu runner. WSL2 results come from a separate guest boot on a Windows runner. The Windows Server evidence covers a disposable standard-user account and a hosted terminal fixture. The
+Linux native integration runs the official binaries with loopback providers in a Debian container on the Ubuntu runner. WSL2 results come from a separate guest boot on a Windows runner. The Windows native-agent evidence covers disposable standard-user accounts and hosted terminal fixtures. The
 [development validation log](development-validation.md) records provider and
 platform evidence for releases.

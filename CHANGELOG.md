@@ -2,7 +2,7 @@
 
 ## 0.3.0-beta.6
 
-- Add experimental native Windows x64 marketplace support using PowerShell and local NTFS. Keep the Windows state path separate from WSL and verify the Codex home by physical file identity.
+- Add experimental native Windows marketplace support using PowerShell and local NTFS, with coverage on hosted Windows x64 and ARM64. Keep the Windows state path separate from WSL and verify the Codex home by physical file identity.
 - Preserve resume, retry and acknowledgement in the official CLI workflow tested on Windows Server 2025 with a foreground Codex App Server and simulated providers. See the [platform matrix](docs/platform-support.md) for the validated configurations.
 - Verify the paired workflow with official CLIs on Ubuntu 24.04 WSL2 ext4. Use the Linux installation instructions inside the guest.
 - Keep SQLite archive cleanup in preview mode on Windows. The preview leaves the archive in place.

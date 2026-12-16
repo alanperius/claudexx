@@ -29,18 +29,32 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [windows-2022, windows-2025]
+        include:
+          - runner: windows-2022
+            python: '3.12'
+            architecture: x64
+            python_platform: win-amd64
+          - runner: windows-2025
+            python: '3.12'
+            architecture: x64
+            python_platform: win-amd64
+          - runner: windows-11-arm
+            python: '3.13'
+            architecture: arm64
+            python_platform: win-arm64
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
       - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
         with:
-          python-version: '3.12'
+          python-version: ${{ matrix.python }}
+          architecture: ${{ matrix.architecture }}
       - name: Test disposable NTFS archives and launcher commands
         shell: pwsh
         env:
           PYTHONPATH: plugins/claudexx;tests
+          EXPECTED_PYTHON_PLATFORM: ${{ matrix.python_platform }}
         run: |
           $fixture = Join-Path $env:RUNNER_TEMP ("cx-" + [guid]::NewGuid().ToString("N").Substring(0, 10))
           foreach ($dir in @('home', 'roaming', 'local', 'tmp', 'claude', 'codex', 'bridge')) {
@@ -55,9 +69,12 @@ jobs:
           $env:CODEXP_HOME = Join-Path $fixture 'bridge'
           try {
             $suite = @'
+          import os
           import sys
+          import sysconfig
           import unittest
 
+          assert sysconfig.get_platform() == os.environ["EXPECTED_PYTHON_PLATFORM"]
           tests = unittest.defaultTestLoader.loadTestsFromNames([
               "windows_storage_probe", "windows_archive_probe", "windows_command_probe",
           ])

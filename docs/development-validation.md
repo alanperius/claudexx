@@ -11,6 +11,13 @@ also ran the NTFS and command regression suites. See the
 [native Windows result](https://github.com/alanperius/claudexx/actions/runs/49686945087)
 and the [Windows regression result](https://github.com/alanperius/claudexx/actions/runs/49686945057).
 
+The hosted Windows 11 ARM64 job ran the 29 NTFS and PowerShell regression
+tests with native ARM64 Python. It verified the ARM64 executable headers of
+both official CLIs, installed the beta.6 package from a local catalog and
+completed ten paired cycles with loopback providers and explicit foreground
+App Server attachment. The fixture also checked closed-session recovery,
+clipboard, and reinstall. [Windows ARM64 result](https://github.com/alanperius/claudexx/actions/runs/49694643531)
+
 A separate clean Windows marketplace fixture installed Codex directly from
 the public Git repository over HTTPS. The Claude native client did not clone
 the remote catalog in that fixture. Registering a local catalog cloned with
