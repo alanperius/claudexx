@@ -119,6 +119,16 @@ class ForegroundPreflightTest(unittest.TestCase):
             with self.assertRaisesRegex(AssertionError, "changed=1, line_endings_only=1"):
                 fixture.assert_package(self.home, source)
 
+    def test_https_cache_verification_requires_exact_filename_case(self):
+        source = self.work / "source"
+        source.mkdir()
+        member = Path("fictional.txt")
+        (source / member).write_bytes(b"synthetic\n")
+        (self.home / "Fictional.txt").write_bytes(b"synthetic\n")
+        with patch.object(fixture.package_files, "PLUGIN", [member]):
+            with self.assertRaisesRegex(AssertionError, "missing=1, extra=1, changed=0"):
+                fixture.assert_package(self.home, source)
+
     def test_reinstall_verifies_archive_and_binding_after_each_operation(self):
         bridge = self.work / "bridge"
         bridge.mkdir()

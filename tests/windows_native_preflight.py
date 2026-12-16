@@ -57,8 +57,8 @@ def run(command, cwd, env, timeout=30, *, version_output=False):
 
 
 def assert_package(cache, plugin):
-    expected = {relative: package_files.read_member(plugin, relative) for relative in package_files.PLUGIN}
-    installed = {path.relative_to(cache): path.read_bytes() for path in cache.rglob("*") if path.is_file()}
+    expected = {relative.as_posix(): package_files.read_member(plugin, relative) for relative in package_files.PLUGIN}
+    installed = {path.relative_to(cache).as_posix(): path.read_bytes() for path in cache.rglob("*") if path.is_file()}
     if installed != expected:
         changed = [path for path in expected.keys() & installed.keys() if installed[path] != expected[path]]
         line_endings = sum(installed[path].replace(b"\r\n", b"\n") == expected[path].replace(b"\r\n", b"\n")
@@ -67,8 +67,8 @@ def assert_package(cache, plugin):
                              f"extra={len(installed.keys() - expected.keys())}, changed={len(changed)}, "
                              f"line_endings_only={line_endings}.")
     digest = hashlib.sha256()
-    for path, data in sorted(installed.items()):
-        digest.update(path.as_posix().encode() + b"\x00" + hashlib.sha256(data).digest())
+    for name, data in sorted(installed.items()):
+        digest.update(name.encode() + b"\x00" + hashlib.sha256(data).digest())
     return digest.hexdigest()
 
 
