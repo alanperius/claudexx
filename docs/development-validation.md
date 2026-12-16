@@ -56,6 +56,29 @@ receipt writes. The two paired hosts ran inside the guest with simulated
 providers. [Integrated WSL2 result](https://github.com/alanperius/claudexx/actions/runs/49721492731)
 
 
+At candidate `74af40b`, ordinary `codex resume` reached the managed
+Codex App Server in ten paired cycles each on hosted macOS 26 Apple
+Silicon, standalone Linux x64, and Ubuntu 24.04 x64 inside WSL2. Each
+suite included an embedded-server control. The loopback provider verified
+a different process marker for that control and the managed process
+marker for every paired request. The WSL2 suite also rebuilt the exact
+ZIP and passed two more paired cycles with a Windows-mounted worktree
+and private state on guest ext4.
+[Managed macOS result](https://github.com/alanperius/claudexx/actions/runs/49725965805) ·
+[Native Linux result](https://github.com/alanperius/claudexx/actions/runs/49725395133) ·
+[Managed WSL2 result](https://github.com/alanperius/claudexx/actions/runs/49725629454)
+
+The stabilized Ubuntu candidate ran the official Codex 0.178.0 and Claude
+Code 2.1.347 binaries in Ubuntu 22.04 x64 and Ubuntu 24.04 ARM64 containers
+on matching hosted CPU architectures. Each container ran 134 Python tests,
+skipped two macOS-only clipboard tests, rebuilt the same ZIP, and finished
+ten paired Push/Pull cycles through ordinary managed resume. Simulated
+providers accessible on loopback distinguished the managed process from an
+embedded control. The storage suite verified that rewriting archive bytes
+without changing metadata invalidates a cleanup confirmation, and that
+source reappearance during verification preserves the archive.
+[Native Ubuntu results](https://github.com/alanperius/claudexx/actions/runs/49729138801)
+
 ## 0.3.0-beta.4
 
 On macOS Apple Silicon, ten cycles alternated Push and Pull with Claude Code

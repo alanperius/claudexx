@@ -4,14 +4,14 @@ if ($env:GITHUB_ACTIONS -cne 'true' -or
     $env:GITHUB_REPOSITORY -cne 'alanperius/claudexx' -or
     $env:GITHUB_REPOSITORY_ID -cne '1496798655' -or
     $env:GITHUB_EVENT_NAME -cne 'push' -or
-    $env:GITHUB_REF -cne 'refs/heads/ci/bounded-app-server-cleanup' -or
+    $env:GITHUB_REF -cne 'refs/heads/ci/windows-orphan-archive' -or
     $env:CLAUDEXX_RUNNER_ENVIRONMENT -cne 'github-hosted' -or
     $env:RUNNER_OS -cne 'Windows' -or $env:RUNNER_ARCH -ine $Architecture) {
   throw 'The test requires its pinned GitHub-hosted Windows runner.'
 }
 
-$product = '74af40b1853d2705e84ce8299e4664a2924b96de'
-$productTree = 'c6c9982490ff3342dd205ede1adfa24f255ee07d'
+$product = '4b5029af52697183610f340c3eab7dc49d233ef5'
+$productTree = '1c4bce6d636ce82ae94a97684cc7570ddbae8cfe'
 if ($Architecture -ceq 'x64') {
   $codexTarget = 'x86_64-pc-windows-msvc'
   $codexSha = 'b46485bda8f31d2368e59f6afab21dacc0497b2324c72c64ed36e3cbc017ba64'
@@ -57,8 +57,15 @@ try {
     $saved[$key] = [Environment]::GetEnvironmentVariable($key)
     [Environment]::SetEnvironmentVariable($key, $isolated[$key])
   }
-  & python -B -m unittest test_daemon_transport.AppServerCleanup
-  if ($LASTEXITCODE -ne 0) { throw 'The Windows cleanup fixture did not pass.' }
+  & python -B -m unittest test_daemon_transport.AppServerCleanup windows_archive_probe windows_storage_probe
+  if ($LASTEXITCODE -ne 0) { throw 'The Windows transport or archive fixtures did not pass.' }
+  $zip = Join-Path $lab 'candidate.zip'
+  & python -B tools/build_plugin.py $zip
+  if ($LASTEXITCODE -ne 0 -or (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() -cne
+      '40e15aaf0ef27e5a6168ef02b3818be202267213769d17af7bda34ed7abc1dd8') {
+    throw 'The Windows candidate ZIP did not match the reviewed contents.'
+  }
+  Write-Output 'Exact Windows candidate ZIP verified.'
 } finally {
   foreach ($key in $saved.Keys) { [Environment]::SetEnvironmentVariable($key, $saved[$key]) }
 }
@@ -79,7 +86,7 @@ function Replace-FixtureValue([string] $relative, [string] $old, [string] $new) 
   }
   [IO.File]::WriteAllText($file, $source.Replace($old, $new))
 }
-Replace-FixtureValue 'tests/windows_temporary_account.py' "refs/heads/$fixtureBranch" 'refs/heads/ci/bounded-app-server-cleanup'
+Replace-FixtureValue 'tests/windows_temporary_account.py' "refs/heads/$fixtureBranch" 'refs/heads/ci/windows-orphan-archive'
 Replace-FixtureValue 'tests/windows_native_preflight.py' 'codex_version, claude_version = "0.177.4", "2.1.347"' `
   'codex_version, claude_version = "0.178.0", "2.1.347"'
 Replace-FixtureValue 'tests/windows_temporary_account.py' '"RUNNER_ARCH": "ARM64"' `

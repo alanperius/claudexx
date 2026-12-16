@@ -1,14 +1,14 @@
-name: Bounded App Server cleanup diagnostic on Windows
+name: Orphan archive diagnostic with native Windows agents
 
 on:
   push:
-    branches: [ci/bounded-app-server-cleanup]
+    branches: [ci/windows-orphan-archive]
 
 permissions:
   contents: read
 
 concurrency:
-  group: bounded-app-server-cleanup-windows-${{ github.ref }}
+  group: windows-orphan-archive-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
