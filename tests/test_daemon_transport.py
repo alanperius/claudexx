@@ -3,16 +3,19 @@
 import base64
 from contextlib import contextmanager
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
 import socket
 import struct
+import subprocess
+import sys
 import tempfile
 import threading
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
 from codexp_cli import codexp, history, transport
 
@@ -69,6 +72,66 @@ def read_client_frame(stream):
     mask = stream.read(4)
     payload = bytes(byte ^ mask[index & 3] for index, byte in enumerate(stream.read(length)))
     return opcode & 0x0F, payload
+
+
+class AppServerCleanup(unittest.TestCase):
+    def owned_server(self):
+        server = codexp.AppServer("fixture", Path("."))
+        server.process = Mock()
+        server.web_socket = None
+        server.reader = Mock(ident=1)
+        server.reader.is_alive.return_value = False
+        return server
+
+    def test_waits_are_bounded_and_cleanup_does_not_replace_the_transfer_error(self):
+        server = self.owned_server()
+        server.process.wait.side_effect = subprocess.TimeoutExpired("fictional", 1)
+        primary = history.TransferError("fixture request interrupted")
+        with self.assertRaises(history.TransferError) as caught:
+            try:
+                raise primary
+            finally:
+                server.__exit__(*sys.exc_info())
+        self.assertIs(caught.exception, primary)
+        self.assertEqual(server.process.wait.call_args_list, [call(timeout=5), call(timeout=3), call(timeout=2)])
+        server.process.terminate.assert_called_once_with()
+        server.process.kill.assert_called_once_with()
+        server.reader.join.assert_called_once_with(timeout=2)
+        server.process.stdout.close.assert_not_called()
+
+    def test_exiting_does_not_close_a_pipe_owned_by_a_reader_still_waiting(self):
+        server = self.owned_server()
+        server.reader.is_alive.return_value = True
+        with self.assertRaisesRegex(history.TransferError, "did not shut down"):
+            server.__exit__(None, None, None)
+        server.process.wait.assert_called_once_with(timeout=5)
+        server.reader.join.assert_called_once_with(timeout=2)
+        server.process.stdout.close.assert_not_called()
+
+    def test_failed_reader_start_reaps_only_the_new_process(self):
+        process = Mock()
+        start_failure = OSError("fixture thread start failed")
+        reader = Mock(ident=None)
+        reader.start.side_effect = start_failure
+        with (patch.object(codexp.subprocess, "Popen", return_value=process),
+              patch.object(codexp.threading, "Thread", return_value=reader),
+              self.assertRaises(OSError) as caught):
+            with codexp.AppServer("fixture", Path(".")):
+                self.fail("Started the failed reader.")
+        self.assertIs(caught.exception, start_failure)
+        process.stdin.close.assert_called_once_with()
+        process.wait.assert_called_once_with(timeout=5)
+        process.stdout.close.assert_called_once_with()
+        process.terminate.assert_not_called()
+        reader.join.assert_not_called()
+
+    def test_reader_closes_its_own_output_and_signals_eof(self):
+        server = self.owned_server()
+        server.process.stdout = io.StringIO('{"method": "fixture"}\n')
+        server.read_stream()
+        self.assertEqual(server.messages.get_nowait(), {"method": "fixture"})
+        self.assertIsNone(server.messages.get_nowait())
+        self.assertTrue(server.process.stdout.closed)
 
 
 @unittest.skipUnless(hasattr(os, "geteuid"), "Unix socket checks")
