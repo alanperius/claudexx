@@ -2,6 +2,7 @@
 
 from contextlib import suppress
 import json
+from pathlib import Path
 import re
 import time
 from unittest.mock import patch
@@ -211,7 +212,8 @@ def main():
         claude.bridge_binding = binding
         return original(claude, codex, anthropic, openai, binding, *args)
 
-    with (patch.object(fixture, "ClaudeTerminal", ObservedClaude), patch.object(fixture, "Terminal", ObservedCodex),
+    with (patch.object(fixture, "ROOT", Path.cwd()), patch.object(fixture, "ClaudeTerminal", ObservedClaude),
+          patch.object(fixture, "Terminal", ObservedCodex),
           patch.object(fixture, "exercise_rounds", exercise)):
         fixture.main()
 

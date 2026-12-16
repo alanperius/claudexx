@@ -39,15 +39,15 @@ git init --bare --quiet "$stage/product.git"
 git -C "$stage/product.git" -c protocol.file.allow=always fetch --quiet --no-tags "$stage/product.bundle" "$fixture_ref"
 product=$(git -C "$stage/product.git" rev-parse --verify FETCH_HEAD)
 product_tree=$(git -C "$stage/product.git" rev-parse --verify 'FETCH_HEAD^{tree}')
-test "$product" = 3fa2aa51f30743c5108ca32a9bf93b0312c71300
-test "$product_tree" = 152c23cd1f3c3098be19693f7dde5728c33f6bcd
+test "$product" = a1aac8699a4973b2d720b559462cecee893955dd
+test "$product_tree" = 25c7677c722a84efc655e7c6d554cc43987ac889
 git -C "$stage/product.git" -c tar.umask=0022 archive --format=tar --output="$stage/product.tar" "$product"
 tar --extract --same-permissions --file "$stage/product.tar" --directory "$stage/repo"
 git init --bare --quiet "$stage/tree-check.git"
 git --git-dir "$stage/tree-check.git" --work-tree "$stage/repo" \
     -c core.bare=false -c core.fileMode=true -c core.autocrlf=false add --all --force
 archive_tree=$(git --git-dir "$stage/tree-check.git" write-tree)
-if [ "$archive_tree" != 152c23cd1f3c3098be19693f7dde5728c33f6bcd ]; then
+if [ "$archive_tree" != "$product_tree" ]; then
     echo "The extracted fixture does not match the pinned Git tree." >&2
     exit 1
 fi
@@ -60,6 +60,14 @@ test "$(git -C "$stage/product.git" rev-parse --verify "${previous}^{tree}")" = 
 git -C "$stage/product.git" -c tar.umask=0022 archive --format=tar --output="$stage/previous.tar" "$previous" plugins/claudexx
 tar --extract --same-permissions --file "$stage/previous.tar" --directory "$stage/previous"
 test -x "$stage/previous/plugins/claudexx/bin/codexp"
+
+# Keep the paired harness constant across the Linux and Windows-development product tests.
+pair_fixture=3fa2aa51f30743c5108ca32a9bf93b0312c71300
+git -C "$stage/product.git" merge-base --is-ancestor "$pair_fixture" "$product"
+test "$(git -C "$stage/product.git" rev-parse --verify "${pair_fixture}^{tree}")" = 152c23cd1f3c3098be19693f7dde5728c33f6bcd
+mkdir "$stage/pair-fixture"
+git -C "$stage/product.git" archive --format=tar --output="$stage/pair-fixture.tar" "$pair_fixture" tests
+tar --extract --same-permissions --file "$stage/pair-fixture.tar" --directory "$stage/pair-fixture"
 
 tar --extract --gzip --file "$stage/codex.tar.gz" --directory "$stage/codex"
 install -m 0755 "$stage/claude.bin" "$stage/claude/claude"
@@ -97,7 +105,7 @@ exec setpriv --reuid=1000 --regid=1000 --clear-groups --no-new-privs \
     XDG_CONFIG_HOME="$stage/home/.config" XDG_STATE_HOME="$stage/home/.local/state" \
     GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=file \
     PYTHONPATH="plugins/claudexx:tests:.:$stage/wheels/pyte.whl:$stage/wheels/wcwidth.whl" \
-    python3 -B - "$stage/claude/claude" "$stage/observer.py" "$stage/previous/plugins/claudexx" <<'PYTHON'
+    python3 -B - "$stage/claude/claude" "$stage/observer.py" "$stage/previous/plugins/claudexx" "$stage/pair-fixture/tests" <<'PYTHON'
 from pathlib import Path
 import json
 import os
@@ -132,6 +140,7 @@ with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
     assert summary["native_codex"] is True and summary["same_thread_increment"] is True
     assert summary["return_through_claude_hooks"] == "simulated"
 print("WSL2 beta.4 rollback and reinstall passed with native Codex and simulated Claude hooks.", flush=True)
-run([sys.argv[2], "--claude", sys.argv[1]], check=True)
+paired_env = {**os.environ, "PYTHONPATH": f"{sys.argv[4]}:{os.environ['PYTHONPATH']}"}
+run([sys.argv[2], "--claude", sys.argv[1]], check=True, env=paired_env)
 PYTHON
 ISOLATED
