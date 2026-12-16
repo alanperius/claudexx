@@ -1,0 +1,5 @@
+# Keep distributed text identical when Git checks it out on Windows.
+/plugins/claudexx/** text=auto eol=lf
+/.agents/plugins/marketplace.json text eol=lf
+/.claude-plugin/marketplace.json text eol=lf
+/LICENSE text eol=lf

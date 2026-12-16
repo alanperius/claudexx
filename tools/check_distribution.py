@@ -1,13 +1,21 @@
 #!/usr/bin/env python3
 """Check marketplace metadata and reproducibility on the current toolchain."""
 
+import argparse
 import json
 from pathlib import Path
+import subprocess
 import tempfile
 import zipfile
 
 from build_plugin import build, PACKAGE, ROOT
 from codexp_cli.package_files import PLUGIN, read_member
+
+
+CATALOGS = (
+    (".claude-plugin/marketplace.json", ".claude-plugin/plugin.json"),
+    (".agents/plugins/marketplace.json", ".codex-plugin/plugin.json"),
+)
 
 
 def document(directory, relative):
@@ -16,10 +24,7 @@ def document(directory, relative):
 
 def check_marketplaces():
     version = (PACKAGE / "codexp_cli/VERSION").read_text(encoding="utf-8").strip()
-    for catalog, manifest in (
-        (".claude-plugin/marketplace.json", ".claude-plugin/plugin.json"),
-        (".agents/plugins/marketplace.json", ".codex-plugin/plugin.json"),
-    ):
+    for catalog, manifest in CATALOGS:
         plugins = document(ROOT, catalog)["plugins"]
         plugin_data = document(PACKAGE, manifest)
         sources = [entry["source"] for entry in plugins if entry["name"] == plugin_data["name"]]
@@ -28,6 +33,18 @@ def check_marketplaces():
         if (ROOT / source_path).resolve() != PACKAGE or plugin_data["version"] != version:
             raise ValueError(f"Incorrect package source or version in {catalog} / {manifest}")
     return version
+
+
+def check_committed_members():
+    """Reject line-ending conversion or other differences in the release checkout."""
+    plugin = PACKAGE.relative_to(ROOT)
+    files = [Path("LICENSE"), *(Path(catalog) for catalog, _ in CATALOGS),
+             *(plugin / member for member in PLUGIN)]
+    for relative in files:
+        blob = subprocess.check_output(["git", "cat-file", "blob", f"HEAD:{relative.as_posix()}"],
+                                       cwd=ROOT, stdin=subprocess.DEVNULL, timeout=10)
+        if read_member(ROOT, relative) != blob:
+            raise ValueError(f"Distribution checkout differs from the committed file: {relative.as_posix()}")
 
 
 def check_zip():
@@ -50,6 +67,10 @@ def check_zip():
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--committed", action="store_true", help="compare every distributed file with its HEAD blob")
+    if parser.parse_args().committed:
+        check_committed_members()
     version = check_marketplaces()
     check_zip()
     print(f"Claudexx {version}: two identical ZIPs, {len(PLUGIN)} package members, both catalogs checked")
