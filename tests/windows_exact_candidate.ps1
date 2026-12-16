@@ -77,6 +77,20 @@ function Replace-FixtureValue([string] $relative, [string] $old, [string] $new) 
 Replace-FixtureValue 'tests/windows_temporary_account.py' "refs/heads/$fixtureBranch" 'refs/heads/ci/windows-exact-candidate'
 if ($Architecture -ceq 'x64') {
   Replace-FixtureValue 'tests/windows_native_preflight.py' 'branch = "ci-beta6-https-fixture"' ('branch = "' + $marketplaceBranch + '"')
+  $previous = '416739089a59192cfbdefa15df21fa6af5a26736'
+  $tree = & git rev-parse "$previous^{tree}"
+  if ($LASTEXITCODE -ne 0 -or $tree -cne '74bfa5fe29219c07f28dc0b5616efd5afb5f39f9') {
+    throw 'The previous Windows development snapshot did not match its pin.'
+  }
+  $previousTar = Join-Path $lab 'previous-package.tar'
+  & git archive --format=tar --output=$previousTar $previous -- plugins/claudexx
+  if ($LASTEXITCODE -ne 0) { throw 'Could not export the previous Windows package fixture.' }
+  $previousDirectory = Join-Path $env:GITHUB_WORKSPACE 'windows-previous-package'
+  New-Item -ItemType Directory -Path $previousDirectory | Out-Null
+  & tar.exe -xf $previousTar -C $previousDirectory
+  if ($LASTEXITCODE -ne 0) { throw 'Could not extract the previous Windows package fixture.' }
+  & python -B tests/windows_exact_version_cycle.py
+  if ($LASTEXITCODE -ne 0) { throw 'Could not configure the versioned Windows rollback fixture.' }
 }
 
 function Get-VerifiedFile($url, $out, $expected) {
