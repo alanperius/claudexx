@@ -46,9 +46,11 @@ python.exe --version
 ```
 
 In WSL2, follow the Linux steps inside the guest, using the Linux version of
-both CLIs. Keep the agent profiles and bridge archive on the guest filesystem.
-A project folder on a Windows-mounted drive passed a separate test with this
-configuration. See the [WSL2 validation](development-validation.md#030-beta6-candidate).
+both CLIs. Keep `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `CODEXP_HOME` on the
+guest filesystem, such as the distro's ext4 home. Claudexx refuses private
+profiles or state on detected Windows-backed mounts such as `/mnt/c`. You
+can keep a project on a Windows-mounted drive and use the Linux CLIs with
+private state on guest ext4. See the [WSL2 validation](development-validation.md#030-beta6-candidate).
 
 ### Install from GitHub over HTTPS
 

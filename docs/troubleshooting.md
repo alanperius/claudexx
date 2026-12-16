@@ -74,6 +74,18 @@ both `wl-copy` and `wl-paste` if you want automatic copying. On X11,
 `xclip` or `xsel` can use the clipboard selection. SSH and headless
 sessions can use the command without a clipboard.
 
+## WSL asks for guest storage
+
+Run both Linux CLIs inside the same WSL distro. In that guest, check where
+`CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `CODEXP_HOME` point. Put the profiles and
+bridge state under the guest home filesystem. Paths under `/mnt/c` can still
+give both agents a project working directory. Drop any overrides for Codex or
+Claudexx that point to Windows-backed data when setting up a fresh guest
+installation. For an existing link, keep its original state and profiles for
+recovery before choosing another location.
+
+[Set up the Linux CLIs and an isolated profile](install.md#native-windows-and-wsl2).
+
 ## Windows reports a profile or permission error
 
 Start both CLIs as the same standard Windows user. Use a Claude profile and

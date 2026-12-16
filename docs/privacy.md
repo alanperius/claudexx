@@ -22,6 +22,12 @@ list for its managed files. The host applications manage their own transcript
 permissions. Claudexx does not encrypt this data
 itself. The default has no automatic expiry.
 
+On WSL2, keep the agent profiles and bridge state on the guest filesystem.
+Windows-backed mounts can show Linux permission metadata while Windows
+access controls continue to apply. Windows applications that access guest
+files through `\\wsl$` use the distribution's default Linux user permissions.
+[WSL file permissions](https://learn.microsoft.com/en-us/windows/wsl/file-permissions).
+
 Deleting the original Claude JSONL can leave its filtered archive searchable.
 Uninstalling or updating either plugin can also leave archives, receipts,
 lookups and backups. Confirming a return advances its checkpoint. The receipt
