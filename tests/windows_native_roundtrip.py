@@ -1,6 +1,6 @@
 """Round-trip the official Windows CLIs in a private desktop with local providers."""
 
-from contextlib import suppress
+from contextlib import ExitStack, suppress
 import ctypes
 import json
 from pathlib import Path
@@ -10,10 +10,12 @@ import subprocess
 import sys
 import tempfile
 import time
+from uuid import uuid4
 
 from codexp_cli import history, package_files
 from codexp_cli import windows_clipboard as clipboard
-from native_console_fixture import ClaudeScreenTimeout, exercise_rounds, fixture_transcript
+from native_console_fixture import (ClaudeScreenTimeout, assert_request_budget, codex_turn, exercise_rounds,
+                                    fixture_transcript, new_return, text_blocks)
 from windows_backend_trace import parse_sites
 from windows_native_console import ReturnCommandNotDisplayed, WindowsClaude, WindowsTerminal
 
@@ -45,6 +47,7 @@ CLAUDE_FIXTURE_STAGES = frozenset({
     "ready composer", "visible draft", "workspace dialog", "selected fixture workspace",
     "fixture workspace", "selected placeholder key", "Claude editor", "first transfer",
     "Pull", "marker recovery", "ordinary follow-up", "independent Claude decision", "incremental transfer",
+    "linked Claude resumed by UUID", "resumed Claude response", "resumed return retry armed",
 })
 CLAUDE_SCREEN_HINTS = {
     "Quick safety check": "workspace-dialog",
@@ -330,6 +333,62 @@ def isolated_clipboard():
         clipboard.close_clipboard()
 
 
+def verify_resumed_return(launch_claude, codex_tui, anthropic, openai, binding, launcher, workspace, env,
+                          sid, thread, number, progress):
+    marker = f"Codex-cycle-{number}-{uuid4().hex[:24]}"
+    codex_turn(codex_tui, openai, f"Synthetic update: {marker}", marker)
+    state = json.loads(binding.read_bytes())
+    previous = state["return_pending"]["receipt"]
+    counts = len(openai.received), len(anthropic.captured)
+    offset = len(codex_tui.output)
+    codex_tui.prompt("$to-claude")
+    codex_tui.wait(b"$claudexx:to-claude", after=offset)
+    codex_tui.send(b"\r")
+    receipt = new_return(codex_tui, binding, previous, (openai, anthropic), counts)
+    assert isolated_clipboard() == f"claude --resume {sid}".encode()
+
+    def request(terminal, question, reply, expected):
+        start = len(anthropic.captured)
+        terminal.submit(question)
+        deadline = time.monotonic() + 16
+        matching = []
+        while time.monotonic() < deadline and not matching:
+            terminal.drain()
+            matching = [item for item in anthropic.captured[start:] if question in json.dumps(item)]
+        assert len(matching) == 1, "The resumed Claude request did not reach the fixture provider."
+        terminal.wait_screen(lambda view: reply in view and terminal.ready(view), "resumed Claude response")
+        assert sum(part.count(marker) for part in text_blocks(matching[0])) == expected
+
+    with launch_claude(sid) as terminal:
+        terminal.wait_screen(terminal.ready, "linked Claude resumed by UUID")
+        request(terminal, f"Native Claude fixture question {number}. What changed after resume?", marker, 1)
+        attempted = json.loads(binding.read_bytes())["return_attempt"]
+        assert attempted["receipt"] == receipt
+        request(terminal, f"Independent follow up {number}.", "Mock reply.", 0)
+        assert json.loads(binding.read_bytes())["return_attempt"] == attempted
+
+        before_retry = len(anthropic.captured)
+        terminal.submit("/to-claude --retry")
+        terminal.wait_screen(lambda view: "Updates ready for your next message" in view, "resumed return retry armed")
+        retried = json.loads(binding.read_bytes())
+        assert retried["return_pending"]["receipt"] == retried["return_retry"] == receipt
+        assert len(anthropic.captured) == before_retry
+        request(terminal, f"Native Claude fixture question {number}. What changed after retry?", marker, 1)
+        state = json.loads(binding.read_bytes())
+        assert state["return_attempt"] != attempted and state["return_attempt"]["receipt"] == receipt
+        assert "return_checkpoint" not in state
+
+        command = [sys.executable, "-I", "-B", str(launcher), "return-history", sid, receipt, "--ack"]
+        status, _, _ = run_launcher_probe(command, workspace, env, b"")
+        assert status == 0
+        state = json.loads(binding.read_bytes())
+        assert state["thread_id"] == thread and state["uuid"] == sid
+        assert state["return_checkpoint"]["last_receipt"] == receipt and not state.get("return_pending")
+
+    assert (len(openai.received), len(anthropic.captured)) == (counts[0], counts[1] + 3)
+    progress("Closed Claude resumed by UUID; explicit retry and acknowledgement passed with no local preparation requests.")
+
+
 def start_round_trips(claude, codex, work, workspace, env, server, claude_cache, codex_cache, anthropic, openai,
                       rounds, progress, *, diagnose_hook=False):
     hook = codex_cache / "hooks" / "codex.json"
@@ -338,9 +397,14 @@ def start_round_trips(claude, codex, work, workspace, env, server, claude_cache,
     profile = Path(env["CLAUDE_CONFIG_DIR"])
     (profile / ".claude.json").write_text(json.dumps({"hasCompletedOnboarding": True, "theme": "dark"}), encoding="utf-8")
     sid, source = fixture_transcript(profile, workspace, "2.1.347")
+
+    def launch_claude(session):
+        return WindowsClaude([str(claude), "--resume", str(session), "--model", "haiku", "--effort", "low", "--tools", ""],
+                             workspace, env)
+
     progress("Opening the official Claude TUI in the disposable profile")
-    with WindowsClaude([str(claude), "--resume", str(source), "--model", "haiku", "--effort", "low", "--tools", ""],
-                        workspace, env) as claude_terminal:
+    with ExitStack() as initial_claude:
+        claude_terminal = initial_claude.enter_context(launch_claude(source))
         try:
             claude_terminal.approve_fixture_workspace()
             claude_terminal.submit("/to-codex --claude-alias claude")
@@ -365,6 +429,11 @@ def start_round_trips(claude, codex, work, workspace, env, server, claude_cache,
                 codex_terminal.wait(b"state=idle:app=codex")
                 exercise_rounds(claude_terminal, codex_terminal, anthropic, openai, binding, isolated_clipboard,
                                 sid, thread, rounds, progress=progress)
+                assert_request_budget(anthropic, openai, rounds)
+                initial_claude.close()
+                verify_resumed_return(launch_claude, codex_terminal, anthropic, openai, binding,
+                                      claude_cache / "bin" / "codexp.py", workspace, env, sid, thread,
+                                      rounds + 1, progress)
         except ReturnCommandNotDisplayed as exc:
             describe_failed_push(exc, server, thread, workspace, hook, progress, diagnose_hook=diagnose_hook)
             raise

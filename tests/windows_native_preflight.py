@@ -90,7 +90,6 @@ def preflight(codex_binary, claude_binary, work, progress, *, rounds=0, diagnose
     (updater / "settings.json").write_text(json.dumps({"updater": {"autoUpdateEnabled": False}}), encoding="utf-8")
     with ExitStack() as stack:
         if rounds:
-            from native_console_fixture import assert_request_budget
             from native_fixture_providers import loopback_pair
             from windows_native_roundtrip import diagnostic_marketplace, start_round_trips
 
@@ -160,12 +159,11 @@ trust_level = "trusted"
             if rounds:
                 start_round_trips(claude_binary, codex_binary, work, workspace, env, server, claude_cache, codex_cache,
                                   anthropic, openai, rounds, progress, diagnose_hook=diagnose_hook)
-        if rounds:
-            assert_request_budget(anthropic, openai, rounds)
         return {"codex": codex_version, "claude": claude_version, "plugin_packages": version,
                 "claude_package_digest": digest, "codex_package_digest": codex_digest,
                 "instrumented_codex_hook": diagnose_hook, "conpty": True, "foreground_app_server": True,
-                "verified_round_trips": rounds, "codex_loopback_requests": len(openai.received) if rounds else 0,
+                "verified_round_trips": rounds, "verified_closed_resume_and_retry": bool(rounds),
+                "codex_loopback_requests": len(openai.received) if rounds else 0,
                 "claude_loopback_requests": len(anthropic.captured) if rounds else 0}
 
 
