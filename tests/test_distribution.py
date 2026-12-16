@@ -76,9 +76,9 @@ class Distribution(unittest.TestCase):
             command = [sys.executable, "-B", "tools/check_distribution.py", "--archive", str(archive),
                        "--sha256sums", str(checksum)]
 
-            def verify(revision, version):
-                return subprocess.run([*command, "--commit", revision, "--release-tag", version], cwd=source,
-                                      env=git_env, capture_output=True, text=True, timeout=30)
+            def verify(revision, version, *options):
+                return subprocess.run([*command, "--commit", revision, "--release-tag", version, *options],
+                                      cwd=source, env=git_env, capture_output=True, text=True, timeout=30)
 
             checksum.write_text(f"{digest}  {archive.name}\n", encoding="utf-8")
             verified = verify(commit, tag)
@@ -107,6 +107,25 @@ class Distribution(unittest.TestCase):
 
             archive.write_bytes(canonical)
             checksum.write_text(f"{digest}  {archive.name}\n", encoding="utf-8")
+            missing_tag = verify(commit, tag, "--require-tag")
+            self.assertNotEqual(missing_tag.returncode, 0)
+            self.assertIn("fetched release tag must resolve", missing_tag.stderr)
+            subprocess.run(["git", "-c", "user.name=Claudexx Fixture", "-c", "user.email=fixture@example.invalid",
+                            "tag", "-m", "Synthetic annotated release", tag, commit], cwd=source, env=git_env,
+                           check=True)
+            verified_tag = verify(commit, tag, "--require-tag")
+            self.assertEqual(verified_tag.returncode, 0, verified_tag.stderr)
+            subprocess.run(["git", "-c", "user.name=Claudexx Fixture", "-c", "user.email=fixture@example.invalid",
+                            "commit", "--allow-empty", "-qm", "Same package on a different commit"],
+                           cwd=source, env=git_env, check=True)
+            different_commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=source, env=git_env,
+                                                       text=True).strip()
+            same_package = verify(different_commit, tag)
+            self.assertEqual(same_package.returncode, 0, same_package.stderr)
+            wrong_tag = verify(different_commit, tag, "--require-tag")
+            self.assertNotEqual(wrong_tag.returncode, 0)
+            self.assertIn("fetched release tag must resolve", wrong_tag.stderr)
+
             subprocess.run(["git", "update-index", "--chmod=-x", "--", launcher],
                            cwd=source, env=git_env, check=True)
             subprocess.run(["git", "-c", "user.name=Claudexx Fixture", "-c", "user.email=fixture@example.invalid",

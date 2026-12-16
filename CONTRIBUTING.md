@@ -48,5 +48,11 @@ The check compares the checkout's package files and catalogs to their committed
 Git blobs and verifies their Git modes, including the executable launcher used
 by marketplace installs. It checks the package version, rebuilds the ZIP twice, and compares
 its exact bytes and SHA-256 with the supplied release files. The checksum file
-should contain one entry naming that ZIP. Verify the tag's resolved commit on
-GitHub before choosing the checkout for the post-publication check.
+should contain one entry naming that ZIP.
+
+For the post-publication check, fetch the tag from the official repository in
+an isolated clone and keep `approved_commit` set to the SHA previously reviewed.
+Download the release ZIP and `SHA256SUMS` from GitHub Releases, then repeat the
+command with `--require-tag`. The check resolves the fetched tag to a commit and
+requires it to match both the approved SHA and the checkout, even when two
+commits build identical ZIPs.

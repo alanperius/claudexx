@@ -105,6 +105,8 @@ def main():
     parser.add_argument("--committed", action="store_true", help="compare every distributed file with its HEAD blob")
     parser.add_argument("--commit", help="full reviewed commit ID for release verification")
     parser.add_argument("--release-tag", help="expected release version with its v prefix")
+    parser.add_argument("--require-tag", action="store_true",
+                        help="require the fetched Git tag to resolve to the reviewed commit")
     parser.add_argument("--archive", type=Path, help="release ZIP to verify")
     parser.add_argument("--sha256sums", type=Path, help="published checksum file")
     args = parser.parse_args()
@@ -112,6 +114,8 @@ def main():
     checking_release = all(item is not None for item in release_inputs)
     if any(item is not None for item in release_inputs) and not checking_release:
         parser.error("Release verification requires --commit, --release-tag, --archive and --sha256sums.")
+    if args.require_tag and not checking_release:
+        parser.error("--require-tag requires release verification inputs.")
     if checking_release:
         head = subprocess.check_output(["git", "rev-parse", "--verify", "HEAD^{commit}"],
                                        cwd=ROOT, stdin=subprocess.DEVNULL, timeout=10).decode("ascii").strip()
@@ -122,6 +126,11 @@ def main():
     version = check_marketplaces()
     if checking_release and args.release_tag != f"v{version}":
         parser.error("The release tag does not match the committed package version.")
+    if args.require_tag:
+        tagged = subprocess.run(["git", "rev-parse", "--verify", f"refs/tags/{args.release_tag}^{{commit}}"],
+                                cwd=ROOT, stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
+        if tagged.returncode or tagged.stdout.strip() != head.encode("ascii"):
+            parser.error("The fetched release tag must resolve to the exact reviewed commit.")
     rebuilt = check_zip()
     if checking_release:
         try:
