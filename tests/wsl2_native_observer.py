@@ -7,12 +7,16 @@ import time
 from unittest.mock import patch
 
 import native_agent_pair as fixture
+import pyte
 
 
 MODEL_SCREENS = ("marker recovery", "ordinary follow-up", "independent Claude decision")
 INPUT_SCREENS = ("ready composer", "visible draft")
 BLOCKERS = ("quick safety check", "do you want to use this api key?", "esc to interrupt")
 QUESTION = re.compile(r"Native Claude fixture question (\d+)\. What changed\?")
+CODEX_MODAL = ("1 hook is new or changed", "approve this request", "confirm $to-claude", "do you trust this",
+               "this conversation is open in another app", "use session directory")
+CODEX_SKILL = "$claudexx:to-claude"
 
 
 def composer_state(view, expected):
@@ -60,6 +64,67 @@ class ObservedCodex(fixture.Terminal):
         self.fixture_thread = thread
         self.fixture_server = binary, cwd, env
         super().__init__(binary, thread, cwd, env)
+        self.screen = pyte.Screen(132, 40)
+        self.stream = pyte.ByteStream(self.screen)
+        self.selected_skill_pending = False
+
+    def drain(self):
+        offset = len(self.output)
+        super().drain()
+        if len(self.output) != offset:
+            self.stream.feed(bytes(self.output[offset:]))
+
+    def composer_contains(self, command):
+        cursor = self.screen.cursor
+        display = self.screen.display
+        row = display[cursor.y].rstrip()
+        modal = any(heading in line.lower() for line in display for heading in CODEX_MODAL)
+        return not modal and row.lstrip() == f"› {command}" and cursor.x >= len(row)
+
+    def prompt(self, text):
+        if text != "$to-claude":
+            return super().prompt(text)
+        self.drain()
+        if self.composer_contains(text):
+            raise AssertionError("The WSL2 Codex composer already contained the fixture command.")
+        self.send(text.encode())
+        deadline = time.monotonic() + 16
+        while time.monotonic() < deadline:
+            offset = len(self.output)
+            self.drain()
+            if len(self.output) != offset and self.composer_contains(text):
+                self.drain()
+                if self.composer_contains(text):
+                    self.send(b"\r")
+                    return
+                break
+        raise AssertionError("The WSL2 Codex composer lost the verified fixture command.")
+
+    def wait(self, marker, *, after=0, timeout=16):
+        if marker != CODEX_SKILL.encode():
+            return super().wait(marker, after=after, timeout=timeout)
+        deadline = time.monotonic() + timeout
+        since = None
+        while time.monotonic() < deadline:
+            self.drain()
+            if len(self.output) > after and self.composer_contains(CODEX_SKILL):
+                now = time.monotonic()
+                if since is None:
+                    since = now
+                elif now - since >= 0.3:
+                    self.selected_skill_pending = True
+                    return
+            else:
+                since = None
+        raise AssertionError("The WSL2 Codex composer did not select the qualified fixture skill.")
+
+    def send(self, value):
+        if value == b"\r" and self.selected_skill_pending:
+            self.selected_skill_pending = False
+            self.drain()
+            if not self.composer_contains(CODEX_SKILL):
+                raise AssertionError("The selected WSL2 Codex skill changed before submission.")
+        return super().send(value)
 
     def marker_in_finalized_history(self, marker):
         binary, workspace, env = self.fixture_server
