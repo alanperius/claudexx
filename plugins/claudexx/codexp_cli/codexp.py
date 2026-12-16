@@ -278,10 +278,12 @@ class AppServer:
     def __enter__(self):
         home = codex_home((self.env or {}).get("CODEX_HOME")) if self.use_daemon else None
         endpoint = transport.daemon_socket(home) if home else None
+        if self.deadline is not None and time.monotonic() >= self.deadline:
+            raise h.TransferError("The Codex App Server deadline expired before opening the connection.")
         self.process = None
         self.web_socket = None
         if endpoint:
-            self.web_socket = transport.UnixWebSocket(endpoint)
+            self.web_socket = transport.UnixWebSocket(endpoint, deadline=self.deadline)
         else:
             self.process = subprocess.Popen(
                 [self.binary, "app-server", "--listen", "stdio://"], cwd=self.cwd,
@@ -353,6 +355,8 @@ class AppServer:
             else:
                 self.process.stdin.write(text + "\n")
                 self.process.stdin.flush()
+        except TimeoutError as exc:
+            raise h.TransferError("The local Codex App Server did not accept the request before the deadline.") from exc
         except (OSError, ValueError) as exc:
             raise h.TransferError("O App Server do Codex encerrou a conexão local.") from exc
 
@@ -377,11 +381,13 @@ class AppServer:
             return message
 
     def request(self, method, params, timeout=25):
-        self.request_id += 1
-        self.send({"id": self.request_id, "method": method, "params": params})
         deadline = time.monotonic() + timeout
         if self.deadline is not None:
             deadline = min(deadline, self.deadline)
+        if time.monotonic() >= deadline:
+            raise h.TransferError("The Codex App Server deadline expired before sending the request.")
+        self.request_id += 1
+        self.send({"id": self.request_id, "method": method, "params": params})
         self.early_events = []
         while True:
             message = self.receive(deadline)

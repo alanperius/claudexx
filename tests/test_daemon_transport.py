@@ -10,6 +10,7 @@ import socket
 import struct
 import tempfile
 import threading
+import time
 import unittest
 from unittest.mock import patch
 
@@ -46,12 +47,12 @@ def unix_fixture(path, respond):
                 raise AssertionError("Test-only Unix socket failed") from (errors[0] if errors else None)
 
 
-def upgrade(client, stream):
+def upgrade(client, stream, trailing_frame=b''):
     keys = [line.partition(b":")[2].strip() for line in iter(stream.readline, b"\r\n")
             if line.lower().startswith(b"sec-websocket-key:")]
     accept = base64.b64encode(hashlib.sha1(keys[0] + transport.WEBSOCKET_GUID).digest())
     client.sendall(b"HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\n"
-                   b"Upgrade: websocket\r\nSec-WebSocket-Accept: " + accept + b"\r\n\r\n")
+                   b"Upgrade: websocket\r\nSec-WebSocket-Accept: " + accept + b"\r\n\r\n" + trailing_frame)
 
 
 def frame(payload, opcode=1, final=True):
@@ -76,6 +77,60 @@ class DaemonTransport(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory(prefix="clx-ws-", dir="/tmp")
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name).resolve()
+
+    def test_expired_operation_neither_launches_nor_sends_a_request(self):
+        server = codexp.AppServer("unused", self.root, deadline=time.monotonic() - 1)
+        with (patch.object(codexp.subprocess, "Popen") as launch,
+              patch.object(server, "request") as initialize):
+            with self.assertRaisesRegex(history.TransferError, "deadline"):
+                with server:
+                    self.fail("An expired operation opened a process.")
+            launch.assert_not_called()
+            initialize.assert_not_called()
+        with patch.object(server, "send") as send:
+            with self.assertRaisesRegex(history.TransferError, "deadline"):
+                server.request("thread/read", {})
+            send.assert_not_called()
+
+    def test_partial_upgrade_respects_the_operation_deadline(self):
+        endpoint = self.root / "partial.sock"
+        received = threading.Event()
+
+        def wait_for_close(client):
+            with client.makefile("rb") as stream:
+                while stream.readline().strip():
+                    pass
+                client.sendall(b"HTTP/1.1 101 Switching Protocols\r\nConnection: Up")
+                received.set()
+                assert stream.read() == b""
+
+        with (unix_fixture(endpoint, wait_for_close),
+              patch.object(transport, "daemon_socket", return_value=endpoint),
+              patch.object(codexp.subprocess, "Popen") as launch):
+            deadline = time.monotonic() + 0.5
+            with self.assertRaisesRegex(history.TransferError, "deadline"):
+                with codexp.AppServer("unused", self.root, {"CODEX_HOME": str(self.root)}, use_daemon=True,
+                                     deadline=deadline):
+                    self.fail("Accepted an incomplete upgrade.")
+            self.assertLess(time.monotonic(), deadline + 0.65)
+            self.assertTrue(received.is_set())
+            launch.assert_not_called()
+
+    def test_upgrade_preserves_a_frame_buffered_with_the_last_header(self):
+        endpoint = self.root / "buffered.sock"
+        session_event = b'{"method":"fixture/ready"}'
+
+        def report(client):
+            with client.makefile("rb") as stream:
+                upgrade(client, stream, frame(session_event))
+                assert stream.read() == b""
+
+        with unix_fixture(endpoint, report):
+            connection = transport.UnixWebSocket(endpoint)
+            try:
+                self.assertEqual(next(connection.messages()), session_event.decode("ascii"))
+            finally:
+                connection.close()
 
     def test_existing_untrusted_endpoint_does_not_spawn_a_writer(self):
         control = self.root / "app-server-control"
