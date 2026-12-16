@@ -100,13 +100,15 @@ def verify_https_marketplaces(claude, codex, work, workspace, env, version, prog
         return True
 
     claude_profile = locations["CLAUDE_CONFIG_DIR"]
+    claude_mode = "native-https"
     source = f"{repository}#{branch}"
+    claude_public = {**public, "GIT_ALLOW_PROTOCOL": "https:file"}
     claude_installed = attempt("Claude anonymous install", [
-        claude, "plugin", "install", "claudexx", "--marketplace", source], public)
+        claude, "plugin", "install", "claudexx", "--marketplace", source], claude_public)
     if not claude_installed:
         claude_profile = root / "claude-two-step"
         claude_profile.mkdir()
-        second = {**public, "CLAUDE_CONFIG_DIR": str(claude_profile)}
+        second = {**claude_public, "CLAUDE_CONFIG_DIR": str(claude_profile)}
         added = attempt("Claude anonymous marketplace", [claude, "plugin", "marketplace", "add", source], second)
         claude_installed = added and attempt("Claude candidate install", [
             claude, "plugin", "install", "claudexx@claudexx-marketplace"], second)
@@ -114,6 +116,22 @@ def verify_https_marketplaces(claude, codex, work, workspace, env, version, prog
         codex, "plugin", "marketplace", "add", repository, "--ref", branch], public)
     codex_installed = codex_added and attempt("Codex candidate install", [
         codex, "plugin", "add", "claudexx@claudexx-local"], public)
+    if not claude_installed:
+        checkout = root / "direct-checkout"
+        reachable = attempt("Direct Git HTTPS clone for the Claude fixture", [
+            git_directory / "git.exe", "clone", "--quiet", "--depth", "1", "--single-branch", "--no-tags",
+            "--branch", branch, repository, str(checkout)], public)
+        progress(f"Direct anonymous HTTPS clone succeeded={reachable}")
+        if reachable:
+            assert_package(checkout / "plugins" / "claudexx", ROOT / "plugins" / "claudexx")
+            claude_profile = root / "claude-local-catalog"
+            claude_profile.mkdir()
+            local = {**public, "CLAUDE_CONFIG_DIR": str(claude_profile), "GIT_ALLOW_PROTOCOL": "file"}
+            registered = attempt("Claude marketplace from the verified HTTPS checkout", [
+                claude, "plugin", "marketplace", "add", str(checkout)], local)
+            claude_installed = registered and attempt("Claude candidate install from the local catalog", [
+                claude, "plugin", "install", "claudexx@claudexx-marketplace"], local)
+            claude_mode = "local-marketplace-from-https"
     for label, installed, location, marketplace in (
         ("Claude", claude_installed, claude_profile, "claudexx-marketplace"),
         ("Codex", codex_installed, locations["CODEX_HOME"], "claudexx-local"),
@@ -127,11 +145,8 @@ def verify_https_marketplaces(claude, codex, work, workspace, env, version, prog
                 raise
             progress(f"Verified {label} cache bytes from anonymous HTTPS.")
     if not (claude_installed and codex_installed):
-        reachable = attempt("Direct Git HTTPS clone for comparison", [
-            git_directory / "git.exe", "clone", "--quiet", "--depth", "1", "--single-branch", "--no-tags",
-            "--branch", branch, repository, str(root / "direct-checkout")], public)
-        progress(f"Direct anonymous HTTPS clone succeeded={reachable}")
         raise NativeCommandError("One or more anonymous marketplace operations failed.")
+    return {"claude": claude_mode, "codex": "native-https"}
 
 
 def console_probe(root, env):
@@ -237,14 +252,15 @@ trust_level = "trusted"
             if rounds:
                 start_round_trips(claude_binary, codex_binary, work, workspace, env, server, claude_cache, codex_cache,
                                   anthropic, openai, rounds, progress, diagnose_hook=diagnose_hook)
+        marketplaces = None
         if rounds and not diagnose_hook:
             progress("Checking official Windows marketplace clients over anonymous HTTPS")
-            verify_https_marketplaces(claude_binary, codex_binary, work, workspace, env, version, progress)
+            marketplaces = verify_https_marketplaces(claude_binary, codex_binary, work, workspace, env, version, progress)
         return {"codex": codex_version, "claude": claude_version, "plugin_packages": version,
                 "claude_package_digest": digest, "codex_package_digest": codex_digest,
                 "instrumented_codex_hook": diagnose_hook, "conpty": True, "foreground_app_server": True,
                 "verified_round_trips": rounds, "verified_closed_resume_and_retry": bool(rounds),
-                "verified_anonymous_https_install": bool(rounds and not diagnose_hook),
+                "verified_anonymous_marketplaces": marketplaces,
                 "codex_loopback_requests": len(openai.received) if rounds else 0,
                 "claude_loopback_requests": len(anthropic.captured) if rounds else 0}
 

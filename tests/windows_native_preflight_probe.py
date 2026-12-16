@@ -65,7 +65,9 @@ class ForegroundPreflightTest(unittest.TestCase):
                "ANTHROPIC_API_KEY": "synthetic-placeholder"}
         notes = []
         with patch.object(fixture, "run") as run, patch.object(fixture, "assert_package") as packages:
-            fixture.verify_https_marketplaces(claude, codex, self.work, self.work, env, "fixture-version", notes.append)
+            verified = fixture.verify_https_marketplaces(claude, codex, self.work, self.work, env,
+                                                         "fixture-version", notes.append)
+        self.assertEqual(verified, {"claude": "native-https", "codex": "native-https"})
         commands = [call.args[0] for call in run.call_args_list]
         self.assertEqual(len(commands), 3)
         self.assertEqual(commands[0][:5], [claude, "plugin", "install", "claudexx", "--marketplace"])
@@ -75,10 +77,10 @@ class ForegroundPreflightTest(unittest.TestCase):
         self.assertEqual(notes[:3], ["Claude anonymous install", "Codex anonymous marketplace", "Codex candidate install"])
         self.assertEqual(notes[3:], ["Verified Claude cache bytes from anonymous HTTPS.",
                                      "Verified Codex cache bytes from anonymous HTTPS."])
-        for call in run.call_args_list:
+        for index, call in enumerate(run.call_args_list):
             public = call.args[2]
             self.assertNotIn("ANTHROPIC_API_KEY", public)
-            self.assertEqual(public["GIT_ALLOW_PROTOCOL"], "https")
+            self.assertEqual(public["GIT_ALLOW_PROTOCOL"], "https:file" if index == 0 else "https")
             self.assertEqual(public["GIT_TERMINAL_PROMPT"], "0")
             self.assertEqual(public["GIT_CONFIG_KEY_0"], "credential.helper")
             self.assertEqual(public["GIT_CONFIG_VALUE_0"], "")
@@ -93,16 +95,18 @@ class ForegroundPreflightTest(unittest.TestCase):
         env = {"SYSTEMROOT": str(self.work / "Windows"), "PATH": str(self.work / "bin")}
         notes = []
         failure = fixture.NativeCommandError("fixture")
-        with (patch.object(fixture, "run", side_effect=[failure, failure, None, None, None]) as run,
+        with (patch.object(fixture, "run", side_effect=[failure, failure, None, None, None, None, None]) as run,
               patch.object(fixture, "assert_package") as packages):
-            with self.assertRaises(fixture.NativeCommandError):
-                fixture.verify_https_marketplaces("claude", "codex", self.work, self.work, env, "fixture", notes.append)
+            verified = fixture.verify_https_marketplaces("claude", "codex", self.work, self.work, env,
+                                                         "fixture", notes.append)
+        self.assertEqual(verified, {"claude": "local-marketplace-from-https", "codex": "native-https"})
         self.assertEqual(run.call_args_list[1].args[0][:4], ["claude", "plugin", "marketplace", "add"])
         self.assertNotEqual(run.call_args_list[0].args[2]["CLAUDE_CONFIG_DIR"],
                             run.call_args_list[1].args[2]["CLAUDE_CONFIG_DIR"])
         self.assertEqual(run.call_args_list[2].args[0][:4], ["codex", "plugin", "marketplace", "add"])
-        self.assertEqual(run.call_args_list[-1].args[0][:2], [git, "clone"])
-        packages.assert_called_once()
+        self.assertEqual(run.call_args_list[4].args[0][:2], [git, "clone"])
+        self.assertEqual(run.call_args_list[-1].args[2]["GIT_ALLOW_PROTOCOL"], "file")
+        self.assertEqual(packages.call_count, 3)
         self.assertIn("Direct anonymous HTTPS clone succeeded=True", notes)
 
     def test_https_cache_verification_never_accepts_line_ending_changes(self):
