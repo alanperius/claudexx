@@ -2,11 +2,14 @@
 
 import json
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
 
 import windows_native_console as fixture
+from windows_backend_trace import parse_sites
 from windows_native_roundtrip import (HOOK_STDERR, STDERR_REDIRECT, describe_claude_timeout, describe_failed_push,
                                      diagnostic_marketplace, fixture_hook_command, probe_incremental_backend,
                                      report_hook_failure, report_stderr)
@@ -99,12 +102,36 @@ class ClaudeDraftProbe(unittest.TestCase):
                            return_value=(status, stdout, private.encode())) as probe:
                     probe_incremental_backend(launcher, {}, workspace, source, "synthetic-session", ([], []), logs.append)
                     command, working_directory, _, event = probe.call_args.args
-                    self.assertEqual(command[-2:], [str(launcher), "_mod-command"])
+                    self.assertEqual(Path(command[-2]).name, "windows_backend_trace.py")
+                    self.assertEqual(command[-1], str(launcher))
                     self.assertEqual(working_directory, workspace)
                     self.assertEqual(json.loads(event), {"session_id": "synthetic-session", "transcript_path": str(source),
                                                         "command_args": "--no-copy"})
-                self.assertEqual(logs, [f"Direct Claude backend after TUI timeout: exit={status}, transfer={category}, "
-                                        f"error={error}, stderr_present=True, new_loopback_requests=False"])
+                self.assertEqual(logs[0], f"Direct Claude backend after TUI timeout: exit={status}, transfer={category}, "
+                                          f"error={error}, new_loopback_requests=False")
+                self.assertEqual(logs[1:], ["Observed backend exception sites: none"] if status else [])
+
+    def test_trace_records_locations_and_never_emits_exception_arguments(self):
+        private = "synthetic path should stay private"
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work).resolve()
+            package = root / "codexp_cli"
+            package.mkdir()
+            (package / "history.py").write_text(f"def step():\n    raise PermissionError({private!r})\n", encoding="utf-8")
+            scripts = root / "bin"
+            scripts.mkdir()
+            launcher = scripts / "codexp.py"
+            launcher.write_text(
+                "import sys\nfrom pathlib import Path\n"
+                "sys.path.insert(0, str(Path(__file__).resolve().parents[1]))\n"
+                "from codexp_cli.history import step\ntry:\n    step()\nexcept PermissionError:\n    sys.exit(1)\n",
+                encoding="utf-8")
+            test_trace = Path(__file__).with_name("windows_backend_trace.py")
+            result = subprocess.run([sys.executable, "-I", "-B", str(test_trace), str(launcher)],
+                                    capture_output=True, timeout=5)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(parse_sites(result.stderr), ["history:2:PermissionError"])
+        self.assertNotIn(private.encode(), result.stderr)
 
     def test_timeout_diagnoses_incremental_draft_without_dumping_the_screen(self):
         terminal = object.__new__(fixture.WindowsClaude)

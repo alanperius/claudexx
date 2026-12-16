@@ -14,6 +14,7 @@ import time
 from codexp_cli import history, package_files
 from codexp_cli import windows_clipboard as clipboard
 from native_console_fixture import ClaudeScreenTimeout, exercise_rounds, fixture_transcript
+from windows_backend_trace import parse_sites
 from windows_native_console import ReturnCommandNotDisplayed, WindowsClaude, WindowsTerminal
 
 HOOK_STDERR = "claudexx-fixture-hook.stderr"
@@ -170,7 +171,8 @@ def probe_incremental_backend(launcher, env, workspace, source, sid, providers, 
     """Compare the exact installed backend after a failed TUI transfer in the test fixture."""
     counts = tuple(map(len, providers))
     event = json.dumps({"session_id": sid, "transcript_path": str(source), "command_args": "--no-copy"}).encode()
-    status, stdout, stderr = run_launcher_probe([sys.executable, "-I", "-B", str(launcher), "_mod-command"],
+    observer = Path(__file__).with_name("windows_backend_trace.py")
+    status, stdout, stderr = run_launcher_probe([sys.executable, "-I", "-B", str(observer), str(launcher)],
                                                workspace, env, event)
     if stdout.strip() and len(stdout) <= 2048:
         try:
@@ -186,8 +188,10 @@ def probe_incremental_backend(launcher, env, workspace, source, sid, providers, 
     labels = [label for text, label in CLAUDE_BACKEND_ERRORS.items() if text in error]
     category_error = ",".join(labels) or ("unclassified" if status else "none")
     progress(f"Direct Claude backend after TUI timeout: exit={status}, transfer={category}, "
-             f"error={category_error}, stderr_present={bool(stderr)}, "
+             f"error={category_error}, "
              f"new_loopback_requests={tuple(map(len, providers)) != counts}")
+    if status:
+        progress("Observed backend exception sites: " + (", ".join(parse_sites(stderr)) or "none"))
 
 
 def check_fixture_hook_launcher(hook, workspace, env, progress):
