@@ -194,6 +194,24 @@ def probe_incremental_backend(launcher, env, workspace, source, sid, providers, 
         progress("Observed backend exception sites: " + (", ".join(parse_sites(stderr)) or "none"))
 
 
+def describe_rollout_boundary(server, thread_id, home, progress):
+    """Report only the path form and the result of the existing containment comparison."""
+    thread = server.request("thread/read", {"threadId": thread_id}, timeout=5)["thread"]
+    if thread.get("id") != thread_id:
+        raise AssertionError("Unexpected thread in rollout diagnostic")
+    rollout = thread.get("path")
+    extended = isinstance(rollout, str) and rollout.startswith("\\\\?\\")
+    under_home = normalized_under = False
+    if isinstance(rollout, str) and rollout:
+        home = Path(home).resolve()
+        under_home = Path(rollout).resolve().is_relative_to(home)
+        if extended:
+            normalized_under = Path(rollout[4:]).resolve().is_relative_to(home)
+    progress(f"Rollout boundary diagnostic: ephemeral={thread.get('ephemeral') is True}, "
+             f"has_path={bool(rollout)}, extended={extended}, current_comparison={under_home}, "
+             f"comparison_without_prefix={normalized_under}")
+
+
 def check_fixture_hook_launcher(hook, workspace, env, progress):
     """Reproduce the installed launcher through CMD and Codex's PowerShell fallback."""
     command = fixture_hook_command(hook).removesuffix(STDERR_REDIRECT)
@@ -354,6 +372,8 @@ def start_round_trips(claude, codex, work, workspace, env, server, claude_cache,
             with suppress(Exception):
                 describe_claude_timeout(claude_terminal, exc, anthropic, progress)
             if exc.stage == "incremental transfer":
+                with suppress(Exception):
+                    describe_rollout_boundary(server, thread, env["CODEX_HOME"], progress)
                 with suppress(Exception):
                     probe_incremental_backend(claude_cache / "bin" / "codexp.py", env, workspace, source, sid,
                                               (openai.received, anthropic.captured), progress)

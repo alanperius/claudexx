@@ -11,8 +11,8 @@ from unittest.mock import MagicMock, patch
 import windows_native_console as fixture
 from windows_backend_trace import parse_sites
 from windows_native_roundtrip import (HOOK_STDERR, STDERR_REDIRECT, describe_claude_timeout, describe_failed_push,
-                                     diagnostic_marketplace, fixture_hook_command, probe_incremental_backend,
-                                     report_hook_failure, report_stderr)
+                                     describe_rollout_boundary, diagnostic_marketplace, fixture_hook_command,
+                                     probe_incremental_backend, report_hook_failure, report_stderr)
 
 
 class DraftProbe(unittest.TestCase):
@@ -86,6 +86,20 @@ class DraftProbe(unittest.TestCase):
 
 
 class ClaudeDraftProbe(unittest.TestCase):
+    def test_rollout_diagnostic_distinguishes_the_extended_path_without_reporting_it(self):
+        thread = "synthetic-thread"
+        with tempfile.TemporaryDirectory() as work:
+            home = Path(work).resolve()
+            rollout = "\\\\?\\" + str(home / "synthetic-rollout.jsonl")
+            server = MagicMock()
+            server.request.return_value = {"thread": {"id": thread, "path": rollout, "ephemeral": False}}
+            logs = []
+            describe_rollout_boundary(server, thread, home, logs.append)
+            server.request.assert_called_once_with("thread/read", {"threadId": thread}, timeout=5)
+        self.assertIn("has_path=True, extended=True", logs[0])
+        self.assertIn("comparison_without_prefix=True", logs[0])
+        self.assertNotIn(str(home), logs[0])
+
     def test_direct_backend_diagnostic_does_not_log_untrusted_result_or_stderr(self):
         private = "synthetic output not for logging"
         launcher, workspace, source = map(Path, ("cache/codexp.py", "workspace", "isolated-profile/fixture.jsonl"))
