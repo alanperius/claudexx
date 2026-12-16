@@ -98,5 +98,10 @@ socket address.
 For a foreground setup, keep a separate terminal running
 `codex app-server --listen unix://`. After preparing a link, resume in another
 terminal with `codex --remote unix:// resume <UUID>`, using the UUID printed by
-Claudexx. The Windows Server session tests used this foreground setup.
+Claudexx. The Windows Server and Windows 11 ARM64 session tests used this setup.
+In the Windows Server fixture, the short `codex resume <UUID>` command loaded
+the linked thread on the foreground server after only daemon auto-start was
+disabled in the disposable config. The explicit command used the chosen
+foreground endpoint with daemon auto-start left enabled. [Windows attachment check](https://github.com/alanperius/claudexx/actions/runs/49695718995)
+
 [Codex 0.177.4 daemon documentation](https://github.com/openai/codex/blob/rust-v0.177.4/codex-rs/app-server-daemon/README.md)
