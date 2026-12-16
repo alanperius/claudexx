@@ -104,9 +104,9 @@ def run(claude, binary, rounds):
     if sys.platform == "darwin":
         home = Path.home()
         require(os.environ.get("CLAUDEXX_HOSTED_MANAGED_FIXTURE") == "1"
-                and platform.machine() == "arm64" and home.name == "home"
+                and platform.machine() == "x86_64" and home.name == "home"
                 and home.parent.name.startswith("cx-managed.") and home.parent.parent == Path("/private/tmp")
-                and tempfile.gettempdir() == "/private/tmp", "Expected the hosted Apple Silicon fixture.")
+                and tempfile.gettempdir() == "/private/tmp", "Expected the hosted Intel macOS fixture.")
     else:
         require(sys.platform == "linux" and os.geteuid() == 1000, "Expected the unprivileged Linux fixture.")
         require([name for _, name in socket.if_nameindex()] == ["lo"], "The fixture contains a non-loopback interface.")
