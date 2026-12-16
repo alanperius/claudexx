@@ -1,0 +1,91 @@
+name: Windows malformed return recovery diagnostic
+
+on:
+  push:
+    branches: [ci/malformed-return-recovery]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-malformed-return-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  probes:
+    name: Windows NTFS and command regression on ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            python: '3.12'
+            architecture: x64
+            python_platform: win-amd64
+          - runner: windows-11-arm
+            python: '3.13'
+            architecture: arm64
+            python_platform: win-arm64
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          ref: c017254944a291038dabe6a31940f90c6dbba9a2
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: ${{ matrix.python }}
+          architecture: ${{ matrix.architecture }}
+      - name: Match package to reviewed diagnostic source
+        shell: pwsh
+        env:
+          EXPECTED_REVISION: c017254944a291038dabe6a31940f90c6dbba9a2
+          EXPECTED_ZIP: 18fe885ddfec28c526f084ab3a4bbbac7cdfd0f1c88b6e983dd0410bb0a95a59
+        run: |
+          if ((git rev-parse HEAD) -cne $env:EXPECTED_REVISION) { throw 'Unexpected source revision.' }
+          $archive = Join-Path $env:RUNNER_TEMP ("claudexx-" + [guid]::NewGuid() + ".zip")
+          python -B tools/check_distribution.py --committed
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B tools/build_plugin.py $archive
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:EXPECTED_ZIP) {
+            throw 'Unexpected distribution digest.'
+          }
+          Remove-Item -LiteralPath $archive
+      - name: Test disposable NTFS archives and launcher commands
+        shell: pwsh
+        env:
+          PYTHONPATH: plugins/claudexx;tests
+          EXPECTED_PYTHON_PLATFORM: ${{ matrix.python_platform }}
+        run: |
+          $fixture = Join-Path $env:RUNNER_TEMP ("cx-" + [guid]::NewGuid().ToString("N").Substring(0, 10))
+          foreach ($dir in @('home', 'roaming', 'local', 'tmp', 'claude', 'codex', 'bridge')) {
+            New-Item -ItemType Directory -Path (Join-Path $fixture $dir) -Force | Out-Null
+          }
+          $env:HOME = $env:USERPROFILE = Join-Path $fixture 'home'
+          $env:APPDATA = Join-Path $fixture 'roaming'
+          $env:LOCALAPPDATA = Join-Path $fixture 'local'
+          $env:TEMP = $env:TMP = $env:TMPDIR = Join-Path $fixture 'tmp'
+          $env:CLAUDE_CONFIG_DIR = Join-Path $fixture 'claude'
+          $env:CODEX_HOME = Join-Path $fixture 'codex'
+          $env:CODEXP_HOME = Join-Path $fixture 'bridge'
+          try {
+            $suite = @'
+          import os
+          import sys
+          import sysconfig
+          import unittest
+
+          assert sysconfig.get_platform() == os.environ["EXPECTED_PYTHON_PLATFORM"]
+          tests = unittest.defaultTestLoader.loadTestsFromNames([
+              "windows_storage_probe", "windows_archive_probe", "windows_command_probe",
+          ])
+          result = unittest.TextTestRunner().run(tests)
+          sys.exit(not (result.wasSuccessful() and result.testsRun and not result.skipped))
+          '@
+            $suite | python -B -
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            Remove-Item -LiteralPath $fixture -Force -Recurse
+          }
