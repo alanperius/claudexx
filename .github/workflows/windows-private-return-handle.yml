@@ -33,6 +33,7 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
         with:
@@ -50,9 +51,8 @@ jobs:
             throw 'The test requires the dedicated disposable runner.'
           }
           $candidate = '99e6e0ea6f1824e04574ee2e745eb2afd89cd524'
-          if ((& git rev-parse "HEAD~1") -ne $candidate) {
-            throw 'The candidate parent does not match the reviewed local patch.'
-          }
+          & git merge-base --is-ancestor $candidate HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'The exact local candidate is not an ancestor.' }
           & git diff --exit-code $candidate HEAD -- plugins/claudexx tests
           if ($LASTEXITCODE -ne 0) { throw 'The candidate runtime or fixtures differ.' }
           $fixture = Join-Path $env:RUNNER_TEMP ("cx-" + [guid]::NewGuid().ToString("N").Substring(0, 10))
