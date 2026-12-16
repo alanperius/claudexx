@@ -103,18 +103,22 @@ class Fixture(unittest.TestCase):
 
     def test_rejects_a_fifo_replacing_the_validated_transcript(self):
         real_open = os.open
+        replaced = False
 
         def swap_before_open(name, flags, *args, **kwargs):
-            if name == self.source.name:
+            nonlocal replaced
+            if name == self.source.name and not flags & getattr(os, "O_PATH", 0):
                 self.assertTrue(flags & os.O_NONBLOCK)
                 self.source.unlink()
                 os.mkfifo(self.source, 0o600)
+                replaced = True
             return real_open(name, flags, *args, **kwargs)
 
         with (patch.object(h.os, "open", side_effect=swap_before_open),
               self.assertRaises(h.TransferError)):
             with h.source_file(self.source, self.sid, self.profile):
                 self.fail("A FIFO must not be opened as transcript evidence")
+        self.assertTrue(replaced, "The test must replace the transcript immediately before the read open")
 
     def test_cli_modes_and_rejects_duplicate_flags(self):
         self.assertEqual(c.parse_hook_args("--light --quiet"),("light",False,False,["--quiet"]))
