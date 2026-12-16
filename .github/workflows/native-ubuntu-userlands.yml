@@ -1,0 +1,145 @@
+name: Native Ubuntu userland and managed resume diagnostic
+
+on:
+  push:
+    branches: [ci/native-ubuntu-userlands]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-ubuntu-userlands-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native:
+    if: github.repository == 'alanperius/claudexx' && github.event_name == 'push'
+    name: Ubuntu ${{ matrix.release }} ${{ matrix.arch }} native agents
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            release: '22.04'
+            arch: amd64
+            machine: x86_64
+            runner_arch: X64
+            codex_sha: 493626d618ba486c9322d273f475d28ab55d45301c4827f148b702a39377a84d
+            claude_arch: x64
+            claude_sha: 4e4eea994ca6eb684ac161b897e1871aa286d900b57cd7a0a813c96cdc394fb9
+            base: docker.io/library/ubuntu@sha256:9040fa528ca1bf83869d9572c53fa2047335e980ac5606774b369d3363d97591
+          - runner: ubuntu-24.04-arm
+            release: '24.04'
+            arch: arm64
+            machine: aarch64
+            runner_arch: ARM64
+            codex_sha: bff839b7a3e92e73b3258f3edf5c518ce2c14d25541430f1e74f8bbb2fcaeb5c
+            claude_arch: arm64
+            claude_sha: de4bc35db98b4fe09ebfb22ef405aa2f713b6fb51789540b82af90d765c34874
+            base: docker.io/library/ubuntu@sha256:90aa95dc2dc1c90f4757324b71c82f19bcafc69e46b22ac44fa3aeef7541a563
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Prepare pinned CLI binaries and an Ubuntu fixture image
+        shell: bash
+        env:
+          FIXTURE_RUNNER: ${{ runner.environment }}
+          NATIVE_ARCH: ${{ matrix.arch }}
+          MACHINE: ${{ matrix.machine }}
+          RUNNER_ARCH_PIN: ${{ matrix.runner_arch }}
+          UBUNTU_BASE: ${{ matrix.base }}
+          CODEX_SHA: ${{ matrix.codex_sha }}
+          CLAUDE_ARCH: ${{ matrix.claude_arch }}
+          CLAUDE_SHA: ${{ matrix.claude_sha }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY_ID" = 1496798655
+          test "$GITHUB_REF" = refs/heads/ci/native-ubuntu-userlands
+          test "$FIXTURE_RUNNER" = github-hosted
+          test "$RUNNER_ARCH" = "$RUNNER_ARCH_PIN"
+          test "$(uname -m)" = "$MACHINE"
+          fixture="$RUNNER_TEMP/claudexx-native-ubuntu"
+          install -d "$fixture/native-codex" "$fixture/native-claude" "$fixture/wheels" "$fixture/product" "$fixture/build"
+          fetch() {
+            local url="$1" digest="$2" destination="$3"
+            curl --disable --fail --silent --show-error --location --retry 2 --max-time 120 \
+              "$url" --output "$destination"
+            printf '%s  %s\n' "$digest" "$destination" | sha256sum --check
+          }
+          fetch "https://github.com/openai/codex/releases/download/rust-v0.178.0/codex-package-${MACHINE}-unknown-linux-musl.tar.gz" \
+            "$CODEX_SHA" "$fixture/codex.tar.gz"
+          tar --extract --gzip --file "$fixture/codex.tar.gz" --directory "$fixture/native-codex"
+          fetch "https://downloads.claude.ai/claude-code-releases/2.1.347/linux-${CLAUDE_ARCH}/claude" \
+            "$CLAUDE_SHA" "$fixture/native-claude/claude"
+          chmod 755 "$fixture/native-claude/claude"
+          fetch https://files.pythonhosted.org/packages/59/d0/bb522283b90853afbf506cd5b71c650cf708829914efd0003d615cf426cd/pyte-0.8.2-py3-none-any.whl \
+            85db42a35798a5aafa96ac4d8da78b090b2c933248819157fc0e6f78876a0135 "$fixture/wheels/pyte.whl"
+          fetch https://files.pythonhosted.org/packages/fd/84/fd2ba7aafacbad3c4201d395674fc6348826569da3c0937e75505ead3528/wcwidth-0.2.13-py2.py3-none-any.whl \
+            3da69048e4540d84af32131829ff948f1e022c1c6bdb8d6102117aac784f6859 "$fixture/wheels/wcwidth.whl"
+          product=74af40b1853d2705e84ce8299e4664a2924b96de
+          test "$(git rev-parse "$product^{tree}")" = c6c9982490ff3342dd205ede1adfa24f255ee07d
+          git archive "$product" | tar -xf - -C "$fixture/product"
+          cat > "$fixture/build/Dockerfile" <<'DOCKERFILE'
+          ARG BASE
+          FROM ${BASE}
+          RUN apt-get -qq update \
+              && DEBIAN_FRONTEND=noninteractive apt-get -qq install --no-install-recommends git python3 \
+              && rm -rf /var/lib/apt/lists/*
+          DOCKERFILE
+          docker build --platform "linux/$NATIVE_ARCH" --build-arg "BASE=$UBUNTU_BASE" \
+            --tag claudexx-native-ubuntu-fixture "$fixture/build"
+          test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' claudexx-native-ubuntu-fixture)" = "linux/$NATIVE_ARCH"
+
+      - name: Verify native Ubuntu userland, exact ZIP and managed resume offline
+        shell: bash
+        env:
+          NATIVE_ARCH: ${{ matrix.arch }}
+          MACHINE: ${{ matrix.machine }}
+          UBUNTU_RELEASE: ${{ matrix.release }}
+        run: |
+          set -euo pipefail
+          fixture="$RUNNER_TEMP/claudexx-native-ubuntu"
+          docker run --rm --platform "linux/$NATIVE_ARCH" --network none --read-only --cap-drop ALL \
+            --security-opt no-new-privileges --user 1000:1000 \
+            --tmpfs /tmp:rw,exec,mode=1777 --tmpfs /fixture:rw,exec,mode=1777 \
+            --mount "type=bind,source=$fixture/product,target=/repo,readonly" \
+            --mount "type=bind,source=$fixture/native-codex,target=/native-codex,readonly" \
+            --mount "type=bind,source=$fixture/native-claude,target=/native-claude,readonly" \
+            --mount "type=bind,source=$fixture/wheels,target=/wheels,readonly" \
+            --mount "type=bind,source=$GITHUB_WORKSPACE/tests/probe_native_managed_resume.py,target=/probe.py,readonly" \
+            --workdir /repo \
+            claudexx-native-ubuntu-fixture \
+            env -i PATH=/native-codex/bin:/usr/bin:/bin sh -eu -s -- "$UBUNTU_RELEASE" "$MACHINE" <<'FIXTURE'
+          fixture_home=$(mktemp -d /fixture/home.XXXXXXXX)
+          export HOME="$fixture_home" TMPDIR=/fixture
+          export PYTHONPATH=plugins/claudexx:tests:.:/wheels/pyte.whl:/wheels/wcwidth.whl
+          . /etc/os-release
+          test "$ID" = ubuntu
+          test "$VERSION_ID" = "$1"
+          python3 -B - "$2" <<'ARCH'
+          from pathlib import Path
+          import platform
+          import sys
+          expected = sys.argv[1]
+          assert platform.machine() == expected
+          machine = {"x86_64": 0x3e, "aarch64": 0xb7}[expected]
+          for binary in ("/native-codex/bin/codex", "/native-claude/claude"):
+              with Path(binary).open("rb") as stream:
+                  header = stream.read(20)
+              assert header[:6] == b"\x7fELF\x02\x01"
+              assert int.from_bytes(header[18:20], "little") == machine
+          print("The official binaries match the native architecture " + expected + ".")
+          ARCH
+          printf 'Verified Ubuntu userland %s with Python %s.\n' "$VERSION_ID" "$(python3 -V)"
+          test "$(codex --version)" = "codex-cli 0.178.0"
+          test "$(/native-claude/claude --version)" = "2.1.347 (Claude Code)"
+          python3 -B tests/run_regression.py
+          python3 -B tools/build_plugin.py /fixture/candidate.zip
+          printf '%s  %s\n' 9979617e44641f631a0b849646edfbba89195905a309d517b822d442dc80459d /fixture/candidate.zip | sha256sum --check
+          exec python3 -B /probe.py /native-claude/claude /native-codex/bin/codex 10
+          FIXTURE
