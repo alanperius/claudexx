@@ -1,0 +1,47 @@
+name: Exact beta.6 Windows candidate
+
+on:
+  push:
+    branches: [ci/windows-exact-candidate]
+    paths: [.github/workflows/windows-exact-candidate.yml, tests/windows_exact_candidate.ps1]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-exact-candidate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native:
+    if: github.repository == 'alanperius/claudexx' && github.event_name == 'push'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            architecture: x64
+            python: '3.12'
+          - runner: windows-11-arm
+            architecture: arm64
+            python: '3.13'
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        env:
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: core.autocrlf
+          GIT_CONFIG_VALUE_0: 'false'
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: ${{ matrix.python }}
+          architecture: ${{ matrix.architecture }}
+      - name: Run pinned official agents against the exact beta.6 package
+        shell: pwsh
+        env:
+          CLAUDEXX_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: ./tests/windows_exact_candidate.ps1 -Architecture ${{ matrix.architecture }}
