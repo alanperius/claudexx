@@ -122,6 +122,47 @@ the beta.4 rollback and reinstall fixture with native Codex and simulated
 Claude hooks, preserving the linked thread and private archive.
 [Native macOS retest](https://github.com/alanperius/claudexx/actions/runs/49733221667)
 
+### Archive compatibility and scale
+
+On physical Apple Silicon, the published beta.4 runtime and the stabilized
+beta.6 candidate alternated access to one disposable SQLite archive. Beta.4
+created it, beta.6 verified the unchanged prefix and appended a second batch,
+then beta.4 read the archive without a transcript and appended a third batch.
+Beta.6 reopened it again. The unchanged reopens parsed zero bytes. After the
+last append, the archive held 1,155 distinct records. The ordered records,
+links and source checkpoint matched a clean beta.6 rebuild from the same
+transcript. This fixture uses synthetic transcripts and tests the SQLite
+archive separately from marketplace lifecycle and the return receipt format.
+
+An interleaved comparison on Apple Silicon used three fresh archives per
+runtime and size, from 1 MB to 1 GB. In every trial, the published beta.4
+and the candidate produced identical record counts, archive sizes, selected
+excerpts and ranked search output. Unchanged reopens parsed zero bytes.
+
+| Synthetic input | Beta.4 append median [min, max] | Candidate append median [min, max] |
+| ---: | ---: | ---: |
+| 1 MB | 69.3 [69.0, 73.9] ms | 73.4 [72.9, 76.9] ms |
+| 10 MB | 77.3 [76.1, 78.5] ms | 79.7 [76.3, 84.0] ms |
+| 100 MB | 106.8 [106.2, 173.8] ms | 143.1 [141.5, 147.8] ms |
+| 500 MB | 255.4 [243.4, 256.7] ms | 421.8 [419.3, 486.5] ms |
+| 1 GB | 426.2 [409.1, 486.4] ms | 861.7 [766.1, 1290.6] ms |
+
+At 1 GB, both versions parsed the same 4,041,396 new bytes. The candidate
+also rechecks the consumed source bytes before committing. A mismatch
+at that check preserves the prior archive. Peak process
+RSS medians were 230 MB and 232 MB, and both initial archives occupied
+982,122,496 bytes. The timings measure local archive work on this host.
+
+An earlier beta.6 build handled 5,000 consecutive simulated PUSH commands
+in an offline Linux ARM64 container. The run without acknowledgements
+retained all 5,000 ordered pending records, occupied 5.02 MB on disk and
+used 40.25 MiB peak process RSS. The median of the final ten preparations
+was 192 ms, compared with 12 ms when each update was explicitly confirmed.
+The growing pending prefix is still verified before preparing new context.
+Explicit retry recovered all pending records locally and prepared a bounded
+7,936-byte preview. Preparation latency here excludes native transport and
+model inference.
+
 ## 0.3.0-beta.4
 
 On macOS Apple Silicon, ten cycles alternated Push and Pull with Claude Code
