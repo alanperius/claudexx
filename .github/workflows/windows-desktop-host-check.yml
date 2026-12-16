@@ -1,0 +1,60 @@
+name: Windows desktop qualification host check
+
+on:
+  push:
+    branches: [ci/windows-desktop-host-check]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-host-diagnostic-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  inspect:
+    if: github.repository == 'alanperius/claudexx'
+    name: Classify ${{ matrix.runner }} by Windows API
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            python: '3.12'
+            architecture: x64
+          - runner: windows-11-arm
+            python: '3.13'
+            architecture: arm64
+    env:
+      PINNED_ARCH: ${{ matrix.architecture }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: ${{ matrix.python }}
+          architecture: ${{ matrix.architecture }}
+      - name: Confirm the hosted runner cannot stand in for the desktop gate
+        shell: pwsh
+        run: |
+          $code = @'
+          from dataclasses import asdict
+          import json, os, sys
+          sys.path.insert(0, "tests")
+          from windows_desktop_host import facts, limitations, AMD64, WORKSTATION
+          observed = facts()
+          blockers = limitations(observed)
+          if os.environ["PINNED_ARCH"] == "x64":
+              assert observed.native_machine == AMD64 and observed.process_machine == 0
+              assert observed.product_type != WORKSTATION
+              assert "requires Windows 11 Workstation" in blockers
+          else:
+              assert observed.native_machine == 0xaa64 and observed.process_machine == 0
+              assert "requires native x64 Windows and x64 Python" in blockers
+          print(json.dumps({"host": asdict(observed), "limitations": blockers}, sort_keys=True))
+          '@
+          $code | python -I -B -
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
