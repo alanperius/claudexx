@@ -30,6 +30,15 @@ Run `/to-claude --retry` in the linked Claude tab to requeue the pending receipt
 
 After rollback to an older plugin, use the beta.4 helper from an archived receipt’s **Full evidence** command to read that receipt. The active receipt remains available in the older JSON format.
 
+## Claudexx cannot verify the linked Codex home
+
+Reopen the original Codex session with the `CODEX_HOME` used when you linked
+it. If an alias selects a different home, return to the original alias and
+try again after the turn finishes. An ephemeral session has no persistent
+history. Use a saved Codex session for a new link. Claudexx keeps the existing
+binding and its pending receipts when the reported history location does
+not match.
+
 ## The App Server lost an injection acknowledgement
 
 Preview recovery using `--recover-injection --preview` with the original Claude UUID or linked Codex UUID. Run again without `--preview` to unblock future transfers. The patch preserves the batch as unconfirmed and excludes it from later automatic injection. Its complete evidence remains accessible through `codexp history`. The installed App Server's item list does not expose raw injected context as an independently verifiable delivery receipt. The local recovery sends no request to Codex. Bindings created by pre-recovery code may lack the saved excerpt manifest and remain blocked for inspection.

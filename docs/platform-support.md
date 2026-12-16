@@ -6,15 +6,15 @@ agent or exercise Windows session handling.
 
 | Platform | Status | CI scope |
 | --- | --- | --- |
-| macOS Apple Silicon | Tested with both official CLIs and simulated providers | POSIX regressions, package |
+| macOS Apple Silicon | Tested with both official CLIs and simulated providers | POSIX regressions, package, and native paired transfers through ordinary resume on the managed daemon in hosted macOS 26 |
 | macOS 15 Intel | Tested with both official CLIs, simulated providers and clipboard shim | POSIX regressions, package, native integration diagnostic |
 | Ubuntu 22.04 x64 | Partially tested (synthetic POSIX regression) | POSIX regressions, package |
-| Linux x64 on the Ubuntu 24.04 runner | Tested with both official CLIs and simulated providers in a Debian container | POSIX regressions, package, native integration |
+| Linux x64 on the Ubuntu 24.04 runner | Tested with both official CLIs and simulated providers in a Debian container | POSIX regressions, package, and native paired transfers through ordinary resume on the managed daemon |
 | Linux ARM64 | Tested with both official CLIs and simulated providers in a virtualized Debian container | Ubuntu 24.04 ARM64 POSIX regressions and package |
 | Windows Server 2022 and 2025 x64 | Experimental | NTFS archive and command fixtures on both versions. Server 2025 passed ten bidirectional cycles, closed-tab resume, retry, acknowledgement and plugin reinstall with the official CLIs, a foreground App Server and simulated providers. Managed daemon startup remains unverified. |
 | Windows 11 ARM64 (hosted) | Experimental | Native ARM64 NTFS and command regressions, package, and ten paired cycles with the official ARM64 CLIs, a foreground App Server and simulated providers. Managed daemon startup remains unverified. |
 | Windows 11 x64 desktop | Not yet verified | Windows Server results do not cover the desktop environment |
-| WSL2 Ubuntu 24.04 x64 | Tested with both official Linux CLIs and simulated providers | Ten bidirectional cycles and a separate beta.4 rollback passed on guest ext4. Two more cycles passed with a Windows-mounted project and private state on guest ext4. Private state on Windows-mounted drives and mixed Windows/WSL profiles remain unverified. |
+| WSL2 Ubuntu 24.04 x64 | Tested with both official Linux CLIs and simulated providers | Ten bidirectional cycles using ordinary resume on managed Codex, plus beta.4 rollback and managed daemon shutdown, passed on guest ext4. Two more cycles passed with a Windows-mounted project and private state on guest ext4. The bridge rejects Windows-backed private storage in WSL. Mixed Windows/WSL profiles remain unverified. |
 
 Pull requests run the Intel macOS and Ubuntu 24.04 x64 synthetic suites,
 relative-link and package checks, and a redacted secret scan. Pushes to
@@ -29,3 +29,20 @@ because they exercise the macOS clipboard interface.
 Linux native integration runs the official binaries with loopback providers in a Debian container on the Ubuntu runner. WSL2 results come from a separate guest boot on a Windows runner. The Windows native-agent evidence covers disposable standard-user accounts and hosted terminal fixtures. The
 [development validation log](development-validation.md) records provider and
 platform evidence for releases.
+
+
+## Python runtime
+
+The bridge requires Python 3.10 or later. Choose a Python release that still
+receives updates when setting up a new installation. Python 3.10 reached
+end-of-life in October 2026. [Python release status](https://devguide.python.org/versions/).
+
+| Environment | Python versions | Evidence |
+| --- | --- | --- |
+| Ubuntu 24.04 x64 | 3.10.22, 3.11.18, 3.15.3 | Synthetic regression, pseudo-terminal and committed package checks |
+| macOS Apple Silicon | 3.14.6 | Synthetic regression, pseudo-terminal and committed package checks on a physical Mac |
+| Windows Server 2025 x64 and hosted Windows 11 ARM64 | 3.15.3 | Native NTFS and command checks, plus committed package checks |
+
+These runs used the same development runtime for the interpreter comparison.
+The [hosted results](https://github.com/alanperius/claudexx/actions/runs/49716655151)
+record the exact versions and fixtures.

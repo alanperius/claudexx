@@ -2,7 +2,7 @@
 
 ## Install the plugins
 
-Use Git, Python 3.10+ and both native CLIs on your `PATH`. The plugin
+Put Git, a maintained Python release, and both native CLIs on your `PATH`. The bridge requires Python 3.10 or later. Python 3.10 reached end-of-life in October 2026. For a new installation, use a version that still receives updates. [Python release status](https://devguide.python.org/versions/). The plugin
 requires Claude Code 2.1.346 or newer. The test versions are Claude Code
 2.1.347 with Mods enabled and Codex CLI 0.177.4. Consult the
 [platform matrix](platform-support.md) for the systems and workflows covered.

@@ -64,16 +64,20 @@ archives and links stay on disk. See [local data and retention](privacy.md).
 For a marketplace registered to a local checkout, refresh that checkout to
 the reviewed version and reinstall the plugin. To change the marketplace
 source, review which plugins the catalog provides, then remove and replace
-that registration. This example rolls back to the official beta.3 tag:
+that registration. Set `previous_tag` to the verified release tag for a
+version that supports your platform. For example, `v0.3.0-beta.4` is a
+rollback target on supported macOS installations.
 
 ```sh
 codex plugin remove claudexx@claudexx-local
 codex plugin marketplace remove claudexx-local
-codex plugin marketplace add https://github.com/alanperius/claudexx.git --ref v0.3.0-beta.3
+codex plugin marketplace add https://github.com/alanperius/claudexx.git --ref "$previous_tag"
 codex plugin add claudexx@claudexx-local
+codex plugin list --marketplace claudexx-local
 ```
 
-Use the same commands with `--ref main` to return to the update channel.
-A verified local checkout of a release also works in place of the Git URL.
-Keep the beta.4 lookup helper and archives available for beta.4 receipt IDs
-after rollback. Review hook trust in a fresh Codex tab.
+Verify the active version in the list. Use the same commands with `--ref main`
+to return to the update channel. A verified local checkout of the release
+also works in place of the Git URL. Retain the lookup helper and archives for
+any receipt IDs you may need to recover from a newer version. Review hook
+trust in a fresh Codex tab.

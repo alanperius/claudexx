@@ -12,7 +12,7 @@ Transfira o contexto selecionado nos dois sentidos entre as conversas vinculadas
 
 ## Instalação
 
-Tenha Git e Python 3.10+. Os testes usam Claude Code 2.1.347 com Mods habilitado e Codex CLI 0.177.4. Consulte a [matriz de validação por plataforma](docs/platform-support.md). O plugin do Claude requer a versão 2.1.346 ou mais recente.
+Tenha Git e uma versão do Python que ainda receba atualizações. O bridge requer Python 3.10 ou posterior. Os testes usam Claude Code 2.1.347 com Mods habilitado e Codex CLI 0.177.4. Consulte a [matriz de validação por plataforma](docs/platform-support.md). O plugin do Claude requer a versão 2.1.346 ou mais recente.
 
 Use um terminal configurado para seu perfil separado do Claude Code. Para criar um perfil, execute `export CLAUDE_CONFIG_DIR="$HOME/.claude-claudexx"` e entre na sua conta quando o Claude Code solicitar. Se já usar um alias para o perfil, substitua `claude` pelo alias.
 

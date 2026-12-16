@@ -12,7 +12,7 @@ Transfer selected context in either direction between linked conversations, even
 
 ## Installation
 
-Use Git and Python 3.10+. The test versions are Claude Code 2.1.347 with Mods enabled and Codex CLI 0.177.4. See the [platform validation matrix](docs/platform-support.md). The Claude plugin requires 2.1.346 or newer.
+Use Git and a maintained Python release. The bridge requires Python 3.10 or later. The test versions are Claude Code 2.1.347 with Mods enabled and Codex CLI 0.177.4. See the [platform validation matrix](docs/platform-support.md). The Claude plugin requires 2.1.346 or newer.
 
 Install in a terminal configured for your separate Claude Code profile. For a new profile, first set `export CLAUDE_CONFIG_DIR="$HOME/.claude-claudexx"` and sign in when Claude Code asks. If you already use a profile alias, use it in place of `claude`.
 
