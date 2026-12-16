@@ -68,6 +68,17 @@ and private state on guest ext4.
 [Native Linux result](https://github.com/alanperius/claudexx/actions/runs/49725395133) ·
 [Managed WSL2 result](https://github.com/alanperius/claudexx/actions/runs/49725629454)
 
+The stabilized Ubuntu candidate ran the official Codex 0.178.0 and Claude
+Code 2.1.347 binaries in Ubuntu 22.04 x64 and Ubuntu 24.04 ARM64 containers
+on matching hosted CPU architectures. Each container ran 134 Python tests,
+skipped two macOS-only clipboard tests, rebuilt the same ZIP, and finished
+ten paired Push/Pull cycles through ordinary managed resume. Simulated
+providers accessible on loopback distinguished the managed process from an
+embedded control. The storage suite verified that rewriting archive bytes
+without changing metadata invalidates a cleanup confirmation, and that
+source reappearance during verification preserves the archive.
+[Native Ubuntu results](https://github.com/alanperius/claudexx/actions/runs/49729138801)
+
 ## 0.3.0-beta.4
 
 On macOS Apple Silicon, ten cycles alternated Push and Pull with Claude Code
