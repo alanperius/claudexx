@@ -64,6 +64,43 @@ class NativeWindowsArchive(unittest.TestCase):
         self.assertEqual(self.read_rows(), ["fictional marker one", "fictional marker two"])
         self.assertFalse(list(self.directory.glob(".archive-*")))
 
+    def test_incremental_sqlite_journal_has_private_ownership_before_commit(self):
+        parent = self.append("fictional earlier decision")
+        with history.locked(self.directory):
+            history.ingest(self.source, self.archive, self.session, self.profile)
+        self.append("fictional appended decision", parent=parent)
+        journal = self.archive.with_name(self.archive.name + "-journal")
+        persist = history.save_report
+
+        def check_journal(db, report, progress, exists):
+            self.assertTrue(exists)
+            with win.private_file(journal):
+                self.assertGreater(journal.stat().st_size, 0)
+            persist(db, report, progress, exists)
+
+        with history.locked(self.directory), patch.object(history, "save_report", side_effect=check_journal) as checked:
+            history.ingest(self.source, self.archive, self.session, self.profile)
+        checked.assert_called_once()
+        self.assertFalse(journal.exists())
+        self.assertEqual(self.read_rows(), ["fictional earlier decision", "fictional appended decision"])
+
+    def test_incremental_sqlite_refuses_a_linked_journal_without_replacing_it(self):
+        parent = self.append("fictional earlier decision")
+        with history.locked(self.directory):
+            history.ingest(self.source, self.archive, self.session, self.profile)
+        self.append("fictional appended decision", parent=parent)
+        before = self.archive.read_bytes()
+        other = self.directory / "synthetic empty entry"
+        journal = self.archive.with_name(self.archive.name + "-journal")
+        win.new_private_file(other)
+        os.link(other, journal)
+
+        with history.locked(self.directory), self.assertRaisesRegex(ValueError, "hard link"):
+            history.ingest(self.source, self.archive, self.session, self.profile)
+        self.assertEqual(self.archive.read_bytes(), before)
+        self.assertTrue(journal.samefile(other))
+        self.assertEqual(other.read_bytes(), b"")
+
     def test_distinct_ntfs_profiles_with_the_same_uuid_keep_separate_archives(self):
         state = history.private_dir(self.profile.parent / "State")
         history.private_dir(state / "profiles")
