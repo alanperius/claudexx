@@ -1,6 +1,8 @@
 # ![Claudexx — Switch agents. Keep your context.](docs/assets/github-banner.png)
 
-**Continue a Claude Code task in Codex and bring the latest work back.** Claudexx transfers selected context between the two conversations you link, including when both tabs are already open.
+**Already using Claude Code and Codex?** Keep your terminals, your sessions, and your workflow. Claudexx connects them.
+
+Transfer selected context in either direction between linked conversations, even when both tabs are already open.
 
 [![Beta.5 pre-release](https://img.shields.io/badge/pre--release-v0.3.0--beta.5-blue)](https://github.com/alanperius/claudexx/releases) · [![MIT license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE) · [Install both plugins](#installation) · [Quick start](#quick-start) · [Português do Brasil](README.pt-BR.md)
 
