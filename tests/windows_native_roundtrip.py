@@ -389,6 +389,49 @@ def verify_resumed_return(launch_claude, codex_tui, anthropic, openai, binding, 
     progress("Closed Claude resumed by UUID; explicit retry and acknowledgement passed with no local preparation requests.")
 
 
+def observe_resume_turn(server, thread, marker):
+    deadline = time.monotonic() + 6
+    observed_turn = None
+    try:
+        while time.monotonic() < deadline:
+            event = server.receive(deadline)
+            params = event.get("params", {})
+            if params.get("threadId") != thread:
+                continue
+            item = params.get("item", {})
+            if (event.get("method") in ("item/started", "item/completed") and item.get("type") == "userMessage"
+                    and any(part.get("type") == "text" and marker in part.get("text", "")
+                            for part in item.get("content", []))):
+                observed_turn = params.get("turnId")
+            if observed_turn and event.get("method") == "turn/completed":
+                turn = params.get("turn", {})
+                if turn.get("id") == observed_turn:
+                    return turn.get("status") == "completed"
+    except history.TransferError:
+        pass
+    return False
+
+
+def verify_short_resume(codex, workspace, env, server, openai, binding, command, thread, progress):
+    reopened = server.request("thread/resume", {"threadId": thread, "excludeTurns": True})
+    if reopened["thread"]["id"] != thread:
+        raise AssertionError("Unexpected fixture thread before testing the short resume command.")
+    original = binding.read_bytes()
+    marker = f"synthetic-short-resume-{uuid4().hex}"
+    progress("Opening the short Codex resume command with automatic server selection")
+    with WindowsTerminal([str(codex), *command.decode("ascii").split()[1:]], workspace, env) as terminal:
+        terminal.wait(b"state=idle:app=codex")
+        progress("The short resume opened an idle Codex terminal.")
+        before = len(openai.received)
+        codex_turn(terminal, openai, f"Verify this fixture marker: {marker}.", marker)
+        if len(openai.received) != before + 1 or binding.read_bytes() != original:
+            raise AssertionError("Short resume did not preserve the binding and the single fixture request.")
+        progress("The resumed terminal completed one loopback request without changing the binding.")
+        if not observe_resume_turn(server, thread, marker):
+            raise AssertionError("The foreground App Server did not observe the marked short-resume turn.")
+    progress("The short resume command completed its loopback turn on the existing foreground App Server.")
+
+
 def start_round_trips(claude, codex, work, workspace, env, server, claude_cache, codex_cache, anthropic, openai,
                       rounds, progress, *, diagnose_hook=False):
     hook = codex_cache / "hooks" / "codex.json"
@@ -416,7 +459,8 @@ def start_round_trips(claude, codex, work, workspace, env, server, claude_cache,
             raise
         binding, = (work / "bridge").rglob("binding.json")
         thread = json.loads(binding.read_bytes())["thread_id"]
-        assert isolated_clipboard() == f"codex resume {thread}".encode()
+        short_resume = isolated_clipboard()
+        assert short_resume == f"codex resume {thread}".encode()
         assert not openai.received and not anthropic.captured
         server.request("thread/name/set", {"threadId": thread, "name": "Claudexx synthetic fixture"})
         progress("Opening Codex on the already prepared native thread")
@@ -434,6 +478,8 @@ def start_round_trips(claude, codex, work, workspace, env, server, claude_cache,
                 verify_resumed_return(launch_claude, codex_terminal, anthropic, openai, binding,
                                       claude_cache / "bin" / "codexp.py", workspace, env, sid, thread,
                                       rounds + 1, progress)
+            if not diagnose_hook:
+                verify_short_resume(codex, workspace, env, server, openai, binding, short_resume, thread, progress)
         except ReturnCommandNotDisplayed as exc:
             describe_failed_push(exc, server, thread, workspace, hook, progress, diagnose_hook=diagnose_hook)
             raise
