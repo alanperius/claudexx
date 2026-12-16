@@ -166,6 +166,25 @@ class StorageTest(unittest.TestCase):
         self.assertEqual(archive.read_bytes(), b"fixture B")
         self.assertEqual(list(self.root.glob(".cleanup-*")), [])
 
+    def test_source_reappearing_during_fingerprint_restores_archive(self):
+        directory, archive = self.fixture()
+        token = self.preview(directory).split("Confirmation token: ")[-1].strip()
+        transcript = self.project / f"{directory.name}.jsonl"
+        fingerprint = storage.archive_fingerprint
+
+        def reappear(descriptor, name, expected):
+            digest = fingerprint(descriptor, name, expected)
+            if name == directory.name:
+                transcript.touch()
+            return digest
+
+        with (patch.object(storage, "archive_fingerprint", side_effect=reappear),
+              patch.object(storage, "directory_stamp", side_effect=lambda info: (info.st_dev, info.st_ino))):
+            with self.assertRaisesRegex(history.TransferError, "source projects changed"):
+                storage.cleanup(["--session", directory.name, "--confirm", token])
+        self.assertTrue(archive.exists())
+        self.assertTrue(transcript.exists())
+
     def test_sources_rechecked_after_every_removal(self):
         defined = sorted([self.fixture(), self.fixture()])
         (first, clear), (second, keep) = defined
