@@ -39,8 +39,8 @@ git init --bare --quiet "$stage/product.git"
 git -C "$stage/product.git" -c protocol.file.allow=always fetch --quiet --no-tags "$stage/product.bundle" "$fixture_ref"
 product=$(git -C "$stage/product.git" rev-parse --verify FETCH_HEAD)
 product_tree=$(git -C "$stage/product.git" rev-parse --verify 'FETCH_HEAD^{tree}')
-test "$product" = 4b5029af52697183610f340c3eab7dc49d233ef5
-test "$product_tree" = 1c4bce6d636ce82ae94a97684cc7570ddbae8cfe
+test "$product" = 6c673e7c22072e53235b89dde9a200a1f467477d
+test "$product_tree" = 4805ac0f4b73b32fc070e225e64a308c60522f9e
 git -C "$stage/product.git" -c tar.umask=0022 archive --format=tar --output="$stage/product.tar" "$product"
 tar --extract --same-permissions --file "$stage/product.tar" --directory "$stage/repo"
 git init --bare --quiet "$stage/tree-check.git"
@@ -133,7 +133,7 @@ def run(arguments, **output):
 stage = Path(sys.argv[3])
 archive = stage / "integrated.zip"
 run(["tools/build_plugin.py", str(archive)], check=True)
-assert sha256(archive.read_bytes()).hexdigest() == "40e15aaf0ef27e5a6168ef02b3818be202267213769d17af7bda34ed7abc1dd8"
+assert sha256(archive.read_bytes()).hexdigest() == "0d552fc53b7ddf89618acaad45d683cf96d8381b8526efdc8daa8d3959e65784"
 print("The WSL2 guest rebuilt the exact integrated ZIP.", flush=True)
 
 root = Path(tempfile.mkdtemp(prefix="cx-mgr.", dir=stage))
