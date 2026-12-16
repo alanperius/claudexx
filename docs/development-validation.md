@@ -27,11 +27,19 @@ the fixture sessions. The package digest, link and private SQLite archive
 remained identical. These checks used a development snapshot of the plugin
 runtime. [Windows reinstall result](https://github.com/alanperius/claudexx/actions/runs/49687821980)
 
-Ubuntu 24.04 x64 on a real WSL2 guest ran the same runtime through ten
+Ubuntu 24.04 x64 on a WSL2 guest ran the beta.6 package through ten
 bidirectional cycles with the official Linux binaries and simulated providers.
 A separate step verified rollback and reinstall to beta.4 with native Codex
 and simulated Claude hooks. The workspace and state were on guest ext4.
-[WSL2 result](https://github.com/alanperius/claudexx/actions/runs/49686062062)
+[WSL2 ext4 result](https://github.com/alanperius/claudexx/actions/runs/49696903934)
+
+The same package passed two more cycles, one PUSH and one PULL, with the
+project folder on a disposable Windows-backed DrvFS mount. Both agents ran
+inside WSL2 and their profiles and bridge archive remained on guest ext4.
+The separate permissions probe confirmed that the Linux mode could be `0700`
+while the Windows access control list stayed unchanged. Keep private state on
+the guest filesystem.
+[Windows-mounted project result](https://github.com/alanperius/claudexx/actions/runs/49698344774)
 
 ## 0.3.0-beta.4
 

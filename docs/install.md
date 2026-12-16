@@ -45,8 +45,10 @@ python3 --version
 python.exe --version
 ```
 
-In WSL2, follow the Linux steps from the Linux guest. Keep both agents, their
-profiles and the bridge archive on the guest filesystem.
+In WSL2, follow the Linux steps inside the guest, using the Linux version of
+both CLIs. Keep the agent profiles and bridge archive on the guest filesystem.
+A project folder on a Windows-mounted drive passed a separate test with this
+configuration. See the [WSL2 validation](development-validation.md#030-beta6-candidate).
 
 ### Install from GitHub over HTTPS
 
