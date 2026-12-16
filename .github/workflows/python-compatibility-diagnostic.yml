@@ -1,0 +1,115 @@
+name: Python version compatibility diagnostic
+
+on:
+  push:
+    branches: [ci/python-compatibility]
+    paths: [.github/workflows/python-compatibility-diagnostic.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: python-compatibility-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  runtime:
+    if: github.repository == 'alanperius/claudexx' && github.event_name == 'push'
+    name: Python ${{ matrix.version }} on ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            version: '3.10.22'
+            arch: x64
+          - runner: ubuntu-24.04
+            version: '3.11.18'
+            arch: x64
+          - runner: ubuntu-24.04
+            version: '3.15.3'
+            arch: x64
+          - runner: windows-2025
+            version: '3.15.3'
+            arch: x64
+            platform: win-amd64
+          - runner: windows-11-arm
+            version: '3.15.3'
+            arch: arm64
+            platform: win-arm64
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: ${{ matrix.version }}
+          architecture: ${{ matrix.arch }}
+      - name: Confirm exact product and fixture bytes
+        shell: bash
+        env:
+          FIXTURE_RUNNER: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY_ID" = 1496798655
+          test "$GITHUB_REF" = refs/heads/ci/python-compatibility
+          test "$FIXTURE_RUNNER" = github-hosted
+          candidate=3d66d4a45b066f79bd658d3c31a95f3f7f889212
+          test "$(git rev-parse "$candidate^{tree}")" = 5c27d91bbb3842755ea35b8b0d14599c034cabe3
+          git diff --exit-code "$candidate" HEAD -- .gitattributes LICENSE .agents .claude-plugin plugins tests tools
+          python -I -B --version
+      - name: Exercise POSIX runtime and package
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          fixture=$(mktemp -d "$RUNNER_TEMP/cx-python.XXXXXXXX")
+          mkdir "$fixture/home" "$fixture/tmp"
+          env -i HOME="$fixture/home" TMPDIR="$fixture/tmp" PATH="$PATH" PYTHONPATH=plugins/claudexx:. \
+            bash --noprofile --norc -e <<'TESTS'
+          python -B tests/run_regression.py
+          python -B tests/test_pty_flow.py
+          python -B tools/check_distribution.py --committed
+          TESTS
+      - name: Exercise native NTFS and package
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          EXPECTED_PLATFORM: ${{ matrix.platform }}
+          PYTHONPATH: plugins/claudexx;tests
+        run: |
+          $fixture = Join-Path $env:RUNNER_TEMP ('cx-python-' + [guid]::NewGuid().ToString('N').Substring(0, 10))
+          foreach ($dir in @('home', 'roaming', 'local', 'tmp', 'claude', 'codex', 'bridge')) {
+            New-Item -ItemType Directory -Path (Join-Path $fixture $dir) -Force | Out-Null
+          }
+          $env:HOME = $env:USERPROFILE = Join-Path $fixture 'home'
+          $env:APPDATA = Join-Path $fixture 'roaming'
+          $env:LOCALAPPDATA = Join-Path $fixture 'local'
+          $env:TEMP = $env:TMP = $env:TMPDIR = Join-Path $fixture 'tmp'
+          $env:CLAUDE_CONFIG_DIR = Join-Path $fixture 'claude'
+          $env:CODEX_HOME = Join-Path $fixture 'codex'
+          $env:CODEXP_HOME = Join-Path $fixture 'bridge'
+          try {
+            $suite = @'
+          import os
+          import sys
+          import sysconfig
+          import unittest
+
+          assert sysconfig.get_platform() == os.environ['EXPECTED_PLATFORM']
+          tests = unittest.defaultTestLoader.loadTestsFromNames([
+              'windows_storage_probe', 'windows_archive_probe', 'windows_command_probe',
+          ])
+          result = unittest.TextTestRunner().run(tests)
+          sys.exit(not (result.wasSuccessful() and result.testsRun and not result.skipped))
+          '@
+            $suite | python -B -
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            & python -B tools/check_distribution.py --committed
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            Remove-Item -LiteralPath $fixture -Force -Recurse
+          }
