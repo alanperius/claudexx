@@ -27,6 +27,12 @@ the fixture sessions. The package digest, link and private SQLite archive
 remained identical. These checks used a development snapshot of the plugin
 runtime. [Windows reinstall result](https://github.com/alanperius/claudexx/actions/runs/49687821980)
 
+A separate Windows Server 2025 x64 test interrupted a subprocess during an
+incremental SQLite update to a synthetic 1 GB transcript. The private
+rollback journal let SQLite restore the prior checkpoint and all 55,535
+verified record fingerprints. Retrying preserved the appended marker once.
+[Interrupted write recovery](https://github.com/alanperius/claudexx/actions/runs/49704122077)
+
 Ubuntu 24.04 x64 on a WSL2 guest ran the beta.6 package through ten
 bidirectional cycles with the official Linux binaries and simulated providers.
 A separate step verified rollback and reinstall to beta.4 with native Codex
