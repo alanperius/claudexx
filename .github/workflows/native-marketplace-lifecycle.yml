@@ -1,0 +1,98 @@
+name: Native marketplace lifecycle diagnostic
+
+on:
+  push:
+    branches: [ci/native-marketplace-lifecycle]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lifecycle-diagnostic-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lifecycle:
+    if: github.repository == 'alanperius/claudexx'
+    name: Linux x64 native marketplace lifecycle with external network disabled
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Fetch and verify official agents for the fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          lab="$RUNNER_TEMP/market-lifecycle"
+          install -d "$lab/codex" "$lab/claude"
+          fetch_verified() {
+            local url="$1" digest="$2" destination="$3"
+            curl --fail --silent --show-error --location --retry 2 --max-time 120 \
+              "$url" --output "$destination"
+            printf '%s  %s\n' "$digest" "$destination" | sha256sum --check
+          }
+          fetch_verified \
+            https://github.com/openai/codex/releases/download/rust-v0.178.0/codex-package-x86_64-unknown-linux-musl.tar.gz \
+            493626d618ba486c9322d273f475d28ab55d45301c4827f148b702a39377a84d "$lab/codex.tar.gz"
+          tar --extract --gzip --file "$lab/codex.tar.gz" --directory "$lab/codex"
+          fetch_verified https://downloads.claude.ai/claude-code-releases/2.1.347/linux-x64/claude \
+            4e4eea994ca6eb684ac161b897e1871aa286d900b57cd7a0a813c96cdc394fb9 "$lab/claude/claude"
+          chmod 755 "$lab/claude/claude"
+
+      - name: Prepare the exact release files and a disposable Git bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          lab="$RUNNER_TEMP/market-lifecycle"
+          assets="$lab/assets"
+          baseline=370ded00c69735802074090a846a1a800219c2e9
+          target=339056d95409b9cc5b45125be5dcf6890c9bc865
+          test "$(git rev-parse "$target^{tree}")" = 9717e47c49738ba2f5e047b989e1f528b725057b
+          install -d "$assets"
+          for label in baseline target; do
+            commit="${!label}"
+            stage="$lab/$label"
+            install -d "$stage"
+            git archive "$commit" | tar -xf - -C "$stage"
+            (cd "$stage" && python3 -B tools/build_plugin.py "$assets/$label.zip")
+          done
+          git init -q --bare --initial-branch main "$lab/mirror.git"
+          GIT_ALLOW_PROTOCOL=file git -C "$lab/mirror.git" fetch --quiet --no-tags "$GITHUB_WORKSPACE" \
+            "$baseline:refs/heads/main" "$target:refs/heads/candidate"
+          git -C "$lab/mirror.git" update-ref refs/tags/v0.3.0-beta.4 "$baseline"
+          git -C "$lab/mirror.git" bundle create "$assets/catalog.bundle" \
+            refs/heads/main refs/heads/candidate refs/tags/v0.3.0-beta.4
+          cp tests/probe_marketplace_lifecycle.py "$assets/probe.py"
+
+      - name: Run both official CLI lifecycles in an offline container
+        shell: bash
+        run: |
+          set -euo pipefail
+          lab="$RUNNER_TEMP/market-lifecycle"
+          docker run --rm --network none --read-only --cap-drop ALL \
+            --security-opt no-new-privileges --user 1000:1000 \
+            --tmpfs /tmp:rw,exec,mode=1777 --tmpfs /fixture:rw,exec,mode=1777 \
+            --mount "type=bind,source=$lab/assets,target=/assets,readonly" \
+            --mount "type=bind,source=$lab/codex,target=/native-codex,readonly" \
+            --mount "type=bind,source=$lab/claude,target=/native-claude,readonly" \
+            docker.io/library/node@sha256:a9d1a8d55c021ed343f07bf360b214da01a663c00e1ea1ab925e64b296611a31 \
+            env -i PATH=/usr/local/bin:/usr/bin:/bin sh -eu -c '
+              umask 077
+              root="$(mktemp -d /fixture/clx-market.XXXXXXXX)"
+              mkdir "$root/bin" "$root/git-home" "$root/http" "$root/work"
+              ln -s /native-codex/bin/codex "$root/bin/codex"
+              ln -s /native-claude/claude "$root/bin/claude"
+              cp /assets/baseline.zip /assets/target.zip "$root/"
+              export HOME="$root/git-home" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+              export GIT_ALLOW_PROTOCOL=file
+              mirror="$root/http/catalog.git"
+              git init -q --bare --initial-branch main "$mirror"
+              git -C "$mirror" fetch --quiet --no-tags /assets/catalog.bundle \
+                refs/heads/main:refs/heads/main refs/heads/candidate:refs/heads/candidate \
+                refs/tags/v0.3.0-beta.4:refs/tags/v0.3.0-beta.4
+              git -C "$mirror" update-server-info --force
+              exec python3 -B /assets/probe.py "$root" 0.178.0
+            '
