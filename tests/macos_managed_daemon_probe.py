@@ -57,7 +57,7 @@ requires_openai_auth = false
         reason = next((category for marker, category in labels.items() if marker in error), 'unclassified')
         require(response.returncode == 0, f'The managed daemon {action} command failed ({reason}).')
         result = json.loads(response.stdout)
-        require(Path(result['socketPath']).is_relative_to(home), 'The managed daemon addressed a different home.')
+        require(Path(result['managedCodexPath']).is_relative_to(home), 'The managed package was selected outside the fixture home.')
         return result
 
     require(daemon_socket(home) is None, 'The fixture unexpectedly has a pre-existing endpoint.')
@@ -69,7 +69,7 @@ requires_openai_auth = false
         require(version['status'] == 'running' and version['appServerVersion'] == '0.178.0',
                 'The active managed daemon did not report the pinned version.')
         endpoint = daemon_socket(home)
-        require(endpoint is not None and endpoint == Path(version['socketPath']),
+        require(endpoint is not None and endpoint == Path(version['socketPath']).resolve(strict=True),
                 'Claudexx did not resolve the reported managed daemon endpoint.')
         with AppServer(str(binary), workspace, env, use_daemon=True) as server:
             require(server.web_socket is not None, 'Claudexx did not attach to the managed endpoint.')
@@ -82,7 +82,7 @@ requires_openai_auth = false
         raise
     stopped = lifecycle('stop')
     require(stopped['status'] in {'stopped', 'notRunning'}, 'The dedicated daemon did not stop.')
-    require(command('version').returncode != 0 and daemon_socket(home) is None,
+    require(command('version').returncode != 0 and not endpoint.exists(),
             'The managed endpoint remains available after stop.')
     print('Official managed Codex 0.178.0 started, accepted the Claudexx connection, and stopped; zero prompts.')
 
