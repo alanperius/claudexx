@@ -65,6 +65,31 @@ class NativeWindowsArchive(unittest.TestCase):
         self.assertEqual(self.read_rows(), ["fictional marker one", "fictional marker two"])
         self.assertFalse(list(self.directory.glob(".archive-*")))
 
+    def test_return_chain_pins_the_ntfs_root_until_verification_finishes(self):
+        thread = str(uuid4())
+        state = {"uuid": self.session, "thread_id": thread}
+        binding = self.directory / "binding.json"
+        evidence = [{"kind": "userMessage", "text": "fictional recorded marker"}]
+        older = bridge.prepare(self.directory, state, binding, evidence, (None, []), [], push=True)
+        evidence = evidence + [{"kind": "userMessage", "text": "second fictional marker"}]
+        current = bridge.prepare(self.directory, state, binding, evidence, (None, []), [], push=True)
+        rename_destination = self.directory.with_name("Temporary rename target")
+        read = bridge.read_windows_delta
+        seen = []
+
+        def observe(directory, receipt, *, parent):
+            seen.append((receipt, parent))
+            with self.assertRaises(PermissionError):
+                directory.rename(rename_destination)
+            return read(directory, receipt, parent=parent)
+
+        with patch.object(bridge, "read_windows_delta", side_effect=observe):
+            self.assertEqual(bridge.archived_packet(self.directory, self.session, current["receipt"]), current)
+        self.assertEqual([receipt for receipt, _ in seen], [current["receipt"], older["receipt"]])
+        self.assertEqual(seen[0][1], seen[1][1])
+        self.directory.rename(rename_destination)
+        rename_destination.rename(self.directory)
+
     def test_return_delta_refuses_an_ntfs_hardlink_and_preserves_receipt(self):
         thread = str(uuid4())
         state = {"uuid": self.session, "thread_id": thread}

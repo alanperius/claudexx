@@ -1,6 +1,7 @@
 """Private return packets and provenance for native agent handoffs."""
 
 from collections import Counter
+from functools import partial
 import hashlib
 from itertools import chain, islice
 import json
@@ -225,13 +226,19 @@ def verified_packet(value, sid, receipt):
     return value
 
 
+def read_windows_delta(directory, receipt, *, parent):
+    h.win.require_private(parent, protected=True)
+    with h.win.opened(delta_path(directory, receipt)) as (handle, _):
+        h.win.require_private(handle)
+        with h.win.binary_stream(handle) as stream:
+            return json.loads(stream.read().decode("utf-8"))
+
+
 def read_delta(directory, receipt):
-    path = delta_path(directory, receipt)
     if h.win:
-        with h.win.private_root(directory), h.win.opened(path) as (handle, _):
-            h.win.require_private(handle)
-            with h.win.binary_stream(handle) as stream:
-                return json.loads(stream.read().decode("utf-8"))
+        with h.win.private_root_handle(directory) as (handle, _):
+            return read_windows_delta(directory, receipt, parent=handle)
+    path = delta_path(directory, receipt)
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
     with os.fdopen(os.open(path, flags), "r", encoding="utf-8") as stream:
         info = os.fstat(stream.fileno())
@@ -243,7 +250,16 @@ def read_delta(directory, receipt):
 
 def archived_packet(directory, sid, receipt):
     """Reconstruct an immutable receipt from its saved append-only record segments."""
-    head = read_delta(directory, receipt)
+    if h.win:
+        # A pinned directory and its ancestors stay open throughout the walk. The
+        # reader still checks the root DACL and the segment's own ACL on every read.
+        with h.win.private_root_handle(directory) as (handle, _):
+            return reconstruct_packet(sid, receipt, partial(read_windows_delta, directory, parent=handle))
+    return reconstruct_packet(sid, receipt, partial(read_delta, directory))
+
+
+def reconstruct_packet(sid, receipt, read_segment):
+    head = read_segment(receipt)
     thread = head["packet"]["thread"]
     segments, visited = [], set()
     current, remaining = receipt, head["count"]
@@ -251,7 +267,7 @@ def archived_packet(directory, sid, receipt):
         if current in visited:
             raise h.TransferError("The archived return contains a cycle.")
         visited.add(current)
-        delta = head if current == receipt else read_delta(directory, current)
+        delta = head if current == receipt else read_segment(current)
         metadata, suffix = delta["packet"], delta["suffix"]
         if (metadata.get("source") != sid or metadata.get("thread") != thread
                 or metadata.get("receipt") != current or not isinstance(suffix, list)
