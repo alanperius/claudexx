@@ -1,0 +1,49 @@
+name: Windows marketplace checkout parity diagnostic
+
+on:
+  push:
+    branches: [ci/windows-marketplace-blob-parity]
+    paths: [.github/workflows/windows-marketplace-blob-parity.yml, tests/check_marketplace_checkout_bytes.py]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-marketplace-blob-parity-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    if: github.repository == 'alanperius/claudexx' && github.event_name == 'push'
+    name: Marketplace bytes on ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            version: '3.12'
+            arch: x64
+          - runner: windows-11-arm
+            version: '3.13'
+            arch: arm64
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: ${{ matrix.version }}
+          architecture: ${{ matrix.arch }}
+      - name: Compare normal and CRLF-enabled isolated checkouts
+        shell: bash
+        env:
+          FIXTURE_RUNNER: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY_ID" = 1496798655
+          test "$GITHUB_REF" = refs/heads/ci/windows-marketplace-blob-parity
+          test "$FIXTURE_RUNNER" = github-hosted
+          python -I -B tests/check_marketplace_checkout_bytes.py
