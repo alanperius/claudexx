@@ -468,13 +468,31 @@ def verify_short_resume(codex, workspace, env, server, openai, prepared, progres
         return False
 
     progress("Opening the saved short resume command without an observer subscription or a model prompt")
-    if not opens_on_foreground(()):
-        if opens_on_foreground(("--remote", "unix://")):
-            progress("Explicit Unix attachment loaded the same thread on the existing foreground process.")
-        raise AssertionError("Implicit resume did not load the linked thread on the foreground process.")
+    default_attachment = opens_on_foreground(())
+    if not default_attachment:
+        root = Path(env["CLAUDEXX_HOSTED_FIXTURE_ROOT"]).resolve(strict=True)
+        home = Path(env["CODEX_HOME"]).resolve(strict=True)
+        if home != root / "codex":
+            raise AssertionError("The Windows feature probe requires the assigned disposable Codex home.")
+        config = home / "config.toml"
+        previous_config = config.read_bytes()
+        if b"[features]" in previous_config:
+            raise AssertionError("Expected the fixture config without an existing features table.")
+        progress("Repeating the short command with only daemon auto-start disabled in the disposable config")
+        try:
+            config.write_bytes(previous_config + b"\n[features]\ndaemon_auto_start = false\n")
+            scoped_attachment = opens_on_foreground(())
+        finally:
+            config.write_bytes(previous_config)
+        if not scoped_attachment:
+            if opens_on_foreground(("--remote", "unix://")):
+                progress("Explicit Unix attachment loaded the same thread on the existing foreground process.")
+            raise AssertionError("Implicit resume did not load the linked thread on the foreground process.")
     if len(openai.received) != before or binding.read_bytes() != original:
         raise AssertionError("Opening the linked thread changed its binding or invoked the local provider.")
-    progress("The literal short resume loaded the exact linked thread on the existing foreground process without a prompt.")
+    mode = "default" if default_attachment else "fixture-auto-start-disabled"
+    progress(f"The short resume loaded the exact linked thread without a prompt: mode={mode}.")
+    return mode
 
 
 def start_round_trips(claude, codex, work, workspace, env, server, claude_cache, codex_cache, anthropic, openai,

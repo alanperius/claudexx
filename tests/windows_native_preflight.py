@@ -328,7 +328,7 @@ trust_level = "trusted"
         if not diagnose_hook:
             assert digest == codex_digest
         progress("Checking the official foreground App Server on its protected control socket")
-        short_resume = None
+        short_resume_mode = None
         with foreground_app_server(codex_binary, workspace, env, codex_root) as server:
             if rounds:
                 start_round_trips(claude_binary, codex_binary, work, workspace, env, server, claude_cache, codex_cache,
@@ -336,7 +336,8 @@ trust_level = "trusted"
                 if not diagnose_hook:
                     temporary = stack.enter_context(tempfile.TemporaryDirectory(prefix="resume-", dir=work))
                     short_resume = prepare_short_resume(Path(temporary).resolve(), workspace, env, openai, claude_cache)
-                    verify_short_resume(codex_binary, workspace, env, server, openai, short_resume, progress)
+                    short_resume_mode = verify_short_resume(codex_binary, workspace, env, server, openai,
+                                                            short_resume, progress)
         marketplaces = None
         reinstalled = False
         version_cycle = False
@@ -355,7 +356,7 @@ trust_level = "trusted"
                 "claude_package_digest": digest, "codex_package_digest": codex_digest,
                 "instrumented_codex_hook": diagnose_hook, "conpty": True, "foreground_app_server": True,
                 "verified_round_trips": rounds, "verified_closed_resume_and_retry": bool(rounds),
-                "verified_short_resume": short_resume is not None,
+                "short_resume_mode": short_resume_mode,
                 "verified_reinstall": reinstalled, "verified_version_cycle": version_cycle,
                 "verified_anonymous_marketplaces": marketplaces,
                 "codex_loopback_requests": len(openai.received) if rounds else 0,
