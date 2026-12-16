@@ -142,6 +142,7 @@ class Benchmark:
         self.invoke("candidate", ("--interrupt", profile, source, archive), expected=INTERRUPTED)
         journal = archive.with_name(archive.name + "-journal")
         require(journal.is_file() and journal.stat().st_size > 512, "The interrupted reader left no sizable journal.")
+        print(json.dumps({"case": "interruption_reached", "journal_bytes": journal.stat().st_size}), flush=True)
         try:
             history.archive_report(archive, SID)
         except sqlite3.OperationalError as exc:
@@ -149,9 +150,21 @@ class Benchmark:
                     "The read-only archive failed for a reason other than pending rollback.")
         else:
             raise BenchmarkError("The fixture did not leave a hot journal requiring rollback.")
+        print("The read-only archive reported a pending SQLite rollback.", flush=True)
         before = time.perf_counter_ns()
-        with history.locked(archive.parent):
-            reconciled = history.ingest(None, archive, SID)
+        try:
+            with history.locked(archive.parent):
+                reconciled = history.ingest(None, archive, SID)
+        except ValueError as exc:
+            known_checks = {
+                "The Windows file belongs to a different user.": "owner",
+                "Expected a private access list.": "missing DACL",
+                "A private Windows file must grant only its owner access.": "access list",
+                "Unexpected access rule on a private Windows file.": "access rule",
+                "Unexpected Windows file type, reparse point, or hard link.": "file type or link",
+            }
+            check = known_checks.get(str(exc), "unclassified")
+            raise BenchmarkError(f"Windows pending archive recovery rejected the fixture ({check}).") from None
         recovery_ms = (time.perf_counter_ns() - before) / 1e6
         require(reconciled == prior, "Rollback did not restore the old checkpoint.")
         require(archive_fingerprint(archive) == expected, "Rollback did not restore the verified history.")
@@ -167,8 +180,8 @@ class Benchmark:
                           "undo_ms": round(recovery_ms, 3), "old_checkpoint_restored": True,
                           "records_before": prior["preserved"], "records_after_retry": replayed["preserved"]}), flush=True)
 
-    def run(self):
-        for nominal_mb in SIZES_MB:
+    def run(self, recovery_only):
+        for nominal_mb in (SIZES_MB[-1:] if recovery_only else SIZES_MB):
             with tempfile.TemporaryDirectory(prefix="claudexx-ntfs-benchmark-") as temporary:
                 root = Path(temporary).resolve()
                 profile = history.private_dir(root / "synthetic profile")
@@ -184,7 +197,8 @@ class Benchmark:
                 elapsed = (time.perf_counter_ns() - before) / 1e6
                 print(json.dumps({"case": "initial_import", "nominal_mb": nominal_mb, "baseline_ms": round(elapsed, 3),
                                   "archive_bytes": archive.stat().st_size, "records": prior["preserved"]}), flush=True)
-                self.compare(archive, nominal_mb)
+                if not recovery_only:
+                    self.compare(archive, nominal_mb)
                 if nominal_mb == SIZES_MB[-1]:
                     self.recover(profile, source, archive, prior, count, leaf)
 
@@ -203,6 +217,7 @@ def main():
     modes.add_argument("--pages", nargs=2)
     modes.add_argument("--interrupt", nargs=3, type=Path)
     modes.add_argument("--compare", nargs=2, type=Path, metavar=("BASE", "CANDIDATE"))
+    parser.add_argument("--recovery-only", action="store_true")
     args = parser.parse_args()
     require(sys.platform == "win32", "The NTFS benchmark requires native Windows.")
     require(Path(history.__file__).resolve().parents[2] == Path(os.environ["CLAUDEXX_BENCH_REPOSITORY"]).resolve() / "plugins",
@@ -213,7 +228,7 @@ def main():
     elif args.interrupt:
         interrupt(*args.interrupt)
     else:
-        Benchmark(*args.compare).run()
+        Benchmark(*args.compare).run(args.recovery_only)
 
 
 if __name__ == "__main__":

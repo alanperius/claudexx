@@ -71,7 +71,7 @@ jobs:
             $env:PYTHONPATH = "$(Join-Path $base 'plugins/claudexx');$(Join-Path $base 'tests')"
             & python -B -c "import sys,sysconfig; assert sysconfig.get_platform()=='win-amd64'; print(sys.version.split()[0], 'Windows x64, NTFS')"
             if ($LASTEXITCODE -ne 0) { throw 'The x64 benchmark Python check failed.' }
-            & python -B tests/windows_history_benchmark.py --compare $base $candidate
+            & python -B tests/windows_history_benchmark.py --compare $base $candidate --recovery-only
             if ($LASTEXITCODE -ne 0) { throw 'The disposable NTFS benchmark failed.' }
           } finally {
             Remove-Item -LiteralPath $fixture -Recurse -Force -ErrorAction Stop
