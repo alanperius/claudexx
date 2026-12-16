@@ -39,7 +39,11 @@ def run(command, cwd, env, timeout=30, *, version_output=False):
     if result.returncode:
         markers = {"access is denied": "access denied", "not a git repository": "invalid local catalog",
                    "failed to initialize": "initialization failure", "already running": "already running",
-                   "could not find": "missing fixture file", "unrecognized subcommand": "unexpected command syntax"}
+                   "could not find": "missing fixture file", "unrecognized subcommand": "unexpected command syntax",
+                   "could not read username": "Git credentials requested", "could not resolve host": "DNS failure",
+                   "remote branch": "branch resolution", "ssl certificate": "Git TLS failure",
+                   "not a git command": "Git helper unavailable", "failed to clone": "Git clone failure",
+                   "not recognized": "command unavailable", "transport 'https' not allowed": "HTTPS transport refused"}
         explanation = next((label for phrase, label in markers.items() if phrase in last_output.lower()), "unknown")
         raise NativeCommandError(f"{Path(command[0]).name} exit {result.returncode} ({explanation})")
     return last_output
@@ -56,7 +60,7 @@ def assert_package(cache, plugin):
     return digest.hexdigest()
 
 
-def verify_https_marketplaces(claude, codex, work, workspace, env, version):
+def verify_https_marketplaces(claude, codex, work, workspace, env, version, progress):
     root = work / "public HTTPS fixture"
     locations = {key: root / name for key, name in (
         ("USERPROFILE", "home"), ("APPDATA", "roaming"), ("LOCALAPPDATA", "local"),
@@ -76,10 +80,17 @@ def verify_https_marketplaces(claude, codex, work, workspace, env, version):
     public.pop("ANTHROPIC_API_KEY", None)
     repository = "https://github.com/alanperius/claudexx.git"
     branch = "feature/beta6-windows"
-    run([claude, "plugin", "install", "claudexx", "--marketplace", f"{repository}#{branch}"], workspace, public,
-        timeout=120)
-    run([codex, "plugin", "marketplace", "add", repository, "--ref", branch], workspace, public, timeout=120)
-    run([codex, "plugin", "add", "claudexx@claudexx-local"], workspace, public, timeout=120)
+    for label, command in (
+        ("Claude anonymous install", [claude, "plugin", "install", "claudexx", "--marketplace", f"{repository}#{branch}"]),
+        ("Codex anonymous marketplace", [codex, "plugin", "marketplace", "add", repository, "--ref", branch]),
+        ("Codex candidate install", [codex, "plugin", "add", "claudexx@claudexx-local"]),
+    ):
+        progress(label)
+        try:
+            run(command, workspace, public, timeout=120)
+        except NativeCommandError as exc:
+            progress(f"Marketplace check failed ({exc}).")
+            raise
     for profile, marketplace in (("CLAUDE_CONFIG_DIR", "claudexx-marketplace"), ("CODEX_HOME", "claudexx-local")):
         cache = locations[profile] / "plugins" / "cache" / marketplace / "claudexx" / version
         assert_package(cache, ROOT / "plugins" / "claudexx")
@@ -190,7 +201,7 @@ trust_level = "trusted"
                                   anthropic, openai, rounds, progress, diagnose_hook=diagnose_hook)
         if rounds and not diagnose_hook:
             progress("Checking official Windows marketplace clients over anonymous HTTPS")
-            verify_https_marketplaces(claude_binary, codex_binary, work, workspace, env, version)
+            verify_https_marketplaces(claude_binary, codex_binary, work, workspace, env, version, progress)
         return {"codex": codex_version, "claude": claude_version, "plugin_packages": version,
                 "claude_package_digest": digest, "codex_package_digest": codex_digest,
                 "instrumented_codex_hook": diagnose_hook, "conpty": True, "foreground_app_server": True,

@@ -63,14 +63,16 @@ class ForegroundPreflightTest(unittest.TestCase):
         env = {"SYSTEMROOT": str(self.work / "Windows"), "PATH": str(self.work / "bin"),
                "CLAUDE_CONFIG_DIR": str(self.work / "prior-claude"), "CODEX_HOME": str(self.home),
                "ANTHROPIC_API_KEY": "synthetic-placeholder"}
+        notes = []
         with patch.object(fixture, "run") as run, patch.object(fixture, "assert_package") as packages:
-            fixture.verify_https_marketplaces(claude, codex, self.work, self.work, env, "fixture-version")
+            fixture.verify_https_marketplaces(claude, codex, self.work, self.work, env, "fixture-version", notes.append)
         commands = [call.args[0] for call in run.call_args_list]
         self.assertEqual(len(commands), 3)
         self.assertEqual(commands[0][:5], [claude, "plugin", "install", "claudexx", "--marketplace"])
         self.assertTrue(commands[0][-1].startswith("https://github.com/alanperius/claudexx.git#"))
         self.assertEqual(commands[1][:4], [codex, "plugin", "marketplace", "add"])
         self.assertEqual(commands[2], [codex, "plugin", "add", "claudexx@claudexx-local"])
+        self.assertEqual(notes, ["Claude anonymous install", "Codex anonymous marketplace", "Codex candidate install"])
         for call in run.call_args_list:
             public = call.args[2]
             self.assertNotIn("ANTHROPIC_API_KEY", public)
