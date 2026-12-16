@@ -55,6 +55,26 @@ def packet_indicators(path, receipt, prior, expected):
     return {"same_receipt_as_previous_round": reused, "marker_in_active_packet": contains_marker}
 
 
+class ObservedCodex(fixture.Terminal):
+    def __init__(self, binary, thread, cwd, env):
+        self.fixture_thread = thread
+        self.fixture_server = binary, cwd, env
+        super().__init__(binary, thread, cwd, env)
+
+    def marker_in_finalized_history(self, marker):
+        binary, workspace, env = self.fixture_server
+        home = fixture.codexp.codex_home(env["CODEX_HOME"])
+        endpoint = fixture.codexp.transport.daemon_socket(home)
+        if not endpoint:
+            raise AssertionError("WSL2 history diagnostic requires the fixture daemon.")
+        with (patch.object(fixture.codexp.transport, "daemon_socket", return_value=endpoint),
+              fixture.codexp.AppServer(binary, workspace, env, use_daemon=True,
+                                       deadline=time.monotonic() + 5) as server):
+            turns = server.request("thread/turns/list", {"threadId": self.fixture_thread, "limit": 10,
+                                                        "sortDirection": "desc", "itemsView": "full"})["data"]
+        return any(marker in json.dumps(turn) and turn.get("status") == "completed" for turn in turns)
+
+
 class ObservedClaude(fixture.ClaudeTerminal):
     def wait_for_matching_return(self, number):
         updates = self.codex_requests[-1:]
@@ -80,6 +100,9 @@ class ObservedClaude(fixture.ClaudeTerminal):
                 self.packet_facts = {"round": number} | facts
                 return
         print("WSL2 packet before the ordinary Claude message: " + json.dumps({"round": number} | facts), flush=True)
+        with suppress(Exception):
+            final_history = self.codex_terminal.marker_in_finalized_history(marker[0])
+            print(f"WSL2 marker in finalized App Server history after the packet timeout: {final_history}", flush=True)
         raise AssertionError("WSL2 did not publish a fresh matching return receipt.")
 
     def submit(self, text):
@@ -119,10 +142,12 @@ def main():
     def exercise(claude, codex, anthropic, openai, binding, *args):
         claude.provider_requests = anthropic.captured
         claude.codex_requests = openai.received
+        claude.codex_terminal = codex
         claude.bridge_binding = binding
         return original(claude, codex, anthropic, openai, binding, *args)
 
-    with patch.object(fixture, "ClaudeTerminal", ObservedClaude), patch.object(fixture, "exercise_rounds", exercise):
+    with (patch.object(fixture, "ClaudeTerminal", ObservedClaude), patch.object(fixture, "Terminal", ObservedCodex),
+          patch.object(fixture, "exercise_rounds", exercise)):
         fixture.main()
 
 
