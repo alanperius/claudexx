@@ -30,10 +30,28 @@ def classify_provider(captured, start, prompt):
     return len(matching), evidence
 
 
+def receipt_indicators(before, current):
+    pending = (before.get("return_pending") or {}).get("receipt")
+    current_pending = (current.get("return_pending") or {}).get("receipt")
+    before_attempt = before.get("return_attempt") or {}
+    attempt = current.get("return_attempt") or {}
+    return {
+        "was_armed": bool(pending and before.get("next_prompt_receipt") == pending),
+        "same_pending": bool(pending and current_pending == pending),
+        "attempt_changed": before_attempt != attempt,
+        "attempt_matches_pending": bool(pending and attempt.get("receipt") == pending),
+        "checkpoint_changed": before.get("return_checkpoint") != current.get("return_checkpoint"),
+    }
+
+
 class ObservedClaude(fixture.ClaudeTerminal):
     def submit(self, text):
         self.observed_prompt = text
         self.observed_offset = len(getattr(self, "provider_requests", ()))
+        self.before_turn = {}
+        if hasattr(self, "bridge_binding"):
+            with suppress(OSError, ValueError):
+                self.before_turn = json.loads(self.bridge_binding.read_bytes())
         return super().submit(text)
 
     def wait_screen(self, predicate, label, timeout=18, stable=0):
@@ -51,15 +69,20 @@ class ObservedClaude(fixture.ClaudeTerminal):
                     print(f"Claude fixture timeout at {label}: empty_composer={empty}, matching_draft={draft}, "
                           f"blocked={blocker}, matching_requests={matching}, return_marker_in_evidence={evidence}",
                           flush=True)
+                    if label == "marker recovery":
+                        state = json.loads(self.bridge_binding.read_bytes())
+                        print("WSL2 return state on timeout: " + json.dumps(receipt_indicators(self.before_turn, state)),
+                              flush=True)
             raise
 
 
 def main():
     original = fixture.exercise_rounds
 
-    def exercise(claude, codex, anthropic, openai, *args):
+    def exercise(claude, codex, anthropic, openai, binding, *args):
         claude.provider_requests = anthropic.captured
-        return original(claude, codex, anthropic, openai, *args)
+        claude.bridge_binding = binding
+        return original(claude, codex, anthropic, openai, binding, *args)
 
     with patch.object(fixture, "ClaudeTerminal", ObservedClaude), patch.object(fixture, "exercise_rounds", exercise):
         fixture.main()
