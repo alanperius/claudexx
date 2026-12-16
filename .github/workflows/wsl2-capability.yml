@@ -137,11 +137,12 @@ jobs:
             }
             Copy-TrackedHelper 'tests/wsl2_native_fixture.sh' 'fixture.sh'
             Copy-TrackedHelper 'tests/wsl2_native_observer.py' 'observer.py'
-            Copy-TrackedHelper 'tests/wsl2_drvfs_probe.py' 'drvfs-probe.py'
+            Copy-TrackedHelper 'tests/wsl2_drvfs_probe.py' 'wsl2_drvfs_probe.py'
             $mountFixture = Join-Path $fixture 'mounted-probe'
             New-Item -ItemType Directory -Path $mountFixture | Out-Null
             $mountState = Join-Path $mountFixture 'synthetic-state'
             New-Item -ItemType Directory -Path $mountState | Out-Null
+            New-Item -ItemType Directory -Path (Join-Path $mountFixture 'workspace with spaces') | Out-Null
             [IO.File]::WriteAllText((Join-Path $mountFixture 'fixture-marker'), "claudexx-wsl-disposable`n")
             $access = [System.Security.AccessControl.AccessControlSections]::Access
             $initialAcl = (Get-Acl -LiteralPath $mountState).GetSecurityDescriptorSddlForm($access)

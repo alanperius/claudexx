@@ -1,9 +1,11 @@
 """Classify failures in the pinned paired-agent fixture without logging its data."""
 
+import argparse
 from contextlib import suppress
 import json
 from pathlib import Path
 import re
+import sys
 import time
 from unittest.mock import patch
 
@@ -208,7 +210,38 @@ class ObservedClaude(fixture.ClaudeTerminal):
             raise
 
 
+def mounted_environment(workspace, windows_root):
+    from wsl2_drvfs_probe import require_fixture_mount
+
+    workspace = Path(workspace)
+    require_fixture_mount(workspace.parent, windows_root)
+    if workspace.name != "workspace with spaces" or workspace.is_symlink() or not workspace.is_dir():
+        raise ValueError("The mounted workspace is not the expected test directory.")
+    original_environment = fixture.native_environment
+
+    def use_workspace(root, binary, port):
+        environment, local_workspace, native = original_environment(root, binary, port)
+        state_roots = [Path(environment[name]) for name in ("HOME", "CODEXP_HOME", "CODEX_HOME")]
+        if workspace.stat().st_dev == root.stat().st_dev or not all(path.is_relative_to(root) for path in state_roots):
+            raise ValueError("Expected guest-only private state and a Windows-backed workspace.")
+        config = native / "config.toml"
+        old = f"[projects.{json.dumps(str(local_workspace))}]"
+        current = config.read_text()
+        if current.count(old) != 1:
+            raise ValueError("The test workspace configuration is missing or ambiguous.")
+        config.write_text(current.replace(old, f"[projects.{json.dumps(str(workspace))}]"))
+        environment["CODEXP_WORKSPACE"] = str(workspace)
+        print("Both CLIs use the dedicated Windows-backed project with private state on guest ext4.", flush=True)
+        return environment, workspace, native
+
+    return use_workspace
+
+
 def main():
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("--drvfs-workspace", nargs=2)
+    settings, forwarded = parser.parse_known_args()
+    environment = mounted_environment(*settings.drvfs_workspace) if settings.drvfs_workspace else fixture.native_environment
     original = fixture.exercise_rounds
 
     def exercise(claude, codex, anthropic, openai, binding, *args):
@@ -218,7 +251,9 @@ def main():
         claude.bridge_binding = binding
         return original(claude, codex, anthropic, openai, binding, *args)
 
-    with (patch.object(fixture, "ROOT", Path.cwd()), patch.object(fixture, "ClaudeTerminal", ObservedClaude),
+    with (patch.object(sys, "argv", [sys.argv[0], *forwarded]),
+          patch.object(fixture, "native_environment", environment),
+          patch.object(fixture, "ROOT", Path.cwd()), patch.object(fixture, "ClaudeTerminal", ObservedClaude),
           patch.object(fixture, "Terminal", ObservedCodex),
           patch.object(fixture, "exercise_rounds", exercise)):
         fixture.main()

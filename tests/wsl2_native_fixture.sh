@@ -28,7 +28,7 @@ useradd --uid 1000 --gid 1000 --no-create-home --shell /bin/sh fixture
 stage=$(mktemp -d /var/tmp/claudexx-wsl.XXXXXXXX)
 test "$(findmnt -rn -o FSTYPE --target "$stage")" = ext4
 install -d "$stage/repo" "$stage/previous" "$stage/codex" "$stage/claude" "$stage/wheels" "$stage/home" "$stage/tmp"
-for artifact in SHA256SUMS product.bundle codex.tar.gz claude.bin pyte.whl wcwidth.whl fixture.sh observer.py drvfs-probe.py; do
+for artifact in SHA256SUMS product.bundle codex.tar.gz claude.bin pyte.whl wcwidth.whl fixture.sh observer.py wsl2_drvfs_probe.py; do
     install -m 0600 "$payload/$artifact" "$stage/$artifact"
 done
 (
@@ -145,8 +145,8 @@ run([sys.argv[2], "--claude", sys.argv[1]], check=True, env=paired_env)
 PYTHON
 ISOLATED
 
-# The paired CLIs never run with a Windows drive mounted. In a separate
-# namespace, expose only the disposable Windows subtree to the mode probe.
+# Keep the normal paired test on ext4. For the mounted-workspace test, expose
+# only the disposable Windows subtree inside a separate namespace.
 probe_root=${payload%/payload}/mounted-probe
 if ! unshare --mount --propagation private --net --pid --fork --mount-proc \
     /bin/sh -eu -s -- "$stage" "$probe_root" 2>"$stage/drvfs-probe.log" <<'DRVFS'
@@ -181,11 +181,19 @@ mount -t drvfs "$(printf '%s' "$drive" | tr '[:lower:]' '[:upper:]'):" "$volume"
 mount --bind "$volume$windows_root" "$visible"
 umount "$volume"
 ip link set lo up
+cd "$stage/repo"
+setpriv --reuid=1000 --regid=1000 --clear-groups --no-new-privs \
+    env -i PATH=/usr/bin:/bin HOME="$stage/home" PYTHONPATH="plugins/claudexx" \
+    python3 -B "$stage/wsl2_drvfs_probe.py" "$visible" "$windows_root"
 exec setpriv --reuid=1000 --regid=1000 --clear-groups --no-new-privs \
-    env -i PATH=/usr/bin:/bin HOME="$stage/home" PYTHONPATH="$stage/repo/plugins/claudexx" \
-    python3 -B "$stage/drvfs-probe.py" "$visible" "$windows_root"
+    env -i PATH="$stage/codex/bin:/usr/bin:/bin" HOME="$stage/home" TMPDIR="$stage/tmp" \
+    XDG_CONFIG_HOME="$stage/home/.config" XDG_STATE_HOME="$stage/home/.local/state" \
+    GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=file \
+    PYTHONPATH="$stage/pair-fixture/tests:plugins/claudexx:$stage/wheels/pyte.whl:$stage/wheels/wcwidth.whl" \
+    python3 -B "$stage/observer.py" --claude "$stage/claude/claude" --rounds 2 \
+        --drvfs-workspace "$visible/workspace with spaces" "$windows_root"
 DRVFS
 then
-    echo 'The disposable DrvFS mode probe did not complete.' >&2
+    echo 'The isolated DrvFS workspace verification did not complete.' >&2
     exit 1
 fi

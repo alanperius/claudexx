@@ -28,18 +28,22 @@ def require_isolation(mountinfo, mountpoint, expected_root):
         raise ValueError("The Windows-backed mount is not the selected fixture subtree.")
 
 
-def main():
-    mountpoint, expected_root = sys.argv[1:]
+def require_fixture_mount(mountpoint, expected_root):
     if os.getuid() != 1000 or os.geteuid() != 1000 or os.getgid() != 1000 or os.getgroups():
         raise RuntimeError("The probe requires the dedicated unprivileged fixture user.")
     if [name for _, name in socket.if_nameindex()] != ["lo"]:
         raise RuntimeError("The probe requires a loopback-only network namespace.")
-    require_isolation(Path("/proc/self/mountinfo").read_text(), mountpoint, expected_root)
-    fixture = Path(mountpoint)
-    marker = fixture / "fixture-marker"
+    require_isolation(Path("/proc/self/mountinfo").read_text(), str(mountpoint), expected_root)
+    marker = mountpoint / "fixture-marker"
     with os.fdopen(os.open(marker, os.O_RDONLY | os.O_NOFOLLOW), "rb") as handle:
         if handle.read(len(FIXTURE_MARKER) + 1) != FIXTURE_MARKER:
             raise RuntimeError("The synthetic Windows fixture marker does not match.")
+
+
+def main():
+    mountpoint, expected_root = sys.argv[1:]
+    fixture = Path(mountpoint)
+    require_fixture_mount(fixture, expected_root)
 
     from codexp_cli.history import private_dir
 
