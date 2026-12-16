@@ -4,7 +4,7 @@ name: WSL2 integrated candidate diagnostic
 on:
   push:
     branches: [ci/wsl-integrated-qualification]
-    paths: [.github/workflows/wsl2-integrated-qualification.yml, tests/wsl2_native_fixture.sh, tests/wsl2_native_observer.py, tests/wsl2_drvfs_probe.py, tests/wsl2_managed_daemon_probe.py]
+    paths: [.github/workflows/wsl2-integrated-qualification.yml, tests/wsl2_native_fixture.sh, tests/wsl2_native_observer.py, tests/wsl2_drvfs_probe.py, tests/wsl2_managed_daemon_probe.py, tests/probe_native_managed_resume.py]
 
 permissions:
   contents: read
@@ -140,6 +140,7 @@ jobs:
             Copy-TrackedHelper 'tests/wsl2_native_observer.py' 'observer.py'
             Copy-TrackedHelper 'tests/wsl2_drvfs_probe.py' 'wsl2_drvfs_probe.py'
             Copy-TrackedHelper 'tests/wsl2_managed_daemon_probe.py' 'managed.py'
+            Copy-TrackedHelper 'tests/probe_native_managed_resume.py' 'managed_resume.py'
             $mountFixture = Join-Path $fixture 'mounted-probe'
             New-Item -ItemType Directory -Path $mountFixture | Out-Null
             $mountState = Join-Path $mountFixture 'synthetic-state'

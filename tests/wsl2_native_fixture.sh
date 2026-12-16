@@ -28,7 +28,7 @@ useradd --uid 1000 --gid 1000 --no-create-home --shell /bin/sh fixture
 stage=$(mktemp -d /var/tmp/claudexx-wsl.XXXXXXXX)
 test "$(findmnt -rn -o FSTYPE --target "$stage")" = ext4
 install -d "$stage/repo" "$stage/previous" "$stage/codex" "$stage/claude" "$stage/wheels" "$stage/home" "$stage/tmp"
-for artifact in SHA256SUMS product.bundle codex.tar.gz claude.bin pyte.whl wcwidth.whl fixture.sh observer.py wsl2_drvfs_probe.py managed.py; do
+for artifact in SHA256SUMS product.bundle codex.tar.gz claude.bin pyte.whl wcwidth.whl fixture.sh observer.py wsl2_drvfs_probe.py managed.py managed_resume.py; do
     install -m 0600 "$payload/$artifact" "$stage/$artifact"
 done
 (
@@ -105,7 +105,7 @@ exec setpriv --reuid=1000 --regid=1000 --clear-groups --no-new-privs \
     XDG_CONFIG_HOME="$stage/home/.config" XDG_STATE_HOME="$stage/home/.local/state" \
     GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=file \
     PYTHONPATH="plugins/claudexx:tests:.:$stage/wheels/pyte.whl:$stage/wheels/wcwidth.whl" \
-    python3 -B - "$stage/claude/claude" "$stage/observer.py" "$stage/previous/plugins/claudexx" "$stage/pair-fixture/tests" "$stage" <<'PYTHON'
+    python3 -B - "$stage/claude/claude" "$stage/previous/plugins/claudexx" "$stage" <<'PYTHON'
 from hashlib import sha256
 from pathlib import Path
 import json
@@ -130,7 +130,7 @@ print("WSL2 fixture verified an unprivileged user, loopback isolation and no Win
 def run(arguments, **output):
     return subprocess.run([sys.executable, "-B", *arguments], stdin=subprocess.DEVNULL, close_fds=True, **output)
 
-stage = Path(sys.argv[5])
+stage = Path(sys.argv[3])
 archive = stage / "integrated.zip"
 run(["tools/build_plugin.py", str(archive)], check=True)
 assert sha256(archive.read_bytes()).hexdigest() == "9979617e44641f631a0b849646edfbba89195905a309d517b822d442dc80459d"
@@ -148,7 +148,7 @@ shutil.rmtree(root)
 
 run(["tests/run_regression.py"], check=True)
 with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
-    result = run(["tests/native_codex_plugin.py", "--beta4", sys.argv[3]], stdout=stdout, stderr=stderr)
+    result = run(["tests/native_codex_plugin.py", "--beta4", sys.argv[2]], stdout=stdout, stderr=stderr)
     if result.returncode != 0:
         raise RuntimeError(f"The isolated WSL2 rollback fixture failed (exit {result.returncode}).")
     stdout.seek(0)
@@ -158,8 +158,7 @@ with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
     assert summary["native_codex"] is True and summary["same_thread_increment"] is True
     assert summary["return_through_claude_hooks"] == "simulated"
 print("WSL2 beta.4 rollback and reinstall passed with native Codex and simulated Claude hooks.", flush=True)
-paired_env = {**os.environ, "PYTHONPATH": f"{sys.argv[4]}:{os.environ['PYTHONPATH']}"}
-run([sys.argv[2], "--claude", sys.argv[1]], check=True, env=paired_env)
+run([str(stage / "managed_resume.py"), sys.argv[1], str(stage / "codex/bin/codex"), "10"], check=True)
 PYTHON
 ISOLATED
 
