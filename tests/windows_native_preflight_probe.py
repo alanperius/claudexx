@@ -84,6 +84,19 @@ class ForegroundPreflightTest(unittest.TestCase):
             self.assertNotEqual(public["CLAUDE_CONFIG_DIR"], env["CLAUDE_CONFIG_DIR"])
         self.assertEqual(packages.call_count, 2)
 
+    def test_https_marketplaces_checks_codex_and_direct_git_after_claude_failure(self):
+        git = self.work / "Program Files" / "Git" / "cmd" / "git.exe"
+        git.parent.mkdir(parents=True)
+        git.touch()
+        env = {"SYSTEMROOT": str(self.work / "Windows"), "PATH": str(self.work / "bin")}
+        notes = []
+        with patch.object(fixture, "run", side_effect=[fixture.NativeCommandError("fixture"), None, None, None]) as run:
+            with self.assertRaises(fixture.NativeCommandError):
+                fixture.verify_https_marketplaces("claude", "codex", self.work, self.work, env, "fixture", notes.append)
+        self.assertEqual(run.call_args_list[1].args[0][:4], ["codex", "plugin", "marketplace", "add"])
+        self.assertEqual(run.call_args_list[-1].args[0][:2], [git, "clone"])
+        self.assertIn("Direct anonymous HTTPS clone succeeded=True", notes)
+
     def test_disappearing_endpoint_blocks_a_stdio_fallback(self):
         home = Path.cwd() / "fake-codex-home"
         server_endpoint = home / "app-server-control" / "app-server-control.sock"

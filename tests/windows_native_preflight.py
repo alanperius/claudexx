@@ -42,8 +42,11 @@ def run(command, cwd, env, timeout=30, *, version_output=False):
                    "could not find": "missing fixture file", "unrecognized subcommand": "unexpected command syntax",
                    "could not read username": "Git credentials requested", "could not resolve host": "DNS failure",
                    "remote branch": "branch resolution", "ssl certificate": "Git TLS failure",
-                   "not a git command": "Git helper unavailable", "failed to clone": "Git clone failure",
-                   "not recognized": "command unavailable", "transport 'https' not allowed": "HTTPS transport refused"}
+                   "not a git command": "Git helper unavailable",
+                   "not recognized": "command unavailable", "transport 'https' not allowed": "HTTPS transport refused",
+                   "unable to create": "Git checkout could not create files", "filename too long": "Windows path limit",
+                   "failed to connect": "Git connection failure", "rpc failed": "Git RPC failure",
+                   "failed to clone": "Git clone failure"}
         explanation = next((label for phrase, label in markers.items() if phrase in last_output.lower()), "unknown")
         raise NativeCommandError(f"{Path(command[0]).name} exit {result.returncode} ({explanation})")
     return last_output
@@ -80,17 +83,27 @@ def verify_https_marketplaces(claude, codex, work, workspace, env, version, prog
     public.pop("ANTHROPIC_API_KEY", None)
     repository = "https://github.com/alanperius/claudexx.git"
     branch = "feature/beta6-windows"
-    for label, command in (
-        ("Claude anonymous install", [claude, "plugin", "install", "claudexx", "--marketplace", f"{repository}#{branch}"]),
-        ("Codex anonymous marketplace", [codex, "plugin", "marketplace", "add", repository, "--ref", branch]),
-        ("Codex candidate install", [codex, "plugin", "add", "claudexx@claudexx-local"]),
-    ):
+
+    def attempt(label, command):
         progress(label)
         try:
             run(command, workspace, public, timeout=120)
         except NativeCommandError as exc:
             progress(f"Marketplace check failed ({exc}).")
-            raise
+            return False
+        return True
+
+    claude_installed = attempt("Claude anonymous install", [
+        claude, "plugin", "install", "claudexx", "--marketplace", f"{repository}#{branch}"])
+    codex_added = attempt("Codex anonymous marketplace", [
+        codex, "plugin", "marketplace", "add", repository, "--ref", branch])
+    codex_installed = codex_added and attempt("Codex candidate install", [codex, "plugin", "add", "claudexx@claudexx-local"])
+    if not (claude_installed and codex_installed):
+        reachable = attempt("Direct Git HTTPS clone for comparison", [
+            git_directory / "git.exe", "clone", "--quiet", "--depth", "1", "--single-branch", "--no-tags",
+            "--branch", branch, repository, str(root / "direct-checkout")])
+        progress(f"Direct anonymous HTTPS clone succeeded={reachable}")
+        raise NativeCommandError("One or more anonymous marketplace operations failed.")
     for profile, marketplace in (("CLAUDE_CONFIG_DIR", "claudexx-marketplace"), ("CODEX_HOME", "claudexx-local")):
         cache = locations[profile] / "plugins" / "cache" / marketplace / "claudexx" / version
         assert_package(cache, ROOT / "plugins" / "claudexx")
