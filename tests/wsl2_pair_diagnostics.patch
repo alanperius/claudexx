@@ -1,7 +1,6 @@
 --- a/native_agent_pair.py
 +++ b/native_agent_pair.py
-@@ -7,8 +7,9 @@
- import argparse
+@@ -8,6 +8,7 @@
  from datetime import datetime, timezone
  import errno
  import fcntl
@@ -9,9 +8,7 @@
  from http.server import BaseHTTPRequestHandler
  import json
  import os
- from pathlib import Path
-@@ -27,9 +28,9 @@
- import uuid
+@@ -28,7 +29,7 @@
  
  import pyte
  
@@ -20,9 +17,7 @@
  from native_codex import FixtureProvider, ThreadingHTTPServer, native_environment
  from native_codex_plugin import Terminal
  
- 
-@@ -202,8 +203,15 @@
-     clipboard.chmod(0o700)
+@@ -203,6 +204,13 @@
      board = root / "clipboard"
      env.update(FIXTURE_CLIPBOARD=str(board),
                 PATH=os.pathsep.join((str(root), str(Path(claude).parent), str(Path(sys.executable).parent), env["PATH"])))
@@ -36,19 +31,54 @@
      for binary, action, name in (
          (claude, "install", "claudexx@claudexx-marketplace"),
          (codex, "add", "claudexx@claudexx-local"),
-     ):
-@@ -234,8 +242,9 @@
+@@ -230,6 +238,27 @@
+         if (native / "app-server-control/app-server-control.sock").is_socket():
+             subprocess.run([codex, "app-server", "daemon", "stop"], env=env, cwd=workspace,
+                            capture_output=True, timeout=15, check=True)
++
++
++def wait_for_armed_receipt(binding, previous, drain, timeout=16):
++    start = time.monotonic()
++    stale_at_ui = None
++    while True:
++        state = json.loads(binding.read_bytes())
++        receipt = (state.get("return_pending") or {}).get("receipt")
++        selectors_match = bool(receipt and receipt == state.get("next_prompt_receipt")
++                               and receipt == state.get("resume_receipt"))
++        if stale_at_ui is None:
++            stale_at_ui = receipt == previous
++        if receipt != previous and selectors_match:
++            return state, stale_at_ui, round((time.monotonic() - start) * 1000)
++        if time.monotonic() - start >= timeout:
++            print("WSL2 receipt barrier timed out: " + json.dumps({
++                "receipt_changed": receipt != previous, "selectors_match": selectors_match,
++                "stale_at_ui": stale_at_ui,
++            }, sort_keys=True), flush=True)
++            raise AssertionError("No fresh armed receipt after the fixture transfer command")
++        drain()
+
  
  def exercise_rounds(claude, codex_tui, anthropic, openai, binding, board, sid, thread, rounds):
-     earlier_markers = []
-     forward = None
-+    prior_id = None
-     for number in range(1, rounds + 1):
-         marker = f"Codex-cycle-{number}-{uuid.uuid4().hex[:24]}"
-         offset = len(codex_tui.output)
-         before = len(openai.received)
-@@ -276,11 +285,56 @@
-         assert receipt == state["next_prompt_receipt"] == state["resume_receipt"]
+@@ -256,6 +285,8 @@
+         assert forwarded.count(forward or SEED) == 1
+
+         counts = len(openai.received), len(anthropic.captured)
++        pending = json.loads(binding.read_bytes()).get("return_pending") or {}
++        prior_id = pending.get("receipt")
+         if number % 2:
+             offset = len(codex_tui.output)
+             codex_tui.prompt("$to-claude")
+@@ -271,16 +302,63 @@
+             claude.submit("/to-claude")
+             claude.wait_screen(lambda view: "Updates ready for your next message" in view, "Pull")
+         assert counts == (len(openai.received), len(anthropic.captured))
+-        state = json.loads(binding.read_bytes())
++        print(f"WSL2 receipt barrier: round {number} {'push' if number % 2 else 'pull'}", flush=True)
++        active_terminal = codex_tui if number % 2 else claude
++        state, stale_at_ui, receipt_wait_ms = wait_for_armed_receipt(binding, prior_id, active_terminal.drain)
+         receipt = state["return_pending"]["receipt"]
+-        assert receipt == state["next_prompt_receipt"] == state["resume_receipt"]
++        assert counts == (len(openai.received), len(anthropic.captured))
  
          question = f"Native Claude fixture question {number}. What changed?"
          claude.submit(question)
@@ -76,6 +106,7 @@
 +        print("WSL2 return boundaries: " + json.dumps({
 +            "round": number, "path": "push" if number % 2 else "pull",
 +            "receipt_changed": prior_id != receipt,
++            "receipt_stale_at_ui": stale_at_ui, "receipt_wait_ms": receipt_wait_ms,
 +            "previous_attempt_already_matches": (state.get("return_attempt") or {}).get("receipt") == receipt,
 +            "seen_hook_invocations": len(invocations),
 +            "seen_matching_hook_invocations": sum(row["launcher_verified"] for row in invocations),
@@ -101,7 +132,6 @@
 +            raise error
 +        request, = received
          assert sum(text.count(marker) for text in text_blocks(request)) == 1
-+        prior_id = receipt
          assert "return_checkpoint" not in json.loads(binding.read_bytes())
  
          previous_requests = len(anthropic.captured)
