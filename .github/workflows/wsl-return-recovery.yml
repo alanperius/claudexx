@@ -4,7 +4,7 @@ name: WSL2 return recovery diagnostic
 on:
   push:
     branches: [ci/wsl-return-recovery]
-    paths: [.github/workflows/wsl-return-recovery.yml, tests/wsl2_native_fixture.sh, tests/wsl2_native_observer.py, tests/wsl2_drvfs_probe.py, tests/wsl2_managed_daemon_probe.py, tests/probe_native_managed_resume.py, tests/wsl2_pair_diagnostics.patch]
+    paths: [.github/workflows/wsl-return-recovery.yml, tests/wsl2_native_fixture.sh, tests/wsl2_native_observer.py, tests/wsl2_drvfs_probe.py, tests/wsl2_managed_daemon_probe.py, tests/probe_native_managed_resume.py, tests/wsl2_pair_diagnostics.patch, tests/wsl2_hook_observer.py]
 
 permissions:
   contents: read
@@ -142,6 +142,7 @@ jobs:
             Copy-TrackedHelper 'tests/wsl2_managed_daemon_probe.py' 'managed.py'
             Copy-TrackedHelper 'tests/probe_native_managed_resume.py' 'managed_resume.py'
             Copy-TrackedHelper 'tests/wsl2_pair_diagnostics.patch' 'pair-diagnostics.patch'
+            Copy-TrackedHelper 'tests/wsl2_hook_observer.py' 'hook-observer.py'
             $mountFixture = Join-Path $fixture 'mounted-probe'
             New-Item -ItemType Directory -Path $mountFixture | Out-Null
             $mountState = Join-Path $mountFixture 'synthetic-state'

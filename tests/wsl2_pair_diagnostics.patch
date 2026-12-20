@@ -21,7 +21,7 @@
  from native_codex_plugin import Terminal
  
  
-@@ -202,8 +203,14 @@
+@@ -202,8 +203,15 @@
      clipboard.chmod(0o700)
      board = root / "clipboard"
      env.update(FIXTURE_CLIPBOARD=str(board),
@@ -32,11 +32,12 @@
 +        shutil.copyfile(observer, shim)
 +        shim.chmod(0o700)
 +        (root / "hook-observations").mkdir(mode=0o700)
++        env["CLAUDEXX_WSL_PRODUCT_ROOT"] = str(ROOT)
      for binary, action, name in (
          (claude, "install", "claudexx@claudexx-marketplace"),
          (codex, "add", "claudexx@claudexx-local"),
      ):
-@@ -234,8 +241,9 @@
+@@ -234,8 +242,9 @@
  
  def exercise_rounds(claude, codex_tui, anthropic, openai, binding, board, sid, thread, rounds):
      earlier_markers = []
@@ -46,7 +47,7 @@
          marker = f"Codex-cycle-{number}-{uuid.uuid4().hex[:24]}"
          offset = len(codex_tui.output)
          before = len(openai.received)
-@@ -276,11 +284,52 @@
+@@ -276,11 +285,56 @@
          assert receipt == state["next_prompt_receipt"] == state["resume_receipt"]
  
          question = f"Native Claude fixture question {number}. What changed?"
@@ -77,13 +78,17 @@
 +            "receipt_changed": prior_id != receipt,
 +            "previous_attempt_already_matches": (state.get("return_attempt") or {}).get("receipt") == receipt,
 +            "seen_hook_invocations": len(invocations),
-+            "seen_matching_hook_invocations": sum(row["arguments_match"] and row["plugin_cache_match"]
-+                                                   for row in invocations),
++            "seen_matching_hook_invocations": sum(row["launcher_verified"] for row in invocations),
++            "hook_command_indicators": {key: sum(row.get(key) is True for row in invocations)
++                                        for key in ("python_flags_match", "launcher_name_match",
++                                                    "profile_plugin_path", "pinned_checkout_path")},
 +            "records": len(packet["records"]), "skipped": skipped,
 +            "packet_marker": sum(row.get("text", "").count(marker) for row in packet["records"]),
 +            "derived_preview_marker": preview.count(marker),
 +            "hook_observations": [{"rc": row["hook_rc"], "bytes": row["context_bytes"],
-+                                   "blocked": row["blocked"], "matches": row["markers"].count(expected)}
++                                   "blocked": row["blocked"], "matches": row["markers"].count(expected),
++                                   "flushed": row["flushed"], "valid_output": row["valid_output"],
++                                   "dispatch_ms": row["dispatch_ms"]}
 +                                  for row in observations[:6]],
 +            "question_requests": len(received), "evidence_occurrences": occurrences,
 +            "whole_request_occurrences": [json.dumps(item).count(marker) for item in received[:6]],

@@ -28,7 +28,7 @@ useradd --uid 1000 --gid 1000 --no-create-home --shell /bin/sh fixture
 stage=$(mktemp -d /var/tmp/claudexx-wsl.XXXXXXXX)
 test "$(findmnt -rn -o FSTYPE --target "$stage")" = ext4
 install -d "$stage/repo" "$stage/previous" "$stage/codex" "$stage/claude" "$stage/wheels" "$stage/home" "$stage/tmp"
-for artifact in SHA256SUMS product.bundle codex.tar.gz claude.bin pyte.whl wcwidth.whl fixture.sh observer.py wsl2_drvfs_probe.py managed.py managed_resume.py pair-diagnostics.patch; do
+for artifact in SHA256SUMS product.bundle codex.tar.gz claude.bin pyte.whl wcwidth.whl fixture.sh observer.py wsl2_drvfs_probe.py managed.py managed_resume.py pair-diagnostics.patch hook-observer.py; do
     install -m 0600 "$payload/$artifact" "$stage/$artifact"
 done
 (
@@ -166,6 +166,7 @@ with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
 print("WSL2 beta.4 rollback and reinstall passed with native Codex and simulated Claude hooks.", flush=True)
 diagnostics = stage / "pair-diagnostic"
 pair_env = {**os.environ, "CLAUDEXX_WSL_PAIR_DIAGNOSTICS": str(diagnostics),
+            "CLAUDEXX_WSL_HOOK_OBSERVER": str(stage / "hook-observer.py"),
             "PYTHONPATH": str(diagnostics) + os.pathsep + os.environ["PYTHONPATH"]}
 result = run([str(stage / "managed_resume.py"), sys.argv[1], str(stage / "codex/bin/codex"), "10"], env=pair_env)
 if result.returncode:
