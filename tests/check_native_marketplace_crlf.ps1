@@ -4,7 +4,7 @@ if ($env:GITHUB_ACTIONS -cne 'true' -or
     $env:GITHUB_REPOSITORY -cne 'alanperius/claudexx' -or
     $env:GITHUB_REPOSITORY_ID -cne '1496798655' -or
     $env:GITHUB_EVENT_NAME -cne 'push' -or
-    $env:GITHUB_REF -cne 'refs/heads/ci/windows-marketplace-qualification' -or
+    $env:GITHUB_REF -cne 'refs/heads/ci/windows-public-main-parity' -or
     $env:CLAUDEXX_RUNNER_ENVIRONMENT -cne 'github-hosted' -or
     $env:RUNNER_OS -cne 'Windows' -or $env:RUNNER_ARCH -ine $Architecture) {
   throw 'The test requires its pinned GitHub-hosted Windows runner.'
@@ -50,7 +50,7 @@ $oldRef = "refs/heads/$fixtureBranch"
 if ([regex]::Matches($source, [regex]::Escape($oldRef)).Count -ne 1) {
   throw 'The disposable-account helper branch guard changed unexpectedly.'
 }
-$source = $source.Replace($oldRef, 'refs/heads/ci/windows-marketplace-qualification')
+$source = $source.Replace($oldRef, 'refs/heads/ci/windows-public-main-parity')
 $pack = '        checkout / "direct-checkout" / ".git" / "objects" / "pack",'
 if ([regex]::Matches($source, [regex]::Escape($pack)).Count -ne 1) {
   throw 'The fixture cleanup guard changed unexpectedly.'
@@ -100,16 +100,5 @@ print(f"Native {architecture} confirmed for Python, Claude Code and Codex CLI.")
 $pe | python -B - $Architecture $codex[0].FullName $claude
 if ($LASTEXITCODE -ne 0) { throw 'The native executable architecture check failed.' }
 $env:PYTHONPATH = 'plugins/claudexx'
-& python -B tools/check_distribution.py --committed
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-$package = Join-Path $lab 'candidate.zip'
-& python -B tools/build_plugin.py $package
-if ($LASTEXITCODE -ne 0 -or (Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash.ToLowerInvariant() -cne
-    '18fe885ddfec28c526f084ab3a4bbbac7cdfd0f1c88b6e983dd0410bb0a95a59') {
-  throw 'The candidate ZIP does not match the reviewed contents.'
-}
-Write-Output 'Exact marketplace candidate ZIP verified.'
-& python -B tests/check_native_marketplace_crlf.py --codex $codex[0].FullName --claude $claude --revision $env:GITHUB_SHA
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-& python -B tests/check_native_marketplace_crlf.py --codex $codex[0].FullName --claude $claude --revision $env:GITHUB_SHA --offline-default
+& python -B tests/check_native_marketplace_crlf.py --codex $codex[0].FullName --claude $claude --revision 'd736b078a59f6b85a1c1081145d8f28ee535b400'
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

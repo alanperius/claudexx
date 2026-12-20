@@ -1,26 +1,52 @@
-"""Install the verified package in a disposable Windows account with Git CRLF enabled."""
+"""Compare Windows marketplace caches with the known beta.5 ZIP under forced Git CRLF."""
 
 import argparse
-from contextlib import contextmanager
-from functools import partial
 import hashlib
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
-from threading import Thread
 
-from codexp_cli.package_files import PLUGIN, read_member
+from codexp_cli.package_files import read_member
 
 
 ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = 'https://github.com/alanperius/claudexx.git'
-BRANCH = 'ci/windows-marketplace-qualification'
-VERSION = '0.3.0-beta.6'
-DIGEST = '5c612b1b29088734f2586a3d35ed54e71852e6912d9f902027ed030ccd5739a6'
+BRANCH = 'main'
+VERSION = '0.3.0-beta.5'
+DIGEST = '2572e67c6bf610a98184412eee4543d2f6bdf4b7f142c795fadad9a0cda69363'
+MEMBERS = (
+    '.claude-plugin/plugin.json',
+    '.codex-plugin/plugin.json',
+    'LICENSE',
+    'bin/codexp',
+    'codex-skills/to-claude/SKILL.md',
+    'codexp_cli/VERSION',
+    'codexp_cli/__init__.py',
+    'codexp_cli/__main__.py',
+    'codexp_cli/bridge.py',
+    'codexp_cli/codex_plugin.py',
+    'codexp_cli/codexp.py',
+    'codexp_cli/delivery.py',
+    'codexp_cli/history.py',
+    'codexp_cli/package_files.py',
+    'codexp_cli/picker.py',
+    'codexp_cli/platform_paths.py',
+    'codexp_cli/progress.py',
+    'codexp_cli/provenance.py',
+    'codexp_cli/retrieval.py',
+    'codexp_cli/runtime.py',
+    'codexp_cli/selection.py',
+    'codexp_cli/storage.py',
+    'codexp_cli/transport.py',
+    'hooks/codex-return.py',
+    'hooks/codex.json',
+    'hooks/hooks.json',
+    'hooks/register.js',
+    'skills/to-codex/SKILL.md',
+)
 
 
 def command(label, arguments, directory, env, *, optional=False, limit=90):
@@ -56,21 +82,15 @@ def command(label, arguments, directory, env, *, optional=False, limit=90):
 def verify_package(directory):
     if directory.resolve(strict=True) != directory:
         raise ValueError('The cache path is not a physical directory.')
-    source = ROOT / 'plugins' / 'claudexx'
-    expected = {part.as_posix(): read_member(source, part) for part in PLUGIN}
-    installed = {file.relative_to(directory).as_posix(): read_member(directory, file.relative_to(directory))
-                 for file in directory.rglob('*') if file.is_file() or file.is_symlink()}
-    if installed != expected:
-        shared = installed.keys() & expected.keys()
-        changed = [name for name in shared if installed[name] != expected[name]]
-        newlines = sum(installed[name].replace(b'\r\n', b'\n') == expected[name] for name in changed)
-        print(f'Cache differs: missing={len(expected.keys() - installed.keys())} extra={len(installed.keys() - expected.keys())} '
-              f'changed={len(changed)} line_endings_only={newlines}.', flush=True)
-        raise RuntimeError('The installed files differ from the official package.')
+    inventory = {file.relative_to(directory).as_posix() for file in directory.rglob('*')
+                 if file.is_file() or file.is_symlink()}
+    if inventory != set(MEMBERS):
+        raise RuntimeError('The installed inventory differs from the verified package.')
     content_hash = hashlib.sha256()
-    for name in sorted(installed):
-        content_hash.update(name.encode() + b'\x00' + hashlib.sha256(installed[name]).digest())
-    assert len(installed) == 32 and content_hash.hexdigest() == DIGEST
+    for name in MEMBERS:
+        content_hash.update(name.encode() + b'\x00' + hashlib.sha256(read_member(directory, Path(name))).digest())
+    if content_hash.hexdigest() != DIGEST:
+        raise RuntimeError('The installed bytes differ from the verified release candidate.')
     return content_hash.hexdigest()
 
 
@@ -145,31 +165,13 @@ def install_public(codex, claude, work, workspace, git, env, revision):
                         workspace, documented_env, optional=True)
     documented = installed_status(installed, documented_env, 'CLAUDE_CONFIG_DIR', 'claudexx-marketplace')
 
-    # An environment override applies only to these disposable Git processes.
-    scoped_env = new_profiles(work / 'scoped newline profiles',
-                              {**env, 'GIT_CONFIG_VALUE_1': 'false', 'GIT_CONFIG_VALUE_2': 'lf'})
-    assert command('Scoped Git CRLF policy', [git, 'config', '--type=bool', '--get', 'core.autocrlf'],
-                   workspace, scoped_env).strip() == b'false'
-    added = command('Codex direct HTTPS catalog with scoped LF',
-                    [codex, 'plugin', 'marketplace', 'add', REPOSITORY, '--ref', BRANCH],
-                    workspace, scoped_env, optional=True)
-    codex_lf = 'catalog-failed'
-    if added is not None:
-        installed = command('Codex direct HTTPS install with scoped LF',
-                            [codex, 'plugin', 'add', 'claudexx@claudexx-local'], workspace, scoped_env, optional=True)
-        codex_lf = installed_status(installed, scoped_env, 'CODEX_HOME', 'claudexx-local')
-    claude_lf_env = {**scoped_env, 'GIT_ALLOW_PROTOCOL': 'https:file'}
-    installed = command('Claude documented one-command install with scoped LF',
-                        [claude, 'plugin', 'install', 'claudexx', '--marketplace', source],
-                        workspace, claude_lf_env, optional=True)
-    claude_lf = installed_status(installed, claude_lf_env, 'CLAUDE_CONFIG_DIR', 'claudexx-marketplace')
-    assert command('Original Git CRLF policy preserved', [git, 'config', '--type=bool', '--get', 'core.autocrlf'],
-                   workspace, env).strip() == b'true'
     public_head()
+    if direct.get('Codex') != 'exact-cache':
+        raise RuntimeError('Direct Codex HTTPS from normalized public main did not match the reviewed ZIP.')
     return {'version': VERSION, 'auto_crlf': True, 'direct_https': direct,
-            'claude_documented_install': documented, 'scoped_lf_direct': {'Codex': codex_lf, 'Claude': claude_lf},
+            'claude_documented_install': documented,
             'verified_anonymous_https_checkout_with_local_catalogs': ['Codex', 'Claude'],
-            'package_members_per_cli': 32, 'sha256_inventory': DIGEST, 'prompts_submitted': 0}
+            'package_members_per_cli': len(MEMBERS), 'sha256_inventory': DIGEST, 'prompts_submitted': 0}
 
 
 def new_profiles(root, base):
@@ -181,7 +183,7 @@ def new_profiles(root, base):
     return {**base, **{key: str(path) for key, path in paths.items()}, 'HOME': str(paths['USERPROFILE'])}
 
 
-def install(codex, claude, temporary, revision, *, offline_default):
+def install(codex, claude, temporary, revision):
     work = temporary / 'public HTTPS fixture'
     workspace = temporary / 'workspace'
     workspace.mkdir()
@@ -197,90 +199,10 @@ def install(codex, claude, temporary, revision, *, offline_default):
             'ANTHROPIC_BASE_URL': 'http://127.0.0.1:1', 'DISABLE_TELEMETRY': '1', 'DISABLE_AUTOUPDATER': '1',
             'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC': '1'}
     assert command('Git CRLF policy', [git, 'config', '--type=bool', '--get', 'core.autocrlf'], workspace, env).strip() == b'true'
-    if offline_default:
-        market = local_marketplace(temporary, workspace, env)
-        mode = 'native-git-with-offline-default-main'
-    else:
-        return install_public(codex, claude, work, workspace, git, env, revision)
-    with market as (repository, branch):
-        return install_from_marketplace(claude, codex, work, workspace, env, revision, repository, branch, mode,
-                                        offline_default=offline_default)
+    return install_public(codex, claude, work, workspace, git, env, revision)
 
 
-class QuietMarketplaceHandler(SimpleHTTPRequestHandler):
-    def log_message(self, _format, *args):
-        pass
-
-
-@contextmanager
-def local_marketplace(temporary, workspace, env):
-    public = temporary / 'market-source-http'
-    fixture = public / 'market-source.git'
-    bundle = temporary / 'market-source.bundle'
-    if public.exists() or not bundle.is_file() or bundle.resolve(strict=True) != bundle:
-        raise RuntimeError('The test requires its assigned disposable Git bundle.')
-    public.mkdir()
-    git = Path(env['PATH'].split(os.pathsep)[0]) / 'git.exe'
-    file_env = {**env, 'GIT_ALLOW_PROTOCOL': 'file'}
-    command('Initialize disposable Git source', [git, 'init', '--bare', '--initial-branch=main', fixture], workspace, file_env)
-    command('Load verified fixture into the default branch', [git, '-C', fixture, 'fetch', '--no-tags', bundle,
-                                                             f'refs/heads/{BRANCH}:refs/heads/main'], workspace, file_env)
-    command('Prepare read-only Git HTTP metadata', [git, '-C', fixture, 'update-server-info', '--force'], workspace, file_env)
-    assert (fixture / 'info/refs').is_file()
-    env['GIT_ALLOW_PROTOCOL'] = 'http'
-    handler = partial(QuietMarketplaceHandler, directory=public)
-    with ThreadingHTTPServer(('127.0.0.1', 0), handler) as server:
-        worker = Thread(target=server.serve_forever, daemon=True)
-        worker.start()
-        try:
-            yield f'http://127.0.0.1:{server.server_port}/market-source.git', 'main'
-        finally:
-            server.shutdown()
-            worker.join(timeout=5)
-            if worker.is_alive():
-                raise RuntimeError('The loopback Git source did not stop.')
-
-
-def install_from_marketplace(claude, codex, work, workspace, env, revision, repository, branch, mode, *, offline_default):
-    git = Path(env['PATH'].split(os.pathsep)[0]) / 'git.exe'
-    reference = command('Git branch check', [git, 'ls-remote', '--heads', repository, f'refs/heads/{branch}'], workspace, env)
-    assert reference.split(b'\t')[0].decode('ascii') == revision
-    codex_version = command('Codex version', [codex, '--version'], workspace, env).strip()
-    claude_version = command('Claude version', [claude, '--version'], workspace, env).strip()
-    assert codex_version in (b'0.178.0', b'codex-cli 0.178.0')
-    assert claude_version in (b'2.1.347', b'2.1.347 (Claude Code)')
-    command('Codex marketplace', [codex, 'plugin', 'marketplace', 'add', repository, '--ref', branch], workspace, env)
-    command('Codex plugin install', [codex, 'plugin', 'add', 'claudexx@claudexx-local'], workspace, env)
-    codex_cache = Path(env['CODEX_HOME']) / 'plugins/cache/claudexx-local/claudexx' / VERSION
-    codex_digest = verify_package(codex_cache)
-
-    claude_env = {**env, 'GIT_ALLOW_PROTOCOL': 'http:file' if offline_default else 'https:file'}
-    source = f'{repository}#{branch}'
-    claude_mode = mode
-    first = command('Claude HTTPS marketplace', [claude, 'plugin', 'marketplace', 'add', source], workspace, claude_env, optional=True)
-    if first is None:
-        checkout = work / 'direct-checkout'
-        shallow = [] if offline_default else ['--depth', '1']
-        command('Git clone for Claude', [git, 'clone', '--quiet', '--single-branch', *shallow, '--no-tags',
-                                       '--branch', branch, repository, str(checkout)], workspace, env)
-        commit = command('Claude catalog commit', [git, 'rev-parse', 'HEAD'], checkout, env)
-        assert commit.strip().decode('ascii') == revision
-        assert verify_package(checkout / 'plugins/claudexx') == DIGEST
-        fallback = work / 'claude-local-catalog'
-        fallback.mkdir()
-        claude_env |= {'CLAUDE_CONFIG_DIR': str(fallback), 'GIT_ALLOW_PROTOCOL': 'file'}
-        command('Claude local marketplace', [claude, 'plugin', 'marketplace', 'add', str(checkout)], workspace, claude_env)
-        claude_mode = 'local-catalog-from-offline-git' if offline_default else 'local-catalog-from-anonymous-https'
-    command('Claude plugin install', [claude, 'plugin', 'install', 'claudexx@claudexx-marketplace'], workspace, claude_env)
-    claude_cache = Path(claude_env['CLAUDE_CONFIG_DIR']) / 'plugins/cache/claudexx-marketplace/claudexx' / VERSION
-    assert verify_package(claude_cache) == codex_digest
-    final = command('Final Git branch check', [git, 'ls-remote', '--heads', repository, f'refs/heads/{branch}'], workspace, env)
-    assert final == reference
-    return {'version': VERSION, 'auto_crlf': True, 'codex': mode, 'claude': claude_mode,
-            'package_members_per_cli': 32, 'sha256_inventory': codex_digest, 'prompts_submitted': 0}
-
-
-def launch(codex, claude, revision, *, offline_default):
+def launch(codex, claude, revision):
     from windows_temporary_account import fixture, guest_directories, require_hosted_fixture, run_on_desktop, temporary_account
 
     require_hosted_fixture()
@@ -293,11 +215,6 @@ def launch(codex, claude, revision, *, offline_default):
             path = root / 'result.txt'
             args = ['--guest', '--report', str(path), '--revision', revision,
                     '--codex', str(binaries[0]), '--claude', str(binaries[1])]
-            if offline_default:
-                bundle = root / 'market-source.bundle'
-                subprocess.run(['git', 'bundle', 'create', bundle, f'refs/heads/{BRANCH}'], cwd=ROOT,
-                               stdin=subprocess.DEVNULL, capture_output=True, timeout=30, check=True)
-                args.append('--offline-default')
             status = run_on_desktop(account, Path(__file__).resolve(), args, env, desktop, deadline_ms=420_000)
             if path.is_file():
                 print(path.read_text(encoding='utf-8'), end='')
@@ -311,12 +228,11 @@ def main():
     parser.add_argument('--claude', required=True, type=Path)
     parser.add_argument('--revision', required=True)
     parser.add_argument('--guest', action='store_true')
-    parser.add_argument('--offline-default', action='store_true')
     parser.add_argument('--report', type=Path)
     args = parser.parse_args()
     assert len(args.revision) == 40 and all(letter in '0123456789abcdef' for letter in args.revision)
     if not args.guest:
-        launch(args.codex, args.claude, args.revision, offline_default=args.offline_default)
+        launch(args.codex, args.claude, args.revision)
         return
     from contextlib import redirect_stdout
 
@@ -325,7 +241,7 @@ def main():
         raise ValueError('The guest account requires its assigned disposable fixtures.')
     with args.report.open('x', encoding='utf-8', buffering=1) as report, redirect_stdout(report):
         try:
-            print(json.dumps(install(args.codex, args.claude, root, args.revision, offline_default=args.offline_default)), flush=True)
+            print(json.dumps(install(args.codex, args.claude, root, args.revision)), flush=True)
         except (RuntimeError, ValueError, OSError, AssertionError, subprocess.SubprocessError) as error:
             print(f'The marketplace verification stopped ({type(error).__name__}).', flush=True)
             if isinstance(error, RuntimeError):

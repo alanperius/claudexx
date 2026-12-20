@@ -1,8 +1,8 @@
-name: Windows anonymous marketplace installation qualification
+name: Windows marketplace parity from public main
 
 on:
   push:
-    branches: [ci/windows-marketplace-qualification]
+    branches: [ci/windows-public-main-parity]
     paths: [.github/workflows/windows-marketplace-https.yml, tests/check_native_marketplace_crlf.py, tests/check_native_marketplace_crlf.ps1]
 
 permissions:
