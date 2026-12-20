@@ -4,6 +4,8 @@ umask 077
 
 payload=$1
 fixture_ref=$2
+mode=${3:-qualification}
+case "$mode" in redraw|qualification) ;; *) exit 2 ;; esac
 case "$payload" in
     /mnt/[a-z]/*/ClaudexxFixture*/payload) ;;
     *) exit 2 ;;
@@ -28,7 +30,7 @@ useradd --uid 1000 --gid 1000 --no-create-home --shell /bin/sh fixture
 stage=$(mktemp -d /var/tmp/claudexx-wsl.XXXXXXXX)
 test "$(findmnt -rn -o FSTYPE --target "$stage")" = ext4
 install -d "$stage/repo" "$stage/previous" "$stage/codex" "$stage/claude" "$stage/wheels" "$stage/home" "$stage/tmp"
-for artifact in SHA256SUMS product.bundle codex.tar.gz claude.bin pyte.whl wcwidth.whl fixture.sh observer.py wsl2_drvfs_probe.py managed.py managed_resume.py pair-diagnostics.patch hook-observer.py; do
+for artifact in SHA256SUMS product.bundle codex.tar.gz claude.bin pyte.whl wcwidth.whl fixture.sh observer.py wsl2_drvfs_probe.py managed.py managed_resume.py pair-diagnostics.patch hook-observer.py redraw.py; do
     install -m 0600 "$payload/$artifact" "$stage/$artifact"
 done
 (
@@ -72,6 +74,7 @@ tar --extract --same-permissions --file "$stage/pair-fixture.tar" --directory "$
 # only this diagnostic module after verifying the product export and its modes.
 mkdir "$stage/pair-diagnostic"
 cp "$stage/repo/tests/native_agent_pair.py" "$stage/pair-diagnostic/native_agent_pair.py"
+cp "$stage/redraw.py" "$stage/pair-diagnostic/wsl2_redraw_control.py"
 git -C "$stage/pair-diagnostic" apply --check "$stage/pair-diagnostics.patch"
 git -C "$stage/pair-diagnostic" apply "$stage/pair-diagnostics.patch"
 
@@ -81,8 +84,9 @@ install -m 0644 "$stage/pyte.whl" "$stage/wcwidth.whl" "$stage/wheels/"
 chown -R 1000:1000 "$stage"
 
 unshare --mount --propagation private --net --pid --fork --mount-proc \
-    /bin/sh -eu -s -- "$stage" <<'ISOLATED'
+    /bin/sh -eu -s -- "$stage" "$mode" <<'ISOLATED'
 stage=$1
+mode=$2
 ip link set lo up
 
 # WSL's host drives are attached with DrvFs or 9p. Detach those mounts only
@@ -111,7 +115,7 @@ exec setpriv --reuid=1000 --regid=1000 --clear-groups --no-new-privs \
     XDG_CONFIG_HOME="$stage/home/.config" XDG_STATE_HOME="$stage/home/.local/state" \
     GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=file \
     PYTHONPATH="plugins/claudexx:tests:.:$stage/wheels/pyte.whl:$stage/wheels/wcwidth.whl" \
-    python3 -B - "$stage/claude/claude" "$stage/previous/plugins/claudexx" "$stage" <<'PYTHON'
+    python3 -B - "$stage/claude/claude" "$stage/previous/plugins/claudexx" "$stage" "$mode" <<'PYTHON'
 from hashlib import sha256
 from pathlib import Path
 import json
@@ -137,10 +141,21 @@ def run(arguments, **output):
     return subprocess.run([sys.executable, "-B", *arguments], stdin=subprocess.DEVNULL, close_fds=True, **output)
 
 stage = Path(sys.argv[3])
+mode = sys.argv[4]
 archive = stage / "integrated.zip"
 run(["tools/build_plugin.py", str(archive)], check=True)
 assert sha256(archive.read_bytes()).hexdigest() == "18fe885ddfec28c526f084ab3a4bbbac7cdfd0f1c88b6e983dd0410bb0a95a59"
 print("The WSL2 guest rebuilt the exact integrated ZIP.", flush=True)
+
+diagnostics = stage / "pair-diagnostic"
+pair_env = {**os.environ, "CLAUDEXX_WSL_PAIR_DIAGNOSTICS": str(diagnostics),
+            "CLAUDEXX_WSL_HOOK_OBSERVER": str(stage / "hook-observer.py"),
+            "PYTHONPATH": str(diagnostics) + os.pathsep + os.environ["PYTHONPATH"]}
+if mode == "redraw":
+    pair_env["CLAUDEXX_WSL_REDRAW_CONTROL"] = "1"
+    run([str(stage / "managed_resume.py"), sys.argv[1], str(stage / "codex/bin/codex"), "1"],
+        check=True, env=pair_env)
+    raise SystemExit(0)
 
 root = Path(tempfile.mkdtemp(prefix="cx-mgr.", dir=stage))
 for name in ("home", "codex", "workspace", "tmp"):
@@ -164,16 +179,14 @@ with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
     assert summary["native_codex"] is True and summary["same_thread_increment"] is True
     assert summary["return_through_claude_hooks"] == "simulated"
 print("WSL2 beta.4 rollback and reinstall passed with native Codex and simulated Claude hooks.", flush=True)
-diagnostics = stage / "pair-diagnostic"
-pair_env = {**os.environ, "CLAUDEXX_WSL_PAIR_DIAGNOSTICS": str(diagnostics),
-            "CLAUDEXX_WSL_HOOK_OBSERVER": str(stage / "hook-observer.py"),
-            "PYTHONPATH": str(diagnostics) + os.pathsep + os.environ["PYTHONPATH"]}
 result = run([str(stage / "managed_resume.py"), sys.argv[1], str(stage / "codex/bin/codex"), "10"], env=pair_env)
 if result.returncode:
     print(f"The managed-resume fixture failed (exit {result.returncode}).", file=sys.stderr, flush=True)
     raise SystemExit(1)
 PYTHON
 ISOLATED
+
+if [ "$mode" = redraw ]; then exit 0; fi
 
 # Keep the normal paired test on ext4. For the mounted-workspace test, expose
 # only the disposable Windows subtree inside a separate namespace.

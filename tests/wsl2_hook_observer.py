@@ -124,7 +124,7 @@ def push_scope(logs):
         return None
     thread = scope.get("thread")
     number = scope.get("round")
-    if type(number) is int and number in range(1, 10, 2) and isinstance(thread, str) and UUID.fullmatch(thread):
+    if type(number) is int and (number == 0 or number in range(1, 10, 2)) and isinstance(thread, str) and UUID.fullmatch(thread):
         return logs / f"codex-{number}.jsonl", thread
     return None
 

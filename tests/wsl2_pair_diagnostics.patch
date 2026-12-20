@@ -94,7 +94,7 @@
  def exercise_rounds(claude, codex_tui, anthropic, openai, binding, board, sid, thread, rounds):
      earlier_markers = []
      forward = None
-@@ -256,31 +313,82 @@
+@@ -256,31 +315,85 @@
          assert forwarded.count(forward or SEED) == 1
 
          counts = len(openai.received), len(anthropic.captured)
@@ -193,6 +193,9 @@
 +        request, = received
          assert sum(text.count(marker) for text in text_blocks(request)) == 1
          assert "return_checkpoint" not in json.loads(binding.read_bytes())
++        if number == 1 and os.environ.get("CLAUDEXX_WSL_REDRAW_CONTROL") == "1":
++            from wsl2_redraw_control import observe_redraw
++            observe_redraw(codex_tui, binding, board, thread, sid, (anthropic, openai), observe_push_attempt)
 
          previous_requests = len(anthropic.captured)
          claude.submit(f"Independent follow up {number}.")

@@ -4,7 +4,7 @@ name: WSL2 return recovery diagnostic
 on:
   push:
     branches: [ci/wsl-return-recovery]
-    paths: [.github/workflows/wsl-return-recovery.yml, tests/wsl2_native_fixture.sh, tests/wsl2_native_observer.py, tests/wsl2_drvfs_probe.py, tests/wsl2_managed_daemon_probe.py, tests/probe_native_managed_resume.py, tests/wsl2_pair_diagnostics.patch, tests/wsl2_hook_observer.py]
+    paths: [.github/workflows/wsl-return-recovery.yml, tests/wsl2_native_fixture.sh, tests/wsl2_native_observer.py, tests/wsl2_drvfs_probe.py, tests/wsl2_managed_daemon_probe.py, tests/probe_native_managed_resume.py, tests/wsl2_pair_diagnostics.patch, tests/wsl2_hook_observer.py, tests/wsl2_redraw_control.py]
 
 permissions:
   contents: read
@@ -24,7 +24,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Verify the native Linux agents on Ubuntu inside WSL2
+      - name: Run the isolated native Codex redraw control in WSL2
         shell: pwsh
         env:
           CLAUDEXX_RUNNER_ENVIRONMENT: ${{ runner.environment }}
@@ -143,6 +143,7 @@ jobs:
             Copy-TrackedHelper 'tests/probe_native_managed_resume.py' 'managed_resume.py'
             Copy-TrackedHelper 'tests/wsl2_pair_diagnostics.patch' 'pair-diagnostics.patch'
             Copy-TrackedHelper 'tests/wsl2_hook_observer.py' 'hook-observer.py'
+            Copy-TrackedHelper 'tests/wsl2_redraw_control.py' 'redraw.py'
             $mountFixture = Join-Path $fixture 'mounted-probe'
             New-Item -ItemType Directory -Path $mountFixture | Out-Null
             $mountState = Join-Path $mountFixture 'synthetic-state'
@@ -156,14 +157,14 @@ jobs:
             if ($LASTEXITCODE -ne 0 -or $guestPath -notmatch "^/mnt/[a-z]/[^\r\n]+/${name}/payload$") {
               throw 'The guest did not locate the dedicated fixture payload.'
             }
-            & $wsl --distribution $name --user root --cd / --exec /usr/bin/env -i HOME=/root PATH=/usr/sbin:/usr/bin:/bin /bin/sh -eu "$guestPath/fixture.sh" $guestPath $fixtureRef
+            & $wsl --distribution $name --user root --cd / --exec /usr/bin/env -i HOME=/root PATH=/usr/sbin:/usr/bin:/bin /bin/sh -eu "$guestPath/fixture.sh" $guestPath $fixtureRef redraw
             if ($LASTEXITCODE -ne 0) {
               throw "The isolated WSL2 tests failed (exit $LASTEXITCODE)."
             }
             if ($initialAcl -cne (Get-Acl -LiteralPath $mountState).GetSecurityDescriptorSddlForm($access)) {
-              throw 'The Windows DACL changed during the Linux mode test.'
+              throw 'The dedicated Windows fixture DACL changed.'
             }
-            Write-Output 'The DrvFS fixture reported Linux mode 0700 without changing its Windows DACL.'
+            Write-Output 'The hosted Windows fixture DACL remained unchanged during the native redraw control.'
           } finally {
             if ($registered) {
               & $wsl --unregister $name *> $null
