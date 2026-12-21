@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import os
+import platform
 from pathlib import Path
 import subprocess
 import sys
@@ -17,6 +18,22 @@ REPOSITORY = 'https://github.com/alanperius/claudexx.git'
 BRANCH = 'main'
 VERSION = '0.3.0-beta.5'
 DIGEST = '2572e67c6bf610a98184412eee4543d2f6bdf4b7f142c795fadad9a0cda69363'
+TRACE_LIMIT = 64 * 1024
+TRACE_ERRORS = {
+    'could not read username': 'authentication',
+    'could not resolve': 'dns',
+    'ssl certificate': 'tls',
+    'unable to get local issuer certificate': 'tls',
+    'remote branch': 'ref',
+    'remote ref': 'ref',
+    'filename too long': 'path-length',
+    'dubious ownership': 'ownership',
+    'permission denied': 'permission',
+    'access is denied': 'permission',
+    "transport 'https' not allowed": 'transport',
+    'not a git repository': 'repository',
+    'already exists and is not an empty directory': 'destination',
+}
 MEMBERS = (
     '.claude-plugin/plugin.json',
     '.codex-plugin/plugin.json',
@@ -115,39 +132,102 @@ def installed_status(result, env, home, catalog):
     return 'exact-cache'
 
 
+def trace_summary(path):
+    try:
+        with path.open('rb') as trace:
+            data = trace.read(TRACE_LIMIT + 1)
+    except FileNotFoundError:
+        return {'capture': 'absent'}
+    except OSError:
+        return {'capture': 'unreadable'}
+    if len(data) > TRACE_LIMIT:
+        return {'capture': 'oversize'}
+    if not data:
+        return {'capture': 'empty'}
+    try:
+        events = [json.loads(line) for line in data.splitlines()]
+    except (ValueError, RecursionError):
+        return {'capture': 'malformed'}
+    if any(not isinstance(event, dict) for event in events):
+        return {'capture': 'malformed'}
+    clones = {event['sid'] for event in events if event.get('event') == 'cmd_name'
+              and event.get('name') == 'clone' and isinstance(event.get('sid'), str) and event['sid']}
+    related = [event for event in events if isinstance(event.get('sid'), str)
+               and any(event['sid'] == sid or event['sid'].startswith(sid + '/') for sid in clones)]
+    arguments = [argv for event in related if event.get('sid') in clones and event.get('event') == 'start'
+                 and isinstance(argv := event.get('argv'), list)]
+    exits = sorted({event['code'] for event in related if event.get('sid') in clones
+                    and event.get('event') == 'exit' and type(event.get('code')) is int
+                    and 0 <= event['code'] <= 255})
+    errors = sorted({category for event in related if event.get('event') == 'error'
+                     and isinstance(event.get('msg'), str)
+                     for marker, category in TRACE_ERRORS.items() if marker in event['msg'].lower()})
+    return {
+        'capture': 'read', 'clone': bool(clones), 'clone_exit_codes': exits, 'clone_error_categories': errors,
+        'clone_url': any(REPOSITORY in argv for argv in arguments),
+        'clone_url_includes_fragment': any(f'{REPOSITORY}#{BRANCH}' in argv for argv in arguments),
+        'clone_branch_arg': any(f'--branch={BRANCH}' in argv
+                                or any(arg in ('--branch', '-b') and argv[index + 1] == BRANCH
+                                       for index, arg in enumerate(argv[:-1])) for argv in arguments),
+    }
+
+
+def claude_https_trial(claude, git, work, workspace, env, revision, *, pinned):
+    variant = 'pinned' if pinned else 'default'
+    root = work / f'claude {variant} trial'
+    cli_env = new_profiles(root, {**env, 'GIT_ALLOW_PROTOCOL': 'https:file'})
+    trace = root / 'add.trace'
+    source = f'{REPOSITORY}#{BRANCH}' if pinned else REPOSITORY
+    added = command(f'Claude {variant} HTTPS catalog', [claude, 'plugin', 'marketplace', 'add', source],
+                    workspace, {**cli_env, 'GIT_TRACE2_EVENT': str(trace)}, optional=True, limit=45)
+    result = {'git_trace': trace_summary(trace), 'status': 'catalog-failed'}
+    if added is None:
+        return result
+    catalog = 'claudexx-marketplace'
+    installed = command(f'Claude {variant} HTTPS install', [claude, 'plugin', 'install', f'claudexx@{catalog}'],
+                        workspace, cli_env, optional=True, limit=45)
+    result['status'] = installed_status(installed, cli_env, 'CLAUDE_CONFIG_DIR', catalog)
+    if result['status'] == 'exact-cache':
+        result['status'] = 'exact-cache-ref-unverified'
+        installed_repo = Path(cli_env['CLAUDE_CONFIG_DIR']) / 'plugins' / 'marketplaces' / catalog
+        if (installed_repo / '.git').is_dir():
+            head = command('Claude marketplace checkout revision', [git, 'rev-parse', 'HEAD'], installed_repo,
+                           cli_env, optional=True)
+            if head is not None:
+                result['status'] = ('exact-cache-and-revision' if head.strip() == revision.encode('ascii')
+                                    else 'cache-revision-differs')
+    return result
+
+
 def install_public(codex, claude, work, workspace, git, env, revision):
     def public_head():
-        result = command('Public Git branch check', [git, 'ls-remote', '--exit-code', REPOSITORY,
-                                                    f'refs/heads/{BRANCH}'], workspace, env)
-        assert result.split(b'\t')[0].decode('ascii') == revision
+        result = command('Public Git branch check', [git, 'ls-remote', '--exit-code', '--symref', REPOSITORY,
+                                                    'HEAD', f'refs/heads/{BRANCH}'], workspace, env)
+        assert set(result.splitlines()) == {
+            f'ref: refs/heads/{BRANCH}\tHEAD'.encode('ascii'), f'{revision}\tHEAD'.encode('ascii'),
+            f'{revision}\trefs/heads/{BRANCH}'.encode('ascii'),
+        }
 
     public_head()
-    direct = {}
-    versions = {codex: (b'0.178.0', b'codex-cli 0.178.0'),
-                claude: (b'2.1.347', b'2.1.347 (Claude Code)')}
-    for label, binary, home, catalog, action in marketplace(codex, claude):
-        assert command(f'{label} version', [binary, '--version'], workspace, env).strip() in versions[binary]
-        if label == 'Codex':
-            market_args = (REPOSITORY, '--ref', BRANCH)
-            cli_env = env
-        else:
-            market_args = (f'{REPOSITORY}#{BRANCH}',)
-            cli_env = {**env, 'GIT_ALLOW_PROTOCOL': 'https:file'}
-        added = command(f'{label} direct HTTPS catalog', [binary, 'plugin', 'marketplace', 'add', *market_args],
-                        workspace, cli_env, optional=True)
-        if added is None:
-            direct[label] = 'catalog-failed'
-            continue
-        installed = command(f'{label} direct HTTPS install', [binary, 'plugin', action, f'claudexx@{catalog}'],
-                            workspace, cli_env, optional=True)
-        if installed is None:
-            direct[label] = 'install-failed'
-            continue
-        direct[label] = installed_status(installed, cli_env, home, catalog)
+    assert command('Codex version', [codex, '--version'], workspace, env).strip() in (b'0.178.0', b'codex-cli 0.178.0')
+    assert command('Claude version', [claude, '--version'], workspace, env).strip() in (b'2.1.347', b'2.1.347 (Claude Code)')
+    command('Codex direct HTTPS catalog', [codex, 'plugin', 'marketplace', 'add', REPOSITORY, '--ref', BRANCH],
+            workspace, env)
+    command('Codex direct HTTPS install', [codex, 'plugin', 'add', 'claudexx@claudexx-local'], workspace, env)
+    assert verify_package(installed_package(env, 'CODEX_HOME', 'claudexx-local')) == DIGEST
 
     checkout = work / 'direct-checkout'
+    control_trace = work / 'git-control.trace'
     command('Git checkout of the exact HTTPS ref', [git, 'clone', '--quiet', '--single-branch', '--depth', '1',
-                                                  '--no-tags', '--branch', BRANCH, REPOSITORY, checkout], workspace, env)
+                                                  '--no-tags', '--branch', BRANCH, REPOSITORY, checkout], workspace,
+            {**env, 'GIT_TRACE2_EVENT': str(control_trace)})
+    control = trace_summary(control_trace)
+    if not (control.get('clone_url') and control.get('clone_branch_arg') and control.get('clone_exit_codes') == [0]):
+        raise RuntimeError('The explicit Git clone did not produce the expected Trace2 control.')
+    # Reverse trial order across the two native architectures.
+    order = (False, True) if platform.machine().lower() == 'arm64' else (True, False)
+    trials = {('pinned' if pinned else 'default'): claude_https_trial(claude, git, work, workspace, env, revision,
+                                                                     pinned=pinned) for pinned in order}
     assert command('Verified catalog commit', [git, 'rev-parse', 'HEAD'], checkout, env).strip().decode('ascii') == revision
     assert command('Git launcher mode', [git, 'ls-tree', 'HEAD', '--', 'plugins/claudexx/bin/codexp'],
                    checkout, env).startswith(b'100755 blob ')
@@ -157,19 +237,9 @@ def install_public(codex, claude, work, workspace, git, env, revision):
         command(f'{label} verified local catalog', [binary, 'plugin', 'marketplace', 'add', checkout], workspace, verified_env)
         command(f'{label} verified local install', [binary, 'plugin', action, f'claudexx@{catalog}'], workspace, verified_env)
         assert verify_package(installed_package(verified_env, home, catalog)) == DIGEST
-    # Exercise the documented combined install separately from marketplace add.
-    source = f'{REPOSITORY}#{BRANCH}'
-    documented_env = new_profiles(work / 'documented install profiles', {**env, 'GIT_ALLOW_PROTOCOL': 'https:file'})
-    installed = command('Claude documented one-command install',
-                        [claude, 'plugin', 'install', 'claudexx', '--marketplace', source],
-                        workspace, documented_env, optional=True)
-    documented = installed_status(installed, documented_env, 'CLAUDE_CONFIG_DIR', 'claudexx-marketplace')
-
     public_head()
-    if direct.get('Codex') != 'exact-cache':
-        raise RuntimeError('Direct Codex HTTPS from normalized public main did not match the reviewed ZIP.')
-    return {'version': VERSION, 'auto_crlf': True, 'direct_https': direct,
-            'claude_documented_install': documented,
+    return {'version': VERSION, 'auto_crlf': True, 'codex_direct_https': 'exact-cache',
+            'claude_direct_https': trials, 'git_trace_control': control,
             'verified_anonymous_https_checkout_with_local_catalogs': ['Codex', 'Claude'],
             'package_members_per_cli': len(MEMBERS), 'sha256_inventory': DIGEST, 'prompts_submitted': 0}
 
