@@ -1,6 +1,7 @@
 """Exercise the shared archive code with synthetic profiles on Windows NTFS."""
 
 from contextlib import nullcontext, redirect_stdout
+import ctypes
 import hashlib
 import io
 import json
@@ -64,6 +65,46 @@ class NativeWindowsArchive(unittest.TestCase):
             history.ingest(self.source, self.archive, self.session, self.profile)
         self.assertEqual(self.read_rows(), ["fictional marker one", "fictional marker two"])
         self.assertFalse(list(self.directory.glob(".archive-*")))
+
+    def test_return_keeps_committed_binding_when_ntfs_retirement_runs_out_of_space(self):
+        binding = self.directory / "binding.json"
+        state = {"uuid": self.session, "thread_id": str(uuid4())}
+        initial = [{"kind": "userMessage", "text": "first fictitious request"}]
+        evidence = initial + [{"kind": "userMessage", "text": "second fictitious request"}]
+        with history.locked(self.directory):
+            previous = bridge.prepare(self.directory, state, binding, initial, (None, []), [], push=True)
+        old_id = previous["receipt"]
+        rename = win.rename_open_file
+        failures = []
+
+        def occupied_volume(handle, target, *, replace):
+            if target == binding and old_id in json.loads(binding.read_bytes()).get("return_retired", []):
+                failures.append(target)
+                raise ctypes.WinError(112)  # ERROR_DISK_FULL
+            return rename(handle, target, replace=replace)
+
+        with history.locked(self.directory), patch.object(win, "rename_open_file", side_effect=occupied_volume):
+            current = bridge.prepare(self.directory, state, binding, evidence, (None, []), [], push=True)
+        self.assertEqual(failures, [binding])
+        self.assertEqual(json.loads(binding.read_bytes()), state)
+        self.assertEqual(state["return_retired"], [old_id])
+        self.assertEqual(state["next_prompt_receipt"], current["receipt"])
+        self.assertEqual(state["resume_receipt"], current["receipt"])
+        self.assertNotIn("return_checkpoint", state)
+        self.assertFalse((self.directory / f"{old_id}.return.json").exists())
+        self.assertEqual(bridge.archived_packet(self.directory, self.session, old_id), previous)
+        self.assertFalse(list(self.directory.glob(".state-*")))
+
+        with history.locked(self.directory):
+            reloaded = json.loads(binding.read_bytes())
+            self.assertEqual(bridge.prepare(self.directory, reloaded, binding, evidence, (None, []), [],
+                                            push=True), current)
+            self.assertNotIn("return_retired", json.loads(binding.read_bytes()))
+            self.assertEqual(len(list(self.directory.glob("*.return-delta.json"))), 2)
+            self.assertTrue(bridge.acknowledge(reloaded, binding, current))
+        confirmed = json.loads(binding.read_bytes())
+        self.assertEqual(confirmed["return_checkpoint"]["last_receipt"], current["receipt"])
+        self.assertNotIn("return_pending", confirmed)
 
     def test_return_chain_pins_the_ntfs_root_until_verification_finishes(self):
         thread = str(uuid4())

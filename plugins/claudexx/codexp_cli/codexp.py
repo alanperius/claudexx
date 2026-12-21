@@ -1566,7 +1566,7 @@ def inject(args, progress, binary, env, archive, report, state, state_path,
         uncertain = state.get("uncertain_markers", {})
         seen = set(state.get("injected", [])) | {int(seq) for seq in uncertain}
         header = CLAUDE_EVIDENCE + " Historical evidence. Current Git state (ownership not inferred): "
-        header += json.dumps(projects, ensure_ascii=False)
+        header += json.dumps(bridge.project_evidence(projects), ensure_ascii=False)
         prep_prompt = FIRST_PROMPT if args.summarize else ""
         native_launcher = args.history_launcher if native else None
         if not native and use_daemon:
