@@ -161,12 +161,16 @@ jobs:
               "$lab/paired.log" || true
             stderr_state='absent|empty|incomplete|invalid|oversized|unreadable|unknown'
             cli_state="$stderr_state|readiness|spawn|binary-path|stderr-open|operation-lock|codex-home"
-            os_state='absent|unavailable|unknown|operation-denied|not-found|permission-denied|invalid-argument|address-in-use|connection-refused|name-too-long'
+            os_state='absent|unavailable|unknown|multiple|operation-denied|not-found|permission-denied|invalid-argument|address-in-use|connection-refused|name-too-long'
             child_state="$stderr_state|socket-collision|socket-setup|sqlite|config|crash"
             artifact_state='absent|invalid|present|unreadable'
             link_state='absent|invalid|link|unreadable'
             endpoint_state='not-checked|validated|missing|rejected'
             grep -Ex "Managed start diagnostic: cli=($cli_state) os-error=($os_state) managed=($child_state) legacy=($child_state) daemon-pid=($artifact_state) legacy-pid=($artifact_state) rendezvous=($link_state) endpoint=($endpoint_state)" \
+              "$lab/paired.log" || true
+            known_stage='readiness|spawn|binary-path|stderr-open|operation-lock|codex-home|process-identity|pid-file-write|pid-publish'
+            chain_state="absent|ambiguous|over-limit|unavailable|unrecognized|($known_stage)(,($known_stage)){0,15}"
+            grep -Ex "Managed start causes: stages=($chain_state) os-context=(not-linked|unattributed|$known_stage)" \
               "$lab/paired.log" || true
             grep -xF -e 'Both native CLI caches match the pinned 32-member Phase 4 package.' \
               -e 'Explicit embedded control confirmed its separate loopback origin.' "$lab/paired.log" || true

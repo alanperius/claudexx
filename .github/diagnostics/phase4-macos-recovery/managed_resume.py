@@ -90,27 +90,59 @@ def stderr_summary(data, *, child=False):
     return "unknown"
 
 
-def cli_os_error(data):
+def cli_cause_chain(data):
     if len(data) > STDERR_LIMIT or not data.endswith(b"\n"):
-        return "unavailable"
+        return "unavailable", "unavailable", "not-linked"
+    if data.count(b"\nCaused by:\n") > 1:
+        return "ambiguous", "unavailable", "not-linked"
     _, separator, causes = data.partition(b"\nCaused by:\n")
     if not separator:
-        return "absent"
+        return "absent", "absent", "not-linked"
+    stages = []
+    errors = []
+    current_stage = "unattributed"
+    count = 0
+    singleton = False
     for line in causes.splitlines():
-        match = re.fullmatch(rb"\s*(?:\d+: )?[^\r\n]+ \(os error (\d{1,3})\)", line)
-        if match:
-            return {
-                b"1": "operation-denied",
-                b"2": "not-found",
-                b"13": "permission-denied",
-                b"22": "invalid-argument",
-                b"48": "address-in-use",
-                b"61": "connection-refused",
-                b"63": "name-too-long",
-            }.get(match[1], "unknown")
         if not line.strip():
             break
-    return "absent"
+        if count == 16 or len(line) > 2048:
+            return "over-limit", "unavailable", "not-linked"
+        match = re.fullmatch(rb"    (?:([0-9]{1,2}): )?(\S.*)", line)
+        if not match or singleton:
+            return "ambiguous", "unavailable", "not-linked"
+        singleton = match[1] is None
+        if (singleton and count != 0) or (not singleton and match[1] != str(count).encode("ascii")):
+            return "ambiguous", "unavailable", "not-linked"
+        detail = match[2]
+        stage = next((label for signature, label in CLI_START_SIGNATURES
+                      if detail == signature or (signature.endswith(b" ") and detail.startswith(signature))), None)
+        if re.fullmatch(rb"failed to record pid-managed app-server process [0-9]+ startup", detail):
+            stage = "process-identity"
+        elif detail.startswith(b"failed to write pid temp file "):
+            stage = "pid-file-write"
+        elif detail.startswith(b"failed to publish pid file "):
+            stage = "pid-publish"
+        if stage:
+            stages.append(stage)
+            current_stage = stage
+        os_error = re.search(rb" \(os error (\d{1,3})\)$", detail)
+        if os_error:
+            errors.append((os_error[1], current_stage))
+        count += 1
+    stage_chain = ",".join(stages) or "unrecognized"
+    if len(errors) != 1:
+        return stage_chain, "multiple" if errors else "absent", "not-linked"
+    code, context = errors[0]
+    return stage_chain, {
+        b"1": "operation-denied",
+        b"2": "not-found",
+        b"13": "permission-denied",
+        b"22": "invalid-argument",
+        b"48": "address-in-use",
+        b"61": "connection-refused",
+        b"63": "name-too-long",
+    }.get(code, "unknown"), context
 
 
 def private_directory(path, *, dir_fd=None):
@@ -157,7 +189,7 @@ def report_start_failure(home, stderr):
     stderr.seek(0)
     data = stderr.read(STDERR_LIMIT + 1)
     cli = stderr_summary(data)
-    cause = cli_os_error(data)
+    chain, cause, context = cli_cause_chain(data)
     try:
         if home.resolve(strict=True) != home:
             raise PermissionError("fixture home is not physical")
@@ -189,6 +221,7 @@ def report_start_failure(home, stderr):
             endpoint = "rejected"
     print(f"Managed start diagnostic: cli={cli} os-error={cause} managed={managed} legacy={legacy} "
           f"daemon-pid={daemon_pid} legacy-pid={legacy_pid} rendezvous={rendezvous} endpoint={endpoint}", flush=True)
+    print(f"Managed start causes: stages={chain} os-context={context}", flush=True)
 
 
 def command(binary, action, workspace, env):
