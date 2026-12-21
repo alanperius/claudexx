@@ -1,8 +1,8 @@
-name: Windows x64 release rehearsal with a local catalog
+name: Windows 11 ARM64 release rehearsal with a local catalog
 
 on:
   push:
-    branches: [ci/phase4-windows-release-rehearsal]
+    branches: [ci/phase4-windows-arm64-release-rehearsal]
 
 permissions:
   contents: read
@@ -10,7 +10,7 @@ permissions:
 jobs:
   native:
     if: github.repository == 'alanperius/claudexx' && github.event_name == 'push'
-    runs-on: windows-2025
+    runs-on: windows-11-arm
     timeout-minutes: 14
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -23,8 +23,8 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
         with:
-          python-version: '3.12'
-          architecture: x64
+          python-version: '3.13'
+          architecture: arm64
       - name: Rehearse pinned beta.6, RC and stable packages with a disposable account
         shell: pwsh
         env:

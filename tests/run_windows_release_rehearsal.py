@@ -16,8 +16,8 @@ import windows_release_prepare as snapshots
 from verify_windows_main_marketplace import asset_hashes, command, prepare, require, verify_guest_inputs
 
 ROOT = Path(__file__).resolve().parents[1]
-REF = "refs/heads/ci/phase4-windows-release-rehearsal"
-ASSET_CASE = "x64"
+REF = "refs/heads/ci/phase4-windows-arm64-release-rehearsal"
+ASSET_CASE = "arm64"
 INPUT_NAMES = {"catalog.bundle", *(f"{name}.zip" for name in lifecycle.PINS)}
 
 
@@ -70,7 +70,7 @@ def guest(args):
 
 def require_host():
     expected = {"GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "github-hosted", "RUNNER_OS": "Windows",
-                "RUNNER_ARCH": "X64", "GITHUB_REPOSITORY": "alanperius/claudexx", "GITHUB_REPOSITORY_ID": "1496798655",
+                "RUNNER_ARCH": ASSET_CASE.upper(), "GITHUB_REPOSITORY": "alanperius/claudexx", "GITHUB_REPOSITORY_ID": "1496798655",
                 "GITHUB_REF": REF, "GITHUB_EVENT_NAME": "push"}
     require(all(os.environ.get(key) == value for key, value in expected.items()), "hosted-rehearsal-scope")
     require(Path(os.environ["GITHUB_WORKSPACE"]).resolve(strict=True) == ROOT == Path.cwd().resolve(strict=True),
