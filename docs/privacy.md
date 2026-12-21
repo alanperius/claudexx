@@ -50,6 +50,8 @@ repositories, distributions or shared terminal logs.
 Transfer preparation uses local processing and the Codex App Server.
 A selected subset of evidence and instructions persists in the native Codex
 thread. Project paths, branch, revision and change counts can accompany it.
+The bridge applies its credential filters to project summaries in both transfer
+directions. The native agents still use the real workspace path for the session.
 Return preparation reads finalized linked Codex turns and can preserve
 requests, decisions, command status, paths and bounded eligible test output.
 The initial return page is limited to 8,000 UTF-8 bytes by default. The private
