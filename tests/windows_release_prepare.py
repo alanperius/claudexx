@@ -74,7 +74,7 @@ def change_version(builder, root, previous, version):
             metadata['version'] = version
             require(json.loads(after) == metadata, 'fixture-manifest-delta')
         path.write_bytes(after)
-    changed = [str(PLUGIN / path) for path in VERSION_PATHS]
+    changed = [(PLUGIN / path).as_posix() for path in VERSION_PATHS]
     builder.git(root, 'add', '--', *changed)
     require(set(builder.git(root, 'diff', '--cached', '--name-only').splitlines()) == set(changed), 'fixture-version-only')
 
