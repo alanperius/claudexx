@@ -30,6 +30,7 @@ CLI_START_SIGNATURES = (
     (b"app server did not become ready on ", "readiness"),
     (b"failed to spawn detached app-server process using ", "spawn"),
     (b"failed to resolve managed Codex binary ", "binary-path"),
+    (b"failed to invoke managed Codex binary ", "managed-version-exec"),
     (b"failed to open stderr log for pid-managed app server ", "stderr-open"),
     (b"timed out waiting for daemon operation lock ", "operation-lock"),
     (b"failed to resolve CODEX_HOME", "codex-home"),
@@ -46,6 +47,11 @@ CHILD_START_SIGNATURES = (
     (b"error loading default config after config error: ", "config"),
     (b"error loading otel config: ", "config"),
 )
+NATIVE_STAGES = {"process_spawn", "process_identity", "pid_write", "pid_publish"}
+NATIVE_CODES = {1: "eperm", 2: "enoent", 13: "eacces", 22: "einval", 48: "eaddrinuse",
+                61: "econnrefused", 63: "enametoolong"}
+NATIVE_RESULT_FIELDS = {"timestampMs", "processPid", "stage", "outcome", "elapsedMs", "failure"}
+RELEASE = "0.178.0-aarch64-apple-darwin"
 
 
 class MarkedProvider(pair.FixtureProvider):
@@ -145,6 +151,55 @@ def cli_cause_chain(data):
     }.get(code, "unknown"), context
 
 
+def unique_json_object(fields):
+    result = dict(fields)
+    if len(result) != len(fields):
+        raise ValueError("duplicate diagnostic key")
+    return result
+
+
+def native_start_stages(data, start_pid):
+    if not data:
+        return "absent"
+    if len(data) > STDERR_LIMIT or not data.endswith(b"\n"):
+        return "unavailable"
+    evidence = {}
+    for line in data.splitlines():
+        if not line.startswith(b"{"):
+            continue
+        if len(line) > 2048:
+            return "unavailable"
+        try:
+            record = json.loads(line, object_pairs_hook=unique_json_object)
+        except ValueError:
+            return "ambiguous"
+        stage = record.get("stage")
+        if not isinstance(stage, str) or stage not in NATIVE_STAGES:
+            continue
+        process_pid = record.get("processPid")
+        if type(process_pid) is not int or not 1 <= process_pid < 2**32:
+            return "ambiguous"
+        if process_pid != start_pid:
+            continue
+        if set(record) != NATIVE_RESULT_FIELDS or stage in evidence:
+            return "ambiguous"
+        if any(type(record[key]) is not int or not 0 <= record[key] < 2**64
+               for key in ("timestampMs", "elapsedMs")):
+            return "ambiguous"
+        failure = record["failure"]
+        if record["outcome"] == "succeeded" and failure is None:
+            evidence[stage] = "ok"
+        elif record["outcome"] == "failed" and isinstance(failure, dict) and set(failure) == {"kind", "os_code"}:
+            code = failure["os_code"]
+            if (not isinstance(failure["kind"], str) or len(failure["kind"]) > 64
+                    or (code is not None and (type(code) is not int or not -2**31 <= code < 2**31))):
+                return "ambiguous"
+            evidence[stage] = "failed-" + NATIVE_CODES.get(code, "other")
+        else:
+            return "ambiguous"
+    return ",".join(f"{stage}={result}" for stage, result in evidence.items()) or "absent"
+
+
 def private_directory(path, *, dir_fd=None):
     fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dir_fd)
     try:
@@ -185,19 +240,55 @@ def artifact(directory, filename, file_type, present="present"):
         return "unreadable"
 
 
-def report_start_failure(home, stderr):
+def package_snapshot(home, home_fd):
+    selection = "not-checked"
+    try:
+        with ExitStack() as stack:
+            packages = private_directory("packages", dir_fd=home_fd)
+            stack.callback(os.close, packages)
+            package = private_directory("app-server-daemon", dir_fd=packages)
+            stack.callback(os.close, package)
+            selection = artifact(package, "current", stat.S_ISLNK, present="link")
+            if selection == "link":
+                expected = home / "packages" / "app-server-daemon" / "releases" / RELEASE
+                selection = ("expected-link" if os.readlink("current", dir_fd=package) == os.fspath(expected)
+                             else "unexpected-link")
+            releases = private_directory("releases", dir_fd=package)
+            stack.callback(os.close, releases)
+            release = artifact(releases, RELEASE, stat.S_ISDIR)
+            if release == "present":
+                release_fd = private_directory(RELEASE, dir_fd=releases)
+                stack.callback(os.close, release_fd)
+                if selection == "expected-link":
+                    selection = "validated-link"
+            return release, selection
+    except FileNotFoundError:
+        return "absent", selection
+    except OSError:
+        return "unreadable", selection
+
+
+def report_start_failure(home, stderr, start_pid):
     stderr.seek(0)
     data = stderr.read(STDERR_LIMIT + 1)
     cli = stderr_summary(data)
     chain, cause, context = cli_cause_chain(data)
+    native = native_start_stages(data, start_pid)
+    package_root = home / "packages" / "app-server-daemon"
+    install_message = b"Installing daemon from CLI version 0.178.0 into " + os.fsencode(package_root) + b"..."
+    entries = data.splitlines().count(install_message) if len(data) <= STDERR_LIMIT and data.endswith(b"\n") else -1
+    install = {0: "not-observed", 1: "observed"}.get(entries, "inconclusive")
+    release, selection, operation = "not-checked", "not-checked", "not-checked"
     try:
         if home.resolve(strict=True) != home:
             raise PermissionError("fixture home is not physical")
         with ExitStack() as stack:
             home_fd = private_directory(home)
             stack.callback(os.close, home_fd)
+            release, selection = package_snapshot(home, home_fd)
             directory = private_directory("app-server-daemon", dir_fd=home_fd)
             stack.callback(os.close, directory)
+            operation = artifact(directory, "daemon.lock", stat.S_ISREG)
             managed = managed_stderr(directory, "daemon.stderr.log")
             legacy = managed_stderr(directory, "app-server.stderr.log")
             daemon_pid = artifact(directory, "daemon.pid", stat.S_ISREG)
@@ -222,20 +313,28 @@ def report_start_failure(home, stderr):
     print(f"Managed start diagnostic: cli={cli} os-error={cause} managed={managed} legacy={legacy} "
           f"daemon-pid={daemon_pid} legacy-pid={legacy_pid} rendezvous={rendezvous} endpoint={endpoint}", flush=True)
     print(f"Managed start causes: stages={chain} os-context={context}", flush=True)
+    print(f"Managed native startup: stages={native} install={install} operation-lock={operation} "
+          f"release={release} selection={selection}", flush=True)
 
 
 def command(binary, action, workspace, env):
     with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as errors:
-        result = subprocess.run([binary, "app-server", "daemon", action], env=env, cwd=workspace,
-                                stdin=subprocess.DEVNULL, stdout=output,
-                                stderr=errors if action == "start" else subprocess.DEVNULL, timeout=35)
-        if action == "start" and result.returncode:
+        with subprocess.Popen([binary, "app-server", "daemon", action], env=env, cwd=workspace,
+                              stdin=subprocess.DEVNULL, stdout=output,
+                              stderr=errors if action == "start" else subprocess.DEVNULL) as process:
             try:
-                report_start_failure(Path(env["CODEX_HOME"]), errors)
+                status = process.wait(timeout=35)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+                raise
+        if action == "start" and status:
+            try:
+                report_start_failure(Path(env["CODEX_HOME"]), errors, process.pid)
             except Exception:
                 # This report must not change the result of the failed start.
                 pass
-        require(not result.returncode, f"daemon-{action}-exit-{result.returncode}")
+        require(not status, f"daemon-{action}-exit-{status}")
         output.seek(0)
         data = output.read(65_537)
     require(len(data) <= 65_536, f"daemon-{action}-output-too-large")
