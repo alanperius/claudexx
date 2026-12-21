@@ -36,7 +36,7 @@ jobs:
 
           umask 077
           fixture=$(mktemp -d "$RUNNER_TEMP/claudexx-arm64-selection.XXXXXXXX")
-          tag="claudexx-selection-${fixture##*.}"
+          tag="claudexx-selection-$(printf '%s' "${fixture##*.}" | tr 'A-Z' 'a-z')"
           cleanup() {
             local cid
             cid=$(docker ps -a --no-trunc --filter "label=org.claudexx.fixture=$tag" --format '{{.ID}}') || return 1
