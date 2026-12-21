@@ -13,7 +13,6 @@ jobs:
     runs-on: ubuntu-22.04-arm
     timeout-minutes: 14
     env:
-      FIXTURE_RUNNER: ${{ runner.environment }}
       UBUNTU_BASE: docker.io/library/ubuntu@sha256:477286735e8d748f06cd3ed2891148bf5cdd1cd1651f1ec6931b79b5d308c056
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -22,6 +21,8 @@ jobs:
           persist-credentials: false
       - name: Measure exact Phase 4 against beta.6 on isolated ARM64
         shell: bash
+        env:
+          FIXTURE_RUNNER: ${{ runner.environment }}
         run: |
           set -euo pipefail
           test "$GITHUB_REPOSITORY" = alanperius/claudexx
