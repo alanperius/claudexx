@@ -1,0 +1,32 @@
+name: Phase 4 selection benchmark on Windows Server x64
+
+on:
+  push:
+    branches: [ci/phase4-windows-ntfs-selection]
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    if: github.repository == 'alanperius/claudexx' && github.event_name == 'push'
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        env:
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: core.autocrlf
+          GIT_CONFIG_VALUE_0: 'false'
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: '3.12.10'
+          architecture: x64
+      - name: Validate 1 MB smoke, then compare pinned packages at 1 GB
+        shell: pwsh
+        env:
+          PYTHONPATH: plugins/claudexx
+        run: python -B tests/run_windows_ntfs_selection.py
