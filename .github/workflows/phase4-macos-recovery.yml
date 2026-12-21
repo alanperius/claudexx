@@ -14,8 +14,8 @@ concurrency:
 jobs:
   managed:
     if: github.repository == 'alanperius/claudexx' && github.event_name == 'push'
-    name: macOS 27 Apple Silicon managed transfers and rollback
-    runs-on: xcode-27
+    name: macOS 15 Apple Silicon managed transfers and rollback
+    runs-on: macos-15
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -49,8 +49,8 @@ jobs:
           darwin_version=$(/usr/bin/uname -r)
           image_os=${ImageOS:-unreported}
           image_version=${ImageVersion:-unreported}
-          if ! [[ "$product_version" =~ ^27(\.[0-9]+){1,2}$ && "$build_version" =~ ^[0-9A-Za-z]{1,24}$ &&
-                  "$darwin_version" =~ ^27\.[0-9]+\.[0-9]+$ && "$image_os" =~ ^[0-9A-Za-z._-]{1,48}$ &&
+          if ! [[ "$product_version" =~ ^15(\.[0-9]+){1,2}$ && "$build_version" =~ ^[0-9A-Za-z]{1,24}$ &&
+                  "$darwin_version" =~ ^24\.[0-9]+\.[0-9]+$ && "$image_os" =~ ^[0-9A-Za-z._-]{1,48}$ &&
                   "$image_version" =~ ^[0-9A-Za-z._-]{1,48}$ ]]; then
             printf 'Unexpected hosted macOS version or image metadata.\n' >&2
             exit 1
