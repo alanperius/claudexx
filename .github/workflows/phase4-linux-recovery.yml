@@ -1,31 +1,31 @@
-name: Phase 4 Linux managed recovery diagnostic
+name: Phase 4 Linux ARM64 managed recovery diagnostic
 
 on:
   push:
-    branches: [ci/phase4-linux-recovery]
+    branches: [ci/phase4-linux-arm64-recovery]
 
 permissions:
   contents: read
 
 concurrency:
-  group: phase4-linux-recovery-${{ github.ref }}
+  group: phase4-linux-arm64-recovery-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   native:
     if: github.repository == 'alanperius/claudexx' && github.event_name == 'push'
-    name: Ubuntu 22.04 x64 paired transfer and terminal recovery
-    runs-on: ubuntu-22.04
+    name: Ubuntu 22.04 ARM64 paired transfer and terminal recovery
+    runs-on: ubuntu-22.04-arm
     timeout-minutes: 10
     env:
-      NATIVE_ARCH: amd64
-      MACHINE: x86_64
-      RUNNER_ARCH_PIN: X64
+      NATIVE_ARCH: arm64
+      MACHINE: aarch64
+      RUNNER_ARCH_PIN: ARM64
       UBUNTU_RELEASE: '22.04'
-      CODEX_SHA: 493626d618ba486c9322d273f475d28ab55d45301c4827f148b702a39377a84d
-      CLAUDE_ARCH: x64
-      CLAUDE_SHA: 4e4eea994ca6eb684ac161b897e1871aa286d900b57cd7a0a813c96cdc394fb9
-      UBUNTU_BASE: docker.io/library/ubuntu@sha256:9040fa528ca1bf83869d9572c53fa2047335e980ac5606774b369d3363d97591
+      CODEX_SHA: bff839b7a3e92e73b3258f3edf5c518ce2c14d25541430f1e74f8bbb2fcaeb5c
+      CLAUDE_ARCH: arm64
+      CLAUDE_SHA: de4bc35db98b4fe09ebfb22ef405aa2f713b6fb51789540b82af90d765c34874
+      UBUNTU_BASE: docker.io/library/ubuntu@sha256:477286735e8d748f06cd3ed2891148bf5cdd1cd1651f1ec6931b79b5d308c056
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -39,15 +39,19 @@ jobs:
         run: |
           set -euo pipefail
           test "$GITHUB_REPOSITORY_ID" = 1496798655
-          test "$GITHUB_REF" = refs/heads/ci/phase4-linux-recovery
+          test "$GITHUB_REF" = refs/heads/ci/phase4-linux-arm64-recovery
           test "$FIXTURE_RUNNER" = github-hosted
           test "$RUNNER_ARCH" = "$RUNNER_ARCH_PIN"
           test "$(uname -m)" = "$MACHINE"
+          . /etc/os-release
+          test "$ID" = ubuntu
+          test "$VERSION_ID" = "$UBUNTU_RELEASE"
+          printf 'Verified native GitHub %s host running Ubuntu %s.\n' "$RUNNER_ARCH" "$VERSION_ID"
           fixture="$RUNNER_TEMP/claudexx-terminal-429"
           install -d "$fixture/native-codex" "$fixture/native-claude" "$fixture/wheels" "$fixture/product" "$fixture/build"
           fetch() {
             local url="$1" digest="$2" destination="$3"
-            curl --disable --fail --silent --show-error --location --retry 2 --max-time 120 \
+            curl --disable --fail --silent --show-error --location --proto =https --proto-redir =https --retry 2 --max-time 120 \
               "$url" --output "$destination"
             printf '%s  %s\n' "$digest" "$destination" | sha256sum --check
           }
@@ -115,7 +119,14 @@ jobs:
           expected = sys.argv[1]
           assert platform.machine() == expected
           machine = {"x86_64": 0x3e, "aarch64": 0xb7}[expected]
-          for binary in ("/native-codex/bin/codex", "/native-claude/claude"):
+          binaries = (
+              "/native-codex/bin/codex",
+              "/native-codex/bin/codex-exec-server",
+              "/native-codex/bin/codex-code-mode-host",
+              "/native-codex/codex-path/rg",
+              "/native-claude/claude",
+          )
+          for binary in binaries:
               with Path(binary).open("rb") as stream:
                   header = stream.read(20)
               assert header[:6] == b"\x7fELF\x02\x01"
