@@ -32,9 +32,13 @@ class MarkedProvider(pair.FixtureProvider):
         super().do_POST()
 
 
-def require(condition, reason):
+class FixtureError(RuntimeError):
+    """An internal check failed with a fixed, publishable diagnostic code."""
+
+
+def require(condition, code):
     if not condition:
-        raise RuntimeError(reason)
+        raise FixtureError(code)
 
 
 def set_origin_header(home):
@@ -46,32 +50,34 @@ def command(binary, action, workspace, env):
     with tempfile.TemporaryFile() as output:
         result = subprocess.run([binary, "app-server", "daemon", action], env=env, cwd=workspace,
                                 stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.DEVNULL, timeout=35)
-        require(not result.returncode, f"The owned daemon {action} failed (exit {result.returncode}).")
+        require(not result.returncode, f"daemon-{action}-exit-{result.returncode}")
         output.seek(0)
         data = output.read(65_537)
-    require(len(data) <= 65_536, "The fixture received an oversized daemon result.")
+    require(len(data) <= 65_536, f"daemon-{action}-output-too-large")
     return json.loads(data)
 
 
 @contextmanager
 def managed_server(binary, workspace, env, home):
-    require(home == Path(env["CODEX_HOME"]), "Unexpected daemon fixture home.")
-    require(transport.daemon_socket(home) is None, "A daemon already occupies the fixture home.")
+    require(home == Path(env["CODEX_HOME"]), "daemon-home")
+    require(transport.daemon_socket(home) is None, "daemon-already-present")
     updater = home / "app-server-daemon/settings.json"
     updater.write_text(json.dumps({"remoteControlEnabled": False, "shutdownGraceSeconds": 1,
                                    "updater": {"autoUpdateEnabled": False}}), encoding="utf-8")
     primary = False
     try:
         boot = command(binary, "start", workspace, env)
-        require(boot["status"] == "started", "The fixture daemon did not start.")
+        require(boot["status"] == "started", "daemon-start-status")
+        print("Managed resume checkpoint: daemon-started", flush=True)
         version = command(binary, "version", workspace, env)
         require(version["status"] == "running" and version["appServerVersion"] == "0.178.0",
-                "The managed server did not confirm the pinned version.")
+                "daemon-version")
         endpoint = transport.daemon_socket(home)
         reported = Path(version["socketPath"]).resolve(strict=True)
-        require(endpoint == reported, "The daemon and the client selected different endpoints.")
+        require(endpoint == reported, "daemon-endpoint")
         require(Path(version["managedCodexPath"]).resolve(strict=True).is_relative_to(home),
-                "The selected daemon binary is outside the fixture home.")
+                "daemon-binary-root")
+        print("Managed resume checkpoint: daemon-validated", flush=True)
         yield
     except BaseException:
         primary = True
@@ -80,12 +86,17 @@ def managed_server(binary, workspace, env, home):
         try:
             if transport.daemon_socket(home) is not None:
                 stopped = command(binary, "stop", workspace, env)
-                require(stopped["status"] in {"stopped", "notRunning"}, "Fixture daemon stop was not confirmed.")
-                require(transport.daemon_socket(home) is None, "Fixture daemon still accessible after stop.")
-        except (RuntimeError, ValueError, OSError, KeyError, subprocess.SubprocessError) as error:
+                require(stopped["status"] in {"stopped", "notRunning"}, "daemon-stop-status")
+                require(transport.daemon_socket(home) is None, "daemon-stop-endpoint-present")
+                print("Managed resume checkpoint: daemon-cleanup-verified", flush=True)
+        except (RuntimeError, ValueError, OSError, KeyError, TypeError,
+                subprocess.SubprocessError, transport.TransferError) as error:
             if not primary:
                 raise
-            print(f"Fixture daemon cleanup unverified ({type(error).__name__}).", flush=True)
+            try:
+                print(f"Fixture daemon cleanup unverified ({type(error).__name__}).", flush=True)
+            except OSError:
+                pass
 
 
 def prove_embedded_control(binary, provider, marker):
@@ -95,11 +106,11 @@ def prove_embedded_control(binary, provider, marker):
         set_origin_header(home)
         env.update({VARIABLE: marker, "SHELL": "/bin/bash"})
         with codexp.AppServer(binary, workspace, env, use_daemon=False) as server:
-            require(server.web_socket is None, "The explicit embedded control used a managed socket.")
+            require(server.web_socket is None, "embedded-control-socket")
             result = server.request("thread/start", {"cwd": str(workspace)})
             complete_turn(server, result["thread"]["id"], "Only a synthetic embedded fixture probe.")
     require(len(provider.received) == 1 and provider.route_markers == [marker],
-            "The embedded positive control did not expose its distinct process marker.")
+            "embedded-control-marker")
     print("Explicit embedded control confirmed its separate loopback origin.", flush=True)
 
 
@@ -107,38 +118,38 @@ def attest_installed_caches(root, env):
     profile = Path(env["CLAUDE_CONFIG_DIR"])
     codex_home = Path(env["CODEX_HOME"])
     require(profile == root / "claude-fixture" and codex_home == root / "codex-state",
-            "Unexpected installed profile roots.")
+            "cache-profile-roots")
     archive_path = Path.home().parent / "package.zip"
     with archive_path.open("rb") as stream:
         require(hashlib.file_digest(stream, "sha256").hexdigest() ==
                 "c7122d1d4d62362385846e55fa2938d058fd364aec9ace6243e8c45bb67294b7",
-                "Unexpected Phase 4 package checksum.")
+                "cache-package-checksum")
     cache = Path("plugins/cache")
     with zipfile.ZipFile(archive_path) as archive:
         expected = {entry.filename: entry for entry in archive.infolist()}
-        require(len(expected) == len(archive.infolist()) == 32, "Unexpected fixture package inventory.")
+        require(len(expected) == len(archive.infolist()) == 32, "cache-package-inventory")
         directories = {parent for name in expected for parent in Path(name).parents}
         for profile_path, marketplace in ((profile, "claudexx-marketplace"), (codex_home, "claudexx-local")):
             package = profile_path / cache / marketplace / "claudexx" / "0.3.0-beta.6"
-            require(package.resolve(strict=True) == package, "Unexpected installed cache root.")
+            require(package.resolve(strict=True) == package, "cache-root")
             files = set()
             for path in package.rglob("*"):
-                require(path.resolve(strict=True) == path, "Unexpected linked installed member.")
+                require(path.resolve(strict=True) == path, "cache-member-link")
                 relative = path.relative_to(package)
                 mode = path.lstat().st_mode
                 if stat.S_ISDIR(mode):
-                    require(relative in directories, "Unexpected installed directory.")
+                    require(relative in directories, "cache-directory")
                 else:
-                    require(stat.S_ISREG(mode), "Unexpected non-file installed member.")
+                    require(stat.S_ISREG(mode), "cache-member-type")
                     files.add(relative.as_posix())
-            require(files == set(expected), "Unexpected installed member inventory.")
+            require(files == set(expected), "cache-member-inventory")
             for name, entry in expected.items():
                 path = package / name
                 mode = stat.S_IMODE(path.stat().st_mode)
                 wanted = stat.S_IMODE(entry.external_attr >> 16)
                 require((mode & 0o700) == (wanted & 0o700) and not mode & ~wanted,
-                        "Unexpected installed member mode.")
-                require(path.read_bytes() == archive.read(entry), "Unexpected installed member bytes.")
+                        "cache-member-mode")
+                require(path.read_bytes() == archive.read(entry), "cache-member-bytes")
     print("Both native CLI caches match the pinned 32-member Phase 4 package.", flush=True)
 
 
@@ -149,10 +160,10 @@ def run(claude, binary, rounds):
         require(os.environ.get("CLAUDEXX_HOSTED_MANAGED_FIXTURE") == "1"
                 and fixture_arch in {"arm64", "x86_64"} and platform.machine() == fixture_arch and home.name == "home"
                 and home.parent.name.startswith("cx-managed.") and home.parent.parent == Path("/private/tmp")
-                and tempfile.gettempdir() == "/private/tmp", "Expected the hosted macOS fixture.")
+                and tempfile.gettempdir() == "/private/tmp", "hosted-macos-fixture")
     else:
-        require(sys.platform == "linux" and os.geteuid() == 1000, "Expected the unprivileged Linux fixture.")
-        require([name for _, name in socket.if_nameindex()] == ["lo"], "The fixture contains a non-loopback interface.")
+        require(sys.platform == "linux" and os.geteuid() == 1000, "unprivileged-linux-fixture")
+        require([name for _, name in socket.if_nameindex()] == ["lo"], "non-loopback-interface")
 
     embedded_origin, managed_origin = uuid4().hex, uuid4().hex
     original_start = pair.start_clis
@@ -162,9 +173,11 @@ def run(claude, binary, rounds):
     def observe(claude_binary, codex_binary, root, providers, count):
         _, provider = providers
         provider.route_markers = []
+        print("Managed resume checkpoint: embedded-control", flush=True)
         prove_embedded_control(codex_binary, provider, embedded_origin)
         provider.received.clear()
         provider.route_markers.clear()
+        print("Managed resume checkpoint: install-and-cache", flush=True)
 
         with ExitStack() as stack:
             started = False
@@ -174,7 +187,7 @@ def run(claude, binary, rounds):
                 if not started:
                     attest_installed_caches(root, env)
                     home = Path(env["CODEX_HOME"])
-                    require(home.parent == root and home.name == "codex-state", "Unexpected paired fixture home.")
+                    require(home.parent == root and home.name == "codex-state", "paired-fixture-home")
                     if sys.platform == "darwin":
                         executables = {
                             "python3": f'#!/bin/sh\nexec {shlex.quote(sys.executable)} "$@"\n',
@@ -190,6 +203,7 @@ def run(claude, binary, rounds):
                     # paths. Only the daemon inherits the managed origin marker.
                     env[VARIABLE] = embedded_origin
                     daemon_env = {**env, VARIABLE: managed_origin}
+                    print("Managed resume checkpoint: daemon-setup", flush=True)
                     stack.enter_context(managed_server(codex_binary, workspace, daemon_env, home))
                     started = True
                 return original_claude_init(terminal, executable, source, workspace, env)
@@ -197,14 +211,14 @@ def run(claude, binary, rounds):
             with (patch.object(pair.ClaudeTerminal, "__init__", launch),
                   patch.object(pair.codexp, "AppServer", partial(original_app_server, use_daemon=True))):
                 original_start(claude_binary, codex_binary, root, providers, count)
-            require(started, "The managed fixture never started.")
+            require(started, "managed-fixture-not-started")
             require(len(provider.route_markers) == len(provider.received) > 0
                     and set(provider.route_markers) == {managed_origin},
-                    "The standard resume path did not prove the managed request origin.")
+                    "managed-origin-marker")
             print("Ordinary Codex resume confirmed the managed origin for every paired request.", flush=True)
 
     sys.argv = ["native_agent_pair", "--claude", claude, "--rounds", str(rounds)]
-    require(binary == pair.shutil.which("codex"), "Unexpected native Codex launcher.")
+    require(binary == pair.shutil.which("codex"), "native-codex-launcher")
     with patch.object(pair, "FixtureProvider", MarkedProvider), patch.object(pair, "start_clis", observe):
         pair.main()
 
@@ -212,6 +226,10 @@ def run(claude, binary, rounds):
 if __name__ == "__main__":
     try:
         run(sys.argv[1], sys.argv[2], int(sys.argv[3]))
-    except (AssertionError, KeyError, OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+    except FixtureError as error:
+        print(f"Managed resume check failed: {error}", file=sys.stderr)
+        raise SystemExit(1) from None
+    except (AssertionError, KeyError, OSError, RuntimeError, TypeError, ValueError,
+            subprocess.SubprocessError, transport.TransferError) as error:
         print(f"Managed resume diagnostic failed ({type(error).__name__}).", file=sys.stderr)
         raise SystemExit(1) from None

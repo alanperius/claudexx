@@ -151,7 +151,16 @@ jobs:
             grep -Fx 'Ordinary Codex resume confirmed the managed origin for every paired request.' "$lab/paired.log"
           else
             exit_code=$?
-            grep -E '^Managed resume diagnostic failed \([A-Za-z]+\)\.$' "$lab/paired.log" || true
+            grep -Ex \
+              -e 'Managed resume checkpoint: (embedded-control|install-and-cache|daemon-(setup|started|validated|cleanup-verified))' \
+              -e 'Managed resume check failed: daemon-(home|already-present|start-status|version|endpoint|binary-root|stop-status|stop-endpoint-present)' \
+              -e 'Managed resume check failed: daemon-(start|version|stop)-(exit--?[0-9]{1,3}|output-too-large)' \
+              -e 'Managed resume check failed: cache-(profile-roots|package-(checksum|inventory)|root|directory|member-(link|type|inventory|mode|bytes))' \
+              -e 'Managed resume check failed: (embedded-control-(socket|marker)|hosted-macos-fixture|unprivileged-linux-fixture|non-loopback-interface|paired-fixture-home|managed-fixture-not-started|managed-origin-marker|native-codex-launcher)' \
+              -e '(Managed resume diagnostic failed|Fixture daemon cleanup unverified) \([A-Za-z]+\)\.' \
+              "$lab/paired.log" || true
+            grep -xF -e 'Both native CLI caches match the pinned 32-member Phase 4 package.' \
+              -e 'Explicit embedded control confirmed its separate loopback origin.' "$lab/paired.log" || true
             printf 'The isolated macOS paired fixture failed (exit %s).\n' "$exit_code" >&2
             exit "$exit_code"
           fi
