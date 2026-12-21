@@ -1,0 +1,32 @@
+name: Windows x64 release rehearsal with a local catalog
+
+on:
+  push:
+    branches: [ci/phase4-windows-release-rehearsal]
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    if: github.repository == 'alanperius/claudexx' && github.event_name == 'push'
+    runs-on: windows-2025
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        env:
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: core.autocrlf
+          GIT_CONFIG_VALUE_0: 'false'
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - name: Rehearse pinned beta.6, RC and stable packages with a disposable account
+        shell: pwsh
+        env:
+          PYTHONPATH: plugins/claudexx
+        run: python -B tests/run_windows_release_rehearsal.py

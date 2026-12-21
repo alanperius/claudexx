@@ -262,7 +262,7 @@ def check_native_host(machine):
     require(process.value == 0 and native.value == machine, "native-host-architecture")
 
 
-def prepare(architecture, scratch, env):
+def prepare(architecture, scratch, env, *, fixture_ref=REF):
     python_platform, machine, target, codex_sha, claude_sha, branch, revision, tree = ASSETS[architecture]
     require(sysconfig.get_platform() == python_platform, "native-python-platform")
     check_native_host(machine)
@@ -275,7 +275,7 @@ def prepare(architecture, scratch, env):
         if name == "windows_temporary_account.py":
             old_ref = f"refs/heads/{branch}".encode()
             require(source.count(old_ref) == 1, "fixture-guard-pin")
-            source = source.replace(old_ref, REF.encode())
+            source = source.replace(old_ref, fixture_ref.encode())
             pack = b'        checkout / "direct-checkout" / ".git" / "objects" / "pack",'
             require(source.count(pack) == 1, "fixture-cleanup-pin")
             source = source.replace(pack, pack + b'\n        checkout / "claude" / "plugins" / "marketplaces"'
