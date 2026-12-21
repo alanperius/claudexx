@@ -1,0 +1,49 @@
+diff --git a/tests/native_agent_pair.py b/tests/native_agent_pair.py
+index 2e7457c..3f65103 100644
+--- a/tests/native_agent_pair.py
++++ b/tests/native_agent_pair.py
+@@ -232,6 +232,21 @@ def start_clis(claude, codex, root, providers, rounds):
+                            capture_output=True, timeout=15, check=True)
+
+
++def wait_for_armed_receipt(binding, previous, thread, drain, timeout=16):
++    """Keep old terminal output from standing in for a newly armed transfer."""
++    deadline = time.monotonic() + timeout
++    while True:
++        state = json.loads(binding.read_bytes())
++        if state.get("thread_id") != thread:
++            raise AssertionError("The paired fixture binding moved to a different Codex thread.")
++        receipt = (state.get("return_pending") or {}).get("receipt")
++        if receipt and receipt != previous and receipt == state.get("next_prompt_receipt") == state.get("resume_receipt"):
++            return receipt
++        if time.monotonic() >= deadline:
++            raise AssertionError("The current transfer did not publish a fresh receipt with both selectors.")
++        drain()
++
++
+ def exercise_rounds(claude, codex_tui, anthropic, openai, binding, board, sid, thread, rounds):
+     earlier_markers = []
+     forward = None
+@@ -256,6 +271,8 @@ def exercise_rounds(claude, codex_tui, anthropic, openai, binding, board, sid, t
+         assert forwarded.count(forward or SEED) == 1
+
+         counts = len(openai.received), len(anthropic.captured)
++        before_transfer = json.loads(binding.read_bytes())
++        previous_receipt = (before_transfer.get("return_pending") or {}).get("receipt")
+         if number % 2:
+             offset = len(codex_tui.output)
+             codex_tui.prompt("$to-claude")
+@@ -270,10 +287,10 @@ def exercise_rounds(claude, codex_tui, anthropic, openai, binding, board, sid, t
+         else:
+             claude.submit("/to-claude")
+             claude.wait_screen(lambda view: "Updates ready for your next message" in view, "Pull")
++        # These screen checks validate presentation. Only the binding proves freshness.
++        terminal = codex_tui if number % 2 else claude
++        receipt = wait_for_armed_receipt(binding, previous_receipt, thread, terminal.drain)
+         assert counts == (len(openai.received), len(anthropic.captured))
+-        state = json.loads(binding.read_bytes())
+-        receipt = state["return_pending"]["receipt"]
+-        assert receipt == state["next_prompt_receipt"] == state["resume_receipt"]
+
+         question = f"Native Claude fixture question {number}. What changed?"
+         claude.submit(question)

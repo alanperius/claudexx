@@ -167,7 +167,7 @@ class ObservedClaude(fixture.ClaudeTerminal):
             except FileNotFoundError:
                 # The current packet may change under us while the bridge compacts old receipts.
                 continue
-            facts["was_armed"] = bool(receipt and receipt == state.get("next_prompt_receipt"))
+            facts["was_armed"] = bool(receipt and receipt == state.get("next_prompt_receipt") == state.get("resume_receipt"))
             if facts["was_armed"] and facts["marker_in_active_packet"] and not facts["same_receipt_as_previous_round"]:
                 self.previous_round_receipt = receipt
                 self.before_turn = state

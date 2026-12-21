@@ -30,7 +30,7 @@ useradd --uid 1000 --gid 1000 --no-create-home --shell /bin/sh fixture
 stage=$(mktemp -d /var/tmp/claudexx-wsl.XXXXXXXX)
 test "$(findmnt -rn -o FSTYPE --target "$stage")" = ext4
 install -d "$stage/repo" "$stage/previous" "$stage/codex" "$stage/claude" "$stage/wheels" "$stage/home" "$stage/tmp"
-for artifact in SHA256SUMS product.bundle codex.tar.gz claude.bin pyte.whl wcwidth.whl fixture.sh observer.py wsl2_drvfs_probe.py managed.py managed_resume.py pair-diagnostics.patch hook-observer.py redraw.py; do
+for artifact in SHA256SUMS product.bundle codex.tar.gz claude.bin pyte.whl wcwidth.whl fixture.sh observer.py wsl2_drvfs_probe.py managed.py managed_resume.py pair-diagnostics.patch hook-observer.py redraw.py receipt-fix.patch fresh-receipt.py; do
     install -m 0600 "$payload/$artifact" "$stage/$artifact"
 done
 (
@@ -63,20 +63,24 @@ git -C "$stage/product.git" -c tar.umask=0022 archive --format=tar --output="$st
 tar --extract --same-permissions --file "$stage/previous.tar" --directory "$stage/previous"
 test -x "$stage/previous/plugins/claudexx/bin/codexp"
 
-# Keep the paired harness constant across the Linux and Windows-development product tests.
-pair_fixture=3fa2aa51f30743c5108ca32a9bf93b0312c71300
-git -C "$stage/product.git" merge-base --is-ancestor "$pair_fixture" "$product"
-test "$(git -C "$stage/product.git" rev-parse --verify "${pair_fixture}^{tree}")" = 152c23cd1f3c3098be19693f7dde5728c33f6bcd
-mkdir "$stage/pair-fixture"
-git -C "$stage/product.git" archive --format=tar --output="$stage/pair-fixture.tar" "$pair_fixture" tests
-tar --extract --same-permissions --file "$stage/pair-fixture.tar" --directory "$stage/pair-fixture"
-# The ext4 managed probe normally imports the product's pair fixture. Overlay
-# only this diagnostic module after verifying the product export and its modes.
+# Pair from the exact product export. Qualification applies only the proposed
+# fixture fix and verifies the resulting source before either native run.
 mkdir "$stage/pair-diagnostic"
 cp "$stage/repo/tests/native_agent_pair.py" "$stage/pair-diagnostic/native_agent_pair.py"
-cp "$stage/redraw.py" "$stage/pair-diagnostic/wsl2_redraw_control.py"
-git -C "$stage/pair-diagnostic" apply --check "$stage/pair-diagnostics.patch"
-git -C "$stage/pair-diagnostic" apply "$stage/pair-diagnostics.patch"
+if [ "$mode" = qualification ]; then
+    patch_file=$stage/receipt-fix.patch
+    patch_strip=2
+else
+    patch_file=$stage/pair-diagnostics.patch
+    patch_strip=1
+    cp "$stage/redraw.py" "$stage/pair-diagnostic/wsl2_redraw_control.py"
+fi
+git -C "$stage/pair-diagnostic" apply --check -p"$patch_strip" "$patch_file"
+git -C "$stage/pair-diagnostic" apply -p"$patch_strip" "$patch_file"
+if [ "$mode" = qualification ]; then
+    (cd "$stage/pair-diagnostic" && printf '%s  %s\n' be39037c0d741ce85204d89b8b508f4fd189cc3a0675c2ff13f9c22f477d0540 native_agent_pair.py | sha256sum --check --strict --status)
+    echo 'The exact tests-only candidate is active for both WSL2 pairing surfaces.'
+fi
 
 tar --extract --gzip --file "$stage/codex.tar.gz" --directory "$stage/codex"
 install -m 0755 "$stage/claude.bin" "$stage/claude/claude"
@@ -149,9 +153,9 @@ print("The WSL2 guest rebuilt the exact integrated ZIP.", flush=True)
 
 diagnostics = stage / "pair-diagnostic"
 pair_env = {**os.environ, "CLAUDEXX_WSL_PAIR_DIAGNOSTICS": str(diagnostics),
-            "CLAUDEXX_WSL_HOOK_OBSERVER": str(stage / "hook-observer.py"),
             "PYTHONPATH": str(diagnostics) + os.pathsep + os.environ["PYTHONPATH"]}
 if mode == "redraw":
+    pair_env["CLAUDEXX_WSL_HOOK_OBSERVER"] = str(stage / "hook-observer.py")
     pair_env["CLAUDEXX_WSL_REDRAW_CONTROL"] = "1"
     run([str(stage / "managed_resume.py"), sys.argv[1], str(stage / "codex/bin/codex"), "1"],
         check=True, env=pair_env)
@@ -168,6 +172,7 @@ run([str(stage / "managed.py"), str(root)], check=True, env=managed_env)
 shutil.rmtree(root)
 
 run(["tests/run_regression.py"], check=True)
+run([str(stage / "fresh-receipt.py")], check=True, env=pair_env)
 with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
     result = run(["tests/native_codex_plugin.py", "--beta4", sys.argv[2]], stdout=stdout, stderr=stderr)
     if result.returncode != 0:
@@ -232,7 +237,7 @@ exec setpriv --reuid=1000 --regid=1000 --clear-groups --no-new-privs \
     env -i PATH="$stage/codex/bin:/usr/bin:/bin" HOME="$stage/home" TMPDIR="$stage/tmp" \
     XDG_CONFIG_HOME="$stage/home/.config" XDG_STATE_HOME="$stage/home/.local/state" \
     GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=file \
-    PYTHONPATH="$stage/pair-fixture/tests:plugins/claudexx:$stage/wheels/pyte.whl:$stage/wheels/wcwidth.whl" \
+    PYTHONPATH="$stage/pair-diagnostic:$stage/repo/tests:plugins/claudexx:$stage/wheels/pyte.whl:$stage/wheels/wcwidth.whl" \
     /bin/sh -eu -s -- "$stage" "$visible" "$windows_root" <<'WORKTREE'
 stage=$1
 visible=$2
