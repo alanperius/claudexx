@@ -16,7 +16,7 @@ MEASUREMENTS = ('elapsed_ns', 'vmhwm_before_bytes', 'vmhwm_after_bytes', 'ru_max
 def verify(path, stage):
     messages = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
     assert len(messages) == 8
-    assert messages[0] == {'preflight': 'aarch64-offline-nonroot', 'stage': stage}
+    assert messages[0] == {'preflight': 'x86_64-offline-nonroot', 'stage': stage}
     assert messages[-1] == {'complete': stage, 'scratch_empty': True, 'children_reaped': True}
     nominal, pairs = (1_000_000, 1) if stage == 'smoke' else (1_000_000_000, 4)
     expected_order = [list(VARIANTS if index % 2 == 0 else VARIANTS[::-1]) for index in range(pairs)]

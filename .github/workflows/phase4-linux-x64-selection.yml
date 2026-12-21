@@ -1,8 +1,8 @@
-name: Phase 4 Linux ARM64 selection benchmark
+name: Phase 4 Linux x64 selection benchmark
 
 on:
   push:
-    branches: [ci/phase4-linux-arm64-selection]
+    branches: [ci/phase4-linux-x64-selection]
 
 permissions:
   contents: read
@@ -10,16 +10,16 @@ permissions:
 jobs:
   selection:
     if: github.repository_id == '1496798655' && github.event_name == 'push'
-    runs-on: ubuntu-22.04-arm
+    runs-on: ubuntu-22.04
     timeout-minutes: 14
     env:
-      UBUNTU_BASE: docker.io/library/ubuntu@sha256:477286735e8d748f06cd3ed2891148bf5cdd1cd1651f1ec6931b79b5d308c056
+      UBUNTU_BASE: docker.io/library/ubuntu@sha256:9040fa528ca1bf83869d9572c53fa2047335e980ac5606774b369d3363d97591
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Measure exact Phase 4 against beta.6 on isolated ARM64
+      - name: Measure exact Phase 4 against beta.6 on isolated x64
         shell: bash
         env:
           FIXTURE_RUNNER: ${{ runner.environment }}
@@ -27,16 +27,16 @@ jobs:
           set -euo pipefail
           test "$GITHUB_REPOSITORY" = alanperius/claudexx
           test "$GITHUB_REPOSITORY_ID" = 1496798655
-          test "$GITHUB_REF" = refs/heads/ci/phase4-linux-arm64-selection
+          test "$GITHUB_REF" = refs/heads/ci/phase4-linux-x64-selection
           test "$FIXTURE_RUNNER" = github-hosted
-          test "$RUNNER_OS/$RUNNER_ARCH/$(uname -m)" = Linux/ARM64/aarch64
+          test "$RUNNER_OS/$RUNNER_ARCH/$(uname -m)" = Linux/X64/x86_64
           . /etc/os-release
           test "$ID/$VERSION_ID" = ubuntu/22.04
-          printf '%s\n' 'Verified native GitHub Ubuntu 22.04 ARM64 host.'
+          printf '%s\n' 'Verified native GitHub Ubuntu 22.04 x64 host.'
           printf 'Verified benchmark kernel %s.\n' "$(uname -r)"
 
           umask 077
-          fixture=$(mktemp -d "$RUNNER_TEMP/claudexx-arm64-selection.XXXXXXXX")
+          fixture=$(mktemp -d "$RUNNER_TEMP/claudexx-x64-selection.XXXXXXXX")
           tag="claudexx-selection-$(printf '%s' "${fixture##*.}" | tr 'A-Z' 'a-z')"
           cleanup() {
             local cid
@@ -66,24 +66,24 @@ jobs:
               && DEBIAN_FRONTEND=noninteractive apt-get -qq install --no-install-recommends python3 \
               && rm -rf /var/lib/apt/lists/*
           DOCKERFILE
-          docker build --platform linux/arm64 --build-arg "BASE=$UBUNTU_BASE" --tag "$tag" "$fixture/build"
-          test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$tag")" = linux/arm64
+          docker build --platform linux/amd64 --build-arg "BASE=$UBUNTU_BASE" --tag "$tag" "$fixture/build"
+          test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$tag")" = linux/amd64
           host_fs=$(findmnt -rn -o FSTYPE --target "$fixture/scratch")
-          [[ "$host_fs" =~ ^[a-z0-9_-]+$ ]]
+          test "$host_fs" = ext4
           uid=$(id -u)
           gid=$(id -g)
           test "$uid" -ne 0
           test "$gid" -ne 0
 
           timeout --signal=TERM --kill-after=10s 600s \
-            docker run --rm --init --interactive --platform linux/arm64 --user "$uid:$gid" \
+            docker run --rm --init --interactive --platform linux/amd64 --user "$uid:$gid" \
             --label "org.claudexx.fixture=$tag" \
             --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
             --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777 \
             --mount "type=bind,source=$fixture/baseline,target=/baseline,readonly" \
             --mount "type=bind,source=$fixture/candidate,target=/candidate,readonly" \
             --mount "type=bind,source=$fixture/scratch,target=/scratch" \
-            --mount "type=bind,source=$GITHUB_WORKSPACE/.github/diagnostics/phase4-linux-arm64-selection,target=/diag,readonly" \
+            --mount "type=bind,source=$GITHUB_WORKSPACE/.github/diagnostics/phase4-linux-x64-selection,target=/diag,readonly" \
             --workdir /scratch "$tag" env -i PATH=/usr/bin:/bin HOME=/scratch/home TMPDIR=/tmp SQLITE_TMPDIR=/tmp \
             sh -eu -s -- "$host_fs" <<'FIXTURE'
           umask 077
@@ -95,10 +95,10 @@ jobs:
           import platform
           import sys
 
-          assert sys.version_info[:2] == (3, 10) and platform.machine() == 'aarch64'
+          assert sys.version_info[:2] == (3, 10) and platform.machine() == 'x86_64'
           with Path(sys.executable).resolve(strict=True).open('rb') as binary:
               elf = binary.read(20)
-          assert elf[:6] == b'\x7fELF\x02\x01' and int.from_bytes(elf[18:20], 'little') == 0xb7
+          assert elf[:6] == b'\x7fELF\x02\x01' and int.from_bytes(elf[18:20], 'little') == 0x3e
           sys.path.insert(0, '/diag')
           from benchmark import require_fixture_environment, verify_network
           require_fixture_environment()
@@ -106,7 +106,7 @@ jobs:
           mounts = [right.split()[0] for line in Path('/proc/self/mountinfo').read_text().splitlines()
                     for left, sep, right in [line.partition(' - ')] if sep and left.split()[4] == '/scratch']
           assert mounts == [sys.argv[1]]
-          print(f'Isolated Linux ARM64 userland Ubuntu 22.04 Python {platform.python_version()}, scratch {mounts[0]}.')
+          print(f'Isolated Linux x64 userland Ubuntu 22.04 Python {platform.python_version()}, scratch {mounts[0]}.')
           PREFLIGHT
           python3 -IB /baseline/tools/build_plugin.py /scratch/baseline.zip
           python3 -IB /candidate/tools/build_plugin.py /scratch/candidate.zip

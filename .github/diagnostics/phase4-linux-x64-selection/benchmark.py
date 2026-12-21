@@ -205,7 +205,7 @@ def require_no_sidecars(archive):
 
 
 def require_fixture_environment():
-    assert sys.platform == 'linux' and platform.machine() == 'aarch64'
+    assert sys.platform == 'linux' and platform.machine() == 'x86_64'
     assert sys.flags.isolated and sys.flags.dont_write_bytecode and sys.flags.optimize == 0
     assert os.geteuid() != 0 and os.getegid() != 0 and set(os.getgroups()) <= {os.getegid()}
     status = dict(line.split(':', 1) for line in Path('/proc/self/status').read_text().splitlines())
@@ -255,7 +255,7 @@ def main():
     verify_network()
     resource.setrlimit(resource.RLIMIT_FSIZE, (FILE_LIMIT, FILE_LIMIT))
     history, _ = load_runtime('baseline')
-    print(json.dumps({'preflight': 'aarch64-offline-nonroot', 'stage': args.stage}), flush=True)
+    print(json.dumps({'preflight': 'x86_64-offline-nonroot', 'stage': args.stage}), flush=True)
     target, pairs = (1_000_000, 1) if args.stage == 'smoke' else (1_000_000_000, 4)
     for corpus in CORPORA:
         run_pair(history, target, corpus, pairs)
