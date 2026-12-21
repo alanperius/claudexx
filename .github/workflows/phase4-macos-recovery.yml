@@ -14,8 +14,8 @@ concurrency:
 jobs:
   managed:
     if: github.repository == 'alanperius/claudexx' && github.event_name == 'push'
-    name: macOS 26 Apple Silicon managed transfers and rollback
-    runs-on: macos-26
+    name: macOS 27 Apple Silicon managed transfers and rollback
+    runs-on: xcode-27
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -44,6 +44,19 @@ jobs:
           test "$RUNNER_OS" = macOS
           test "$RUNNER_ARCH" = "$FIXTURE_RUNNER_ARCH"
           test "$(uname -m)" = "$FIXTURE_ARCH"
+          product_version=$(/usr/bin/sw_vers -productVersion)
+          build_version=$(/usr/bin/sw_vers -buildVersion)
+          darwin_version=$(/usr/bin/uname -r)
+          image_os=${ImageOS:-unreported}
+          image_version=${ImageVersion:-unreported}
+          if ! [[ "$product_version" =~ ^27(\.[0-9]+){1,2}$ && "$build_version" =~ ^[0-9A-Za-z]{1,24}$ &&
+                  "$darwin_version" =~ ^27\.[0-9]+\.[0-9]+$ && "$image_os" =~ ^[0-9A-Za-z._-]{1,48}$ &&
+                  "$image_version" =~ ^[0-9A-Za-z._-]{1,48}$ ]]; then
+            printf 'Unexpected hosted macOS version or image metadata.\n' >&2
+            exit 1
+          fi
+          printf 'Hosted macOS %s (build %s), Darwin %s, %s, image %s %s.\n' \
+            "$product_version" "$build_version" "$darwin_version" "$FIXTURE_ARCH" "$image_os" "$image_version"
           python3 -c 'import platform, sys; assert platform.machine() == sys.argv[1]' "$FIXTURE_ARCH"
           umask 077
           lab=$(mktemp -d /private/tmp/cx-managed.XXXXXXXX)
