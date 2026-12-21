@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import ntpath
 import os
 import platform
 from pathlib import Path
@@ -19,6 +20,35 @@ BRANCH = 'main'
 VERSION = '0.3.0-beta.5'
 DIGEST = '2572e67c6bf610a98184412eee4543d2f6bdf4b7f142c795fadad9a0cda69363'
 TRACE_LIMIT = 64 * 1024
+PATH_ENV = {
+    'GIT_COMMON_DIR', 'GIT_CONFIG_GLOBAL', 'GIT_DIR', 'GIT_EXEC_PATH', 'GIT_INDEX_FILE',
+    'GIT_WORK_TREE', 'HOME', 'TEMP', 'TMP', 'USERPROFILE',
+}
+TRACE_ENV = sorted(PATH_ENV | {
+    'GIT_ALLOW_PROTOCOL', 'GIT_CONFIG_COUNT', 'GIT_CONFIG_NOSYSTEM', 'GIT_CONFIG_VALUE_0',
+    'GIT_PROTOCOL_FROM_USER', 'GIT_TERMINAL_PROMPT',
+})
+# Prefixes of public Git for Windows 2.56.1.windows.2 formats, including those with an errno suffix.
+SETUP_ERROR_FORMATS = {
+    'could not create leading directories': 'mkdir-parents',
+    'could not create work tree dir': 'mkdir-worktree',
+    'failed to create directory': 'mkdir-directory',
+    'cannot mkdir': 'mkdir-directory',
+    'cannot chdir to': 'change-directory',
+    'could not get full path': 'absolute-path',
+    'could not encode path': 'encode-path',
+    'cannot stat template': 'template-stat',
+    'cannot opendir': 'template-open',
+    'templates not found': 'template-missing',
+    'not copying templates': 'template-not-copied',
+    'unable to write parameters to config file': 'config-write',
+    'unable to set up work tree': 'worktree-config',
+    'invalid config format': 'config-format',
+    'bad config line': 'config-parse',
+    'bogus config parameter': 'config-parameter',
+    'missing environment variable': 'config-env-reference',
+    'unable to initialize winsock subsystem': 'winsock-init',
+}
 CLONE_OPTIONS = {
     '--depth', '--filter', '--single-branch', '--no-single-branch', '--recurse-submodules',
     '--shallow-submodules', '--no-checkout', '--no-tags', '--origin', '--no-local', '--sparse', '--config',
@@ -136,7 +166,26 @@ def installed_status(result, env, home, catalog):
     return 'exact-cache'
 
 
-def trace_summary(path):
+def trace_environment(root_events, expected):
+    report = {}
+    for key in TRACE_ENV:
+        values = [event.get('value') for event in root_events if event.get('event') == 'def_param'
+                  and event.get('scope') == 'command' and event.get('param') == key]
+        if not values:
+            report[key] = 'not-observed'
+        elif len(values) != 1 or not isinstance(values[0], str):
+            report[key] = 'inconclusive'
+        elif key not in expected:
+            report[key] = 'unexpected'
+        else:
+            actual, baseline = values[0], expected[key]
+            if key in PATH_ENV and actual and baseline:
+                actual, baseline = ntpath.normcase(ntpath.normpath(actual)), ntpath.normcase(ntpath.normpath(baseline))
+            report[key] = 'expected' if actual == baseline else 'different'
+    return report
+
+
+def trace_summary(path, *, expected_env=None, executable_paths=None):
     try:
         with path.open('rb') as trace:
             data = trace.read(TRACE_LIMIT + 1)
@@ -158,15 +207,27 @@ def trace_summary(path):
               and event.get('name') == 'clone' and isinstance(event.get('sid'), str) and event['sid']}
     related = [event for event in events if isinstance(event.get('sid'), str)
                and any(event['sid'] == sid or event['sid'].startswith(sid + '/') for sid in clones)]
-    arguments = [argv for event in related if event.get('sid') in clones and event.get('event') == 'start'
+    root_events = [event for event in related if event.get('sid') in clones]
+    arguments = [argv for event in root_events if event.get('event') == 'start'
                  and isinstance(argv := event.get('argv'), list)]
+    if executable_paths is not None and len(clones) == 1:
+        paths = [event.get('path') for event in root_events if event.get('event') == 'cmd_path']
+        if len(paths) == 1 and isinstance(paths[0], str) and ntpath.isabs(paths[0]):
+            executable_paths.append(ntpath.normcase(ntpath.normpath(paths[0])))
     exits = sorted({event['code'] for event in related if event.get('sid') in clones
                     and event.get('event') == 'exit' and type(event.get('code')) is int
                     and 0 <= event['code'] <= 255})
     error_events = [event for event in related if event.get('event') == 'error']
     messages = [event['msg'].lower() for event in error_events if isinstance(event.get('msg'), str)]
     errors = {category for message in messages for marker, category in TRACE_ERRORS.items() if marker in message}
-    for event in error_events:
+    setup_errors = set()
+    for event in root_events:
+        if event.get('event') != 'error':
+            continue
+        error_format = event.get('fmt')
+        if isinstance(error_format, str):
+            setup_errors.update(label for prefix, label in SETUP_ERROR_FORMATS.items()
+                                if error_format.startswith(prefix))
         if event.get('fmt') == 'missing config value %s' and event.get('msg') == 'missing config value GIT_CONFIG_VALUE_0':
             errors.add('missing-empty-credential-helper-override')
         if event.get('fmt') == 'unable to parse command-line config':
@@ -177,7 +238,7 @@ def trace_summary(path):
                            and isinstance(argv[-1], str) and not argv[-1].startswith('-')}
     child_names = {event['name'] for event in related if event.get('event') == 'cmd_name'
                    and isinstance(event.get('name'), str)}
-    return {
+    report = {
         'capture': 'read', 'clone': bool(clones), 'clone_exit_codes': exits, 'clone_options': options,
         'clone_error_seen': bool(error_events), 'clone_error_categories': sorted(errors),
         'https_helper_requested': any(event.get('event') == 'child_start' and event.get('child_class') == 'remote-https'
@@ -190,6 +251,10 @@ def trace_summary(path):
                                 or any(arg in ('--branch', '-b') and argv[index + 1] == BRANCH
                                        for index, arg in enumerate(argv[:-1])) for argv in arguments),
     }
+    if expected_env is not None:
+        report['clone_setup_error_categories'] = sorted(setup_errors)
+        report['clone_environment'] = trace_environment(root_events, expected_env) if len(clones) == 1 else None
+    return report
 
 
 def claude_https_trial(claude, git, work, workspace, env, revision, *, file_config):
@@ -209,21 +274,31 @@ def claude_https_trial(claude, git, work, workspace, env, revision, *, file_conf
         value = command(f'Git {variant} config policy', [git, 'config', '--get-all', key], workspace, cli_env)
         if value.splitlines() != [expected]:
             raise RuntimeError('The manual and Claude clone require the expected anonymous Git policy.')
+    trace_env = {**cli_env, 'GIT_TRACE2_ENV_VARS': ','.join(TRACE_ENV)}
     checkout = root / 'manual-checkout'
     manual_trace = root / 'manual.trace'
     command(f'Git {variant} manual clone', [git, 'clone', '--depth', '1', '--no-local', '--branch', BRANCH,
                                           REPOSITORY, checkout], workspace,
-            {**cli_env, 'GIT_TRACE2_EVENT': str(manual_trace)})
-    manual = trace_summary(manual_trace)
+            {**trace_env, 'GIT_TRACE2_EVENT': str(manual_trace)})
+    manual_paths = []
+    manual = trace_summary(manual_trace, expected_env=cli_env, executable_paths=manual_paths)
     if (manual.get('clone_exit_codes') != [0] or not manual.get('clone_branch_arg') or not manual.get('clone_url')):
         raise RuntimeError('The manual clone lacked the expected Trace2 positive control.')
+    if (manual.get('clone_environment') or {}).get('GIT_CONFIG_NOSYSTEM') != 'expected':
+        raise RuntimeError('The manual clone lacked the expected Trace2 environment control.')
     assert command('Manual clone revision', [git, 'rev-parse', 'HEAD'], checkout, cli_env).strip() == revision.encode('ascii')
     assert verify_package(checkout / 'plugins/claudexx') == DIGEST
     trace = root / 'add.trace'
     source = f'{REPOSITORY}#{BRANCH}'
     added = command(f'Claude {variant} HTTPS catalog', [claude, 'plugin', 'marketplace', 'add', source],
-                    workspace, {**cli_env, 'GIT_TRACE2_EVENT': str(trace)}, optional=True, limit=45)
-    result = {'git_trace': trace_summary(trace), 'manual_git_trace': manual, 'status': 'catalog-failed',
+                    workspace, {**trace_env, 'GIT_TRACE2_EVENT': str(trace)}, optional=True, limit=45)
+    claude_paths = []
+    git_trace = trace_summary(trace, expected_env=cli_env, executable_paths=claude_paths)
+    executable = 'not-observed'
+    if claude_paths and manual_paths:
+        executable = 'same-normalized-spelling' if claude_paths == manual_paths else 'different-normalized-spelling'
+    result = {'git_trace': git_trace, 'manual_git_trace': manual, 'git_executable': executable,
+              'status': 'catalog-failed',
               'config_path_chars': len(cli_env['CLAUDE_CONFIG_DIR'])}
     if added is None:
         return result
