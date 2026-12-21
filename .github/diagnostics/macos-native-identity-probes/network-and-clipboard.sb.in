@@ -1,0 +1,7 @@
+(version 1)
+(allow default)
+(deny network-outbound)
+(allow network-outbound (remote ip "localhost:*"))
+(allow network-outbound (remote unix-socket))
+(deny process-exec (literal "/usr/bin/pbcopy") (literal "/usr/bin/pbpaste")
+  (literal "@CANARY@"))

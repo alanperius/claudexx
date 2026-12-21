@@ -1,0 +1,138 @@
+name: macOS native process identity diagnostic
+
+on:
+  push:
+    branches: [ci/macos-native-identity-probes]
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    if: github.repository == 'alanperius/claudexx' && github.event_name == 'push'
+    name: macOS 26 ARM64 owned-child identity probes
+    runs-on: macos-26
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: '3.12'
+      - name: Observe process identity with the retained fixture policy
+        shell: bash
+        env:
+          HOSTED: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_ACTIONS" = true
+          test "$GITHUB_REPOSITORY_ID" = 1496798655
+          test "$GITHUB_REF" = refs/heads/ci/macos-native-identity-probes
+          test "$HOSTED" = github-hosted
+          test "$RUNNER_OS" = macOS
+          test "$RUNNER_ARCH" = ARM64
+          test "$(/usr/bin/uname -m)" = arm64
+          test "$(/usr/bin/id -u)" != 0
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = d4c9b28d6dbb9f07f65c07d01940e11b5d4c2b91
+          os_version=$(/usr/bin/sw_vers -productVersion)
+          os_build=$(/usr/bin/sw_vers -buildVersion)
+          kernel=$(/usr/bin/uname -r)
+          image=${ImageVersion:-unreported}
+          sdk_version=$(/usr/bin/xcrun --show-sdk-version)
+          xcode=$(/usr/bin/xcodebuild -version | /usr/bin/awk 'NR == 1 {print $2}')
+          if ! [[ "$os_version" =~ ^26(\.[0-9]+){1,2}$ && "$os_build" =~ ^[0-9A-Za-z]{1,24}$ &&
+                  "$kernel" =~ ^25\.[0-9]+\.[0-9]+$ && "$image" =~ ^[0-9A-Za-z._-]{1,48}$ &&
+                  "$sdk_version" =~ ^26(\.[0-9]+){1,2}$ && "$xcode" =~ ^26(\.[0-9]+){1,2}$ ]]; then
+            printf 'Unexpected runner image or toolchain metadata.\n' >&2
+            exit 1
+          fi
+          rustup=$(command -v rustup)
+          "$rustup" toolchain list | /usr/bin/grep -E '^stable-aarch64-apple-darwin([[:space:]]|$)' >/dev/null
+          rustc=$("$rustup" which --toolchain stable-aarch64-apple-darwin rustc)
+          rust_version=$("$rustc" --version | /usr/bin/awk '{print $2}')
+          if ! [[ "$rust_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            printf 'Unexpected installed Rust version.\n' >&2
+            exit 1
+          fi
+          printf 'Observed macOS %s build %s, Darwin %s, ARM64, image %s, SDK %s, Xcode %s, Rust %s.\n' \
+            "$os_version" "$os_build" "$kernel" "$image" "$sdk_version" "$xcode" "$rust_version"
+          sdk=$(/usr/bin/xcrun --show-sdk-path)
+          clang=$(/usr/bin/xcrun --find clang)
+          python=$(command -v python3)
+          "$python" -IB -c 'import platform,sys; assert sys.version_info[:2] == (3,12) and platform.machine() == "arm64"'
+          src="$GITHUB_WORKSPACE/.github/diagnostics/macos-native-identity-probes"
+          (
+            cd "$src"
+            printf '%s  %s\n' 4a3dd163ea02dcc36338c6081a81a127a6230d399a2834e8958fe6a587a55aa3 SOURCES.SHA256SUMS | shasum -a 256 -c
+            shasum -a 256 -c SOURCES.SHA256SUMS
+          )
+          umask 077
+          lab=$(mktemp -d /private/tmp/cx-macos26-id.XXXXXXXX)
+          if ! [[ "$lab" =~ ^/private/tmp/cx-macos26-id\.[A-Za-z0-9]{8}$ ]]; then exit 1; fi
+          trap 'rm -rf -- "$lab"' EXIT
+          mkdir "$lab/home" "$lab/ps" "$lab/native"
+          for kind in ps native; do
+            cp "$src/preflight.py" "$src/network-and-clipboard.sb.in" "$lab/$kind/"
+            cp "$src/${kind}_supervisor.py" "$lab/$kind/supervise.py"
+          done
+          if ! env -i HOME="$lab/home" PATH=/usr/bin:/bin SDKROOT="$sdk" \
+            "$rustc" --edition=2021 -D warnings --target aarch64-apple-darwin \
+            --remap-path-prefix "$src=/fixture" "$src/ps.rs" -o "$lab/ps/probe" > "$lab/rust-build.log" 2>&1; then
+            printf 'ARM64 Rust probe build failed.\n' >&2
+            exit 1
+          fi
+          if ! env -i HOME="$lab/home" PATH=/usr/bin:/bin \
+            "$clang" -isysroot "$sdk" -arch arm64 -std=gnu17 -Wall -Wextra -Werror -pedantic -O2 \
+            "$src/native.c" -o "$lab/native/probe" > "$lab/c-build.log" 2>&1; then
+            printf 'ARM64 C probe build failed.\n' >&2
+            exit 1
+          fi
+          for kind in ps native; do
+            chmod 700 "$lab/$kind/probe"
+            /usr/bin/lipo "$lab/$kind/probe" -verify_arch arm64
+          done
+          for kind in ps native; do
+            digest=$(shasum -a 256 "$lab/$kind/probe" | /usr/bin/awk '{print $1}')
+            if ! env -i HOME="$lab/home" PATH=/usr/bin:/bin TMPDIR=/private/tmp \
+              "$python" -IB "$lab/$kind/supervise.py" "$digest" > "$lab/$kind.json" 2> "$lab/$kind.error"; then
+              printf 'Owned-child %s probe did not collect a complete observation.\n' "$kind" >&2
+              exit 1
+            fi
+            test ! -s "$lab/$kind.error"
+          done
+          "$python" -IB - "$lab" "$os_version" <<'PYTHON'
+          import json
+          from pathlib import Path
+          import re
+          import sys
+
+          root = Path(sys.argv[1])
+          common = {'arch': 'arm64', 'child_cleanup': 'reaped', 'ended': 'not-attempted', 'macos': sys.argv[2],
+                    'sandbox_preflight': True, 'scratch_removed': True}
+          published = {}
+          for kind in ('ps', 'native'):
+              path = root / (kind + '.json')
+              assert 0 < path.stat().st_size <= 1024
+              observed = json.loads(path.read_bytes())
+              outcome = observed.pop('under_policy')
+              if kind == 'ps':
+                  assert observed.pop('normal') == 'identity-verified'
+                  assert re.fullmatch(r'identity-verified|(?:spawn|wait|read)-(?:eperm|enoent|eio|eacces|einval|other)|'
+                                      r'exit-[1-9][0-9]{0,2}|abnormal-status|unexpected-result', outcome)
+                  published['ps_under_policy'] = outcome
+              else:
+                  assert observed.pop('normal') == 'verified'
+                  stage = observed.pop('stage_under_policy')
+                  assert stage in {'boot', 'unique', 'bsdinfo', 'unique-recheck', 'identity', 'child'}
+                  assert outcome in {'verified', 'eperm', 'esrch', 'eacces', 'einval', 'zero-without-errno', 'other',
+                                     'unexpected-result', 'unexpected-size', 'unexpected-identity', 'unexpected-timestamp',
+                                     'identity-changed', 'inactive', 'zombie', 'clock-error'}
+                  assert outcome != 'verified' or stage == 'identity'
+                  published['native_under_policy'] = outcome
+                  published['native_stage'] = stage
+              assert observed == common
+          print(json.dumps({**common, **published}, sort_keys=True))
+          PYTHON
