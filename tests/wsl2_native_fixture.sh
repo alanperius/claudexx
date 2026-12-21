@@ -39,8 +39,9 @@ git init --bare --quiet "$stage/product.git"
 git -C "$stage/product.git" -c protocol.file.allow=always fetch --quiet --no-tags "$stage/product.bundle" "$fixture_ref"
 product=$(git -C "$stage/product.git" rev-parse --verify FETCH_HEAD)
 product_tree=$(git -C "$stage/product.git" rev-parse --verify 'FETCH_HEAD^{tree}')
-test "$product" = a28b0dc6df8b4802779e149eaf5a86dd8348bad5
-test "$product_tree" = b6b417a9998f022203793be74be88b46793cc344
+test "$product" = b87664c918bc57269e9e090b02a288d4c1e0afab
+test "$(git -C "$stage/product.git" rev-parse --verify "${product}~3")" = a28b0dc6df8b4802779e149eaf5a86dd8348bad5
+test "$product_tree" = ade0e5839695b92ab02737cb1c7c2d1bcf30baa9
 git -C "$stage/product.git" -c tar.umask=0022 archive --format=tar --output="$stage/product.tar" "$product"
 tar --extract --same-permissions --file "$stage/product.tar" --directory "$stage/repo"
 git init --bare --quiet "$stage/tree-check.git"
@@ -61,10 +62,10 @@ git -C "$stage/product.git" -c tar.umask=0022 archive --format=tar --output="$st
 tar --extract --same-permissions --file "$stage/previous.tar" --directory "$stage/previous"
 test -x "$stage/previous/plugins/claudexx/bin/codexp"
 
-# The draft already includes the reviewed fresh-receipt fixture.
+# The Phase 4 tree already includes the reviewed fresh-receipt fixture.
 (cd "$stage/repo/tests" && printf '%s  %s\n' be39037c0d741ce85204d89b8b508f4fd189cc3a0675c2ff13f9c22f477d0540 native_agent_pair.py | sha256sum --check --strict --status)
 git -C "$stage/repo/tests" apply --reverse --check -p2 "$stage/receipt-fix.patch"
-echo 'Both WSL2 runs use the reviewed pairing fixture from the exact public draft.'
+echo 'Both WSL2 runs use the reviewed pairing fixture from the exact Phase 4 source.'
 
 tar --extract --gzip --file "$stage/codex.tar.gz" --directory "$stage/codex"
 install -m 0755 "$stage/claude.bin" "$stage/claude/claude"
@@ -130,8 +131,8 @@ def run(arguments, **output):
 stage = Path(sys.argv[3])
 archive = stage / "integrated.zip"
 run(["tools/build_plugin.py", str(archive)], check=True)
-assert sha256(archive.read_bytes()).hexdigest() == "18fe885ddfec28c526f084ab3a4bbbac7cdfd0f1c88b6e983dd0410bb0a95a59"
-print("The WSL2 guest rebuilt the exact integrated ZIP.", flush=True)
+assert sha256(archive.read_bytes()).hexdigest() == "c7122d1d4d62362385846e55fa2938d058fd364aec9ace6243e8c45bb67294b7"
+print("The WSL2 guest rebuilt the exact Phase 4 ZIP.", flush=True)
 
 diagnostics = stage / "repo/tests"
 pair_env = {**os.environ, "CLAUDEXX_WSL_PAIR_DIAGNOSTICS": str(diagnostics),

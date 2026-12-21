@@ -1,9 +1,9 @@
-name: WSL2 return recovery diagnostic
+name: Phase 4 WSL2 managed recovery diagnostic
 
 # Diagnostic branch only. The product export is pinned separately from the workflow.
 on:
   push:
-    branches: [ci/wsl-return-recovery]
+    branches: [ci/phase4-wsl-recovery]
     paths: [.github/workflows/wsl-return-recovery.yml, tests/wsl2_native_fixture.sh, tests/wsl2_native_observer.py, tests/wsl2_drvfs_probe.py, tests/wsl2_managed_daemon_probe.py, tests/probe_native_managed_resume.py, tests/wsl2_receipt_fix.patch, tests/wsl2_fresh_receipt_check.py]
 
 permissions:
@@ -33,7 +33,7 @@ jobs:
               $env:GITHUB_REPOSITORY -cne 'alanperius/claudexx' -or
               $env:GITHUB_REPOSITORY_ID -ne '1496798655' -or
               $env:GITHUB_EVENT_NAME -cne 'push' -or
-              $env:GITHUB_REF -cne 'refs/heads/ci/wsl-return-recovery' -or
+              $env:GITHUB_REF -cne 'refs/heads/ci/phase4-wsl-recovery' -or
               $env:CLAUDEXX_RUNNER_ENVIRONMENT -cne 'github-hosted' -or
               $env:RUNNER_OS -cne 'Windows' -or $env:RUNNER_ARCH -cne 'X64') {
             throw 'The probe requires the designated GitHub-hosted Windows runner.'
@@ -98,14 +98,28 @@ jobs:
               Invoke-WebRequest -TimeoutSec 120 -Uri $uri -OutFile (Join-Path $payload $file)
               Confirm-Artifact $file $digest
             }
-            $product = 'a28b0dc6df8b4802779e149eaf5a86dd8348bad5'
+            $product = 'b87664c918bc57269e9e090b02a288d4c1e0afab'
+            $beta6 = 'a28b0dc6df8b4802779e149eaf5a86dd8348bad5'
             $publicDraft = & git rev-parse --verify refs/remotes/origin/release/beta6-candidate
-            if ($LASTEXITCODE -ne 0 -or $publicDraft -cne $product) {
-              throw 'The public beta.6 draft head no longer matches the qualification target.'
+            if ($LASTEXITCODE -ne 0 -or $publicDraft -cne $beta6) {
+              throw 'The public beta.6 draft head no longer matches the known baseline.'
             }
-            $tree = & git rev-parse "$product^{tree}"
-            if ($LASTEXITCODE -ne 0 -or $tree -cne 'b6b417a9998f022203793be74be88b46793cc344') {
-              throw 'The requested product tree does not match the pinned integrated candidate.'
+            $phase4Ref = 'refs/remotes/origin/ci/phase4-linux-recovery'
+            $publicDiagnostic = & git rev-parse --verify $phase4Ref
+            if ($LASTEXITCODE -ne 0 -or $publicDiagnostic -cne '576ec3706d91aecc97796ab09106dd43cf45f30d') {
+              throw 'The reviewed public Phase 4 diagnostic head has changed.'
+            }
+            $publicProduct = & git rev-parse "${phase4Ref}^"
+            if ($LASTEXITCODE -ne 0 -or $publicProduct -cne $product) {
+              throw 'The public diagnostic parent is not the Phase 4 product.'
+            }
+            $productBase = & git rev-parse "${product}~3"
+            if ($LASTEXITCODE -ne 0 -or $productBase -cne $beta6) {
+              throw 'The Phase 4 product does not descend from the pinned beta.6 draft as expected.'
+            }
+            $tree = & git rev-parse "${product}^{tree}"
+            if ($LASTEXITCODE -ne 0 -or $tree -cne 'ade0e5839695b92ab02737cb1c7c2d1bcf30baa9') {
+              throw 'The requested product tree does not match the pinned Phase 4 composition.'
             }
             # Preserve the product as Git objects across the Windows-to-Linux
             # boundary so the guest can create the archive with Linux file modes.
