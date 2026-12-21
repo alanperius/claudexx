@@ -60,7 +60,7 @@ $source = $source.Replace($pack, $pack + "`n" + '        root / "market-source-h
 $source = $source.Replace($pack, $pack + "`n" + '        checkout / "verified local profiles" / "claude" / "plugins" / "marketplaces" / "claudexx-marketplace" / ".git" / "objects" / "pack",')
 $source = $source.Replace($pack, $pack + "`n" + '        checkout / "verified local profiles" / "codex" / ".tmp" / "marketplaces" / "claudexx-local" / ".git" / "objects" / "pack",')
 $source = $source.Replace($pack, $pack + "`n" + '        checkout / "claude pinned trial" / "claude" / "plugins" / "marketplaces" / "claudexx-marketplace" / ".git" / "objects" / "pack",')
-$source = $source.Replace($pack, $pack + "`n" + '        checkout / "claude default trial" / "claude" / "plugins" / "marketplaces" / "claudexx-marketplace" / ".git" / "objects" / "pack",')
+$source = $source.Replace($pack, $pack + "`n" + '        root / "c" / "plugins" / "marketplaces" / "claudexx-marketplace" / ".git" / "objects" / "pack",')
 $source = $source.Replace($pack, $pack + "`n" + '        checkout / "scoped newline profiles" / "claude" / "plugins" / "marketplaces" / "claudexx-marketplace" / ".git" / "objects" / "pack",')
 $source = $source.Replace($pack, $pack + "`n" + '        checkout / "scoped newline profiles" / "codex" / ".tmp" / "marketplaces" / "claudexx-local" / ".git" / "objects" / "pack",')
 [IO.File]::WriteAllText($launcher, $source)

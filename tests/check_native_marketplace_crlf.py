@@ -19,6 +19,10 @@ BRANCH = 'main'
 VERSION = '0.3.0-beta.5'
 DIGEST = '2572e67c6bf610a98184412eee4543d2f6bdf4b7f142c795fadad9a0cda69363'
 TRACE_LIMIT = 64 * 1024
+CLONE_OPTIONS = {
+    '--depth', '--filter', '--single-branch', '--no-single-branch', '--recurse-submodules',
+    '--shallow-submodules', '--no-checkout', '--no-tags', '--origin', '--no-local', '--sparse', '--config',
+}
 TRACE_ERRORS = {
     'could not read username': 'authentication',
     'could not resolve': 'dns',
@@ -159,11 +163,22 @@ def trace_summary(path):
     exits = sorted({event['code'] for event in related if event.get('sid') in clones
                     and event.get('event') == 'exit' and type(event.get('code')) is int
                     and 0 <= event['code'] <= 255})
-    errors = sorted({category for event in related if event.get('event') == 'error'
-                     and isinstance(event.get('msg'), str)
-                     for marker, category in TRACE_ERRORS.items() if marker in event['msg'].lower()})
+    messages = [event['msg'].lower() for event in related if event.get('event') == 'error'
+                and isinstance(event.get('msg'), str)]
+    errors = sorted({category for message in messages for marker, category in TRACE_ERRORS.items() if marker in message})
+    options = sorted({option for argv in arguments for arg in argv if isinstance(arg, str)
+                      and (option := arg.split('=', 1)[0]) in CLONE_OPTIONS})
+    destination_lengths = {len(argv[-1]) for argv in arguments if len(argv) > 2 and argv[-2] == REPOSITORY
+                           and isinstance(argv[-1], str) and not argv[-1].startswith('-')}
+    child_names = {event['name'] for event in related if event.get('event') == 'cmd_name'
+                   and isinstance(event.get('name'), str)}
     return {
-        'capture': 'read', 'clone': bool(clones), 'clone_exit_codes': exits, 'clone_error_categories': errors,
+        'capture': 'read', 'clone': bool(clones), 'clone_exit_codes': exits, 'clone_options': options,
+        'clone_error_seen': any(event.get('event') == 'error' for event in related), 'clone_error_categories': errors,
+        'https_helper_requested': any(event.get('event') == 'child_start' and event.get('child_class') == 'remote-https'
+                                      for event in related),
+        'remote_curl_seen': 'remote-curl' in child_names, 'index_pack_seen': 'index-pack' in child_names,
+        'destination_arg_chars': sorted(destination_lengths),
         'clone_url': any(REPOSITORY in argv for argv in arguments),
         'clone_url_includes_fragment': any(f'{REPOSITORY}#{BRANCH}' in argv for argv in arguments),
         'clone_branch_arg': any(f'--branch={BRANCH}' in argv
@@ -172,15 +187,21 @@ def trace_summary(path):
     }
 
 
-def claude_https_trial(claude, git, work, workspace, env, revision, *, pinned):
-    variant = 'pinned' if pinned else 'default'
-    root = work / f'claude {variant} trial'
+def claude_https_trial(claude, git, work, workspace, env, revision, *, compact):
+    variant = 'compact' if compact else 'original'
+    # Keep both trial environments fresh. Only the Claude config directory moves closer to the fixture root.
+    root = work / ('claude second trial' if compact else 'claude pinned trial')
     cli_env = new_profiles(root, {**env, 'GIT_ALLOW_PROTOCOL': 'https:file'})
+    if compact:
+        profile = work.parent / 'c'
+        profile.mkdir()
+        cli_env['CLAUDE_CONFIG_DIR'] = str(profile)
     trace = root / 'add.trace'
-    source = f'{REPOSITORY}#{BRANCH}' if pinned else REPOSITORY
+    source = f'{REPOSITORY}#{BRANCH}'
     added = command(f'Claude {variant} HTTPS catalog', [claude, 'plugin', 'marketplace', 'add', source],
                     workspace, {**cli_env, 'GIT_TRACE2_EVENT': str(trace)}, optional=True, limit=45)
-    result = {'git_trace': trace_summary(trace), 'status': 'catalog-failed'}
+    result = {'git_trace': trace_summary(trace), 'status': 'catalog-failed',
+              'config_path_chars': len(cli_env['CLAUDE_CONFIG_DIR'])}
     if added is None:
         return result
     catalog = 'claudexx-marketplace'
@@ -226,8 +247,8 @@ def install_public(codex, claude, work, workspace, git, env, revision):
         raise RuntimeError('The explicit Git clone did not produce the expected Trace2 control.')
     # Reverse trial order across the two native architectures.
     order = (False, True) if platform.machine().lower() == 'arm64' else (True, False)
-    trials = {('pinned' if pinned else 'default'): claude_https_trial(claude, git, work, workspace, env, revision,
-                                                                     pinned=pinned) for pinned in order}
+    trials = {('compact' if compact else 'original'): claude_https_trial(claude, git, work, workspace, env, revision,
+                                                                        compact=compact) for compact in order}
     assert command('Verified catalog commit', [git, 'rev-parse', 'HEAD'], checkout, env).strip().decode('ascii') == revision
     assert command('Git launcher mode', [git, 'ls-tree', 'HEAD', '--', 'plugins/claudexx/bin/codexp'],
                    checkout, env).startswith(b'100755 blob ')
