@@ -4,8 +4,6 @@ umask 077
 
 payload=$1
 fixture_ref=$2
-mode=${3:-qualification}
-case "$mode" in redraw|qualification) ;; *) exit 2 ;; esac
 case "$payload" in
     /mnt/[a-z]/*/ClaudexxFixture*/payload) ;;
     *) exit 2 ;;
@@ -30,7 +28,7 @@ useradd --uid 1000 --gid 1000 --no-create-home --shell /bin/sh fixture
 stage=$(mktemp -d /var/tmp/claudexx-wsl.XXXXXXXX)
 test "$(findmnt -rn -o FSTYPE --target "$stage")" = ext4
 install -d "$stage/repo" "$stage/previous" "$stage/codex" "$stage/claude" "$stage/wheels" "$stage/home" "$stage/tmp"
-for artifact in SHA256SUMS product.bundle codex.tar.gz claude.bin pyte.whl wcwidth.whl fixture.sh observer.py wsl2_drvfs_probe.py managed.py managed_resume.py pair-diagnostics.patch hook-observer.py redraw.py receipt-fix.patch fresh-receipt.py; do
+for artifact in SHA256SUMS product.bundle codex.tar.gz claude.bin pyte.whl wcwidth.whl fixture.sh observer.py wsl2_drvfs_probe.py managed.py managed_resume.py receipt-fix.patch fresh-receipt.py; do
     install -m 0600 "$payload/$artifact" "$stage/$artifact"
 done
 (
@@ -41,8 +39,8 @@ git init --bare --quiet "$stage/product.git"
 git -C "$stage/product.git" -c protocol.file.allow=always fetch --quiet --no-tags "$stage/product.bundle" "$fixture_ref"
 product=$(git -C "$stage/product.git" rev-parse --verify FETCH_HEAD)
 product_tree=$(git -C "$stage/product.git" rev-parse --verify 'FETCH_HEAD^{tree}')
-test "$product" = c017254944a291038dabe6a31940f90c6dbba9a2
-test "$product_tree" = 371605b83a3d42de29cf408e55791598e196256c
+test "$product" = a28b0dc6df8b4802779e149eaf5a86dd8348bad5
+test "$product_tree" = b6b417a9998f022203793be74be88b46793cc344
 git -C "$stage/product.git" -c tar.umask=0022 archive --format=tar --output="$stage/product.tar" "$product"
 tar --extract --same-permissions --file "$stage/product.tar" --directory "$stage/repo"
 git init --bare --quiet "$stage/tree-check.git"
@@ -63,24 +61,10 @@ git -C "$stage/product.git" -c tar.umask=0022 archive --format=tar --output="$st
 tar --extract --same-permissions --file "$stage/previous.tar" --directory "$stage/previous"
 test -x "$stage/previous/plugins/claudexx/bin/codexp"
 
-# Pair from the exact product export. Qualification applies only the proposed
-# fixture fix and verifies the resulting source before either native run.
-mkdir "$stage/pair-diagnostic"
-cp "$stage/repo/tests/native_agent_pair.py" "$stage/pair-diagnostic/native_agent_pair.py"
-if [ "$mode" = qualification ]; then
-    patch_file=$stage/receipt-fix.patch
-    patch_strip=2
-else
-    patch_file=$stage/pair-diagnostics.patch
-    patch_strip=1
-    cp "$stage/redraw.py" "$stage/pair-diagnostic/wsl2_redraw_control.py"
-fi
-git -C "$stage/pair-diagnostic" apply --check -p"$patch_strip" "$patch_file"
-git -C "$stage/pair-diagnostic" apply -p"$patch_strip" "$patch_file"
-if [ "$mode" = qualification ]; then
-    (cd "$stage/pair-diagnostic" && printf '%s  %s\n' be39037c0d741ce85204d89b8b508f4fd189cc3a0675c2ff13f9c22f477d0540 native_agent_pair.py | sha256sum --check --strict --status)
-    echo 'The exact tests-only candidate is active for both WSL2 pairing surfaces.'
-fi
+# The draft already includes the reviewed fresh-receipt fixture.
+(cd "$stage/repo/tests" && printf '%s  %s\n' be39037c0d741ce85204d89b8b508f4fd189cc3a0675c2ff13f9c22f477d0540 native_agent_pair.py | sha256sum --check --strict --status)
+git -C "$stage/repo/tests" apply --reverse --check -p2 "$stage/receipt-fix.patch"
+echo 'Both WSL2 runs use the reviewed pairing fixture from the exact public draft.'
 
 tar --extract --gzip --file "$stage/codex.tar.gz" --directory "$stage/codex"
 install -m 0755 "$stage/claude.bin" "$stage/claude/claude"
@@ -88,9 +72,8 @@ install -m 0644 "$stage/pyte.whl" "$stage/wcwidth.whl" "$stage/wheels/"
 chown -R 1000:1000 "$stage"
 
 unshare --mount --propagation private --net --pid --fork --mount-proc \
-    /bin/sh -eu -s -- "$stage" "$mode" <<'ISOLATED'
+    /bin/sh -eu -s -- "$stage" <<'ISOLATED'
 stage=$1
-mode=$2
 ip link set lo up
 
 # WSL's host drives are attached with DrvFs or 9p. Detach those mounts only
@@ -119,7 +102,7 @@ exec setpriv --reuid=1000 --regid=1000 --clear-groups --no-new-privs \
     XDG_CONFIG_HOME="$stage/home/.config" XDG_STATE_HOME="$stage/home/.local/state" \
     GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=file \
     PYTHONPATH="plugins/claudexx:tests:.:$stage/wheels/pyte.whl:$stage/wheels/wcwidth.whl" \
-    python3 -B - "$stage/claude/claude" "$stage/previous/plugins/claudexx" "$stage" "$mode" <<'PYTHON'
+    python3 -B - "$stage/claude/claude" "$stage/previous/plugins/claudexx" "$stage" <<'PYTHON'
 from hashlib import sha256
 from pathlib import Path
 import json
@@ -145,21 +128,14 @@ def run(arguments, **output):
     return subprocess.run([sys.executable, "-B", *arguments], stdin=subprocess.DEVNULL, close_fds=True, **output)
 
 stage = Path(sys.argv[3])
-mode = sys.argv[4]
 archive = stage / "integrated.zip"
 run(["tools/build_plugin.py", str(archive)], check=True)
 assert sha256(archive.read_bytes()).hexdigest() == "18fe885ddfec28c526f084ab3a4bbbac7cdfd0f1c88b6e983dd0410bb0a95a59"
 print("The WSL2 guest rebuilt the exact integrated ZIP.", flush=True)
 
-diagnostics = stage / "pair-diagnostic"
+diagnostics = stage / "repo/tests"
 pair_env = {**os.environ, "CLAUDEXX_WSL_PAIR_DIAGNOSTICS": str(diagnostics),
             "PYTHONPATH": str(diagnostics) + os.pathsep + os.environ["PYTHONPATH"]}
-if mode == "redraw":
-    pair_env["CLAUDEXX_WSL_HOOK_OBSERVER"] = str(stage / "hook-observer.py")
-    pair_env["CLAUDEXX_WSL_REDRAW_CONTROL"] = "1"
-    run([str(stage / "managed_resume.py"), sys.argv[1], str(stage / "codex/bin/codex"), "1"],
-        check=True, env=pair_env)
-    raise SystemExit(0)
 
 root = Path(tempfile.mkdtemp(prefix="cx-mgr.", dir=stage))
 for name in ("home", "codex", "workspace", "tmp"):
@@ -191,8 +167,6 @@ if result.returncode:
     raise SystemExit(1)
 PYTHON
 ISOLATED
-
-if [ "$mode" = redraw ]; then exit 0; fi
 
 # Keep the normal paired test on ext4. For the mounted-workspace test, expose
 # only the disposable Windows subtree inside a separate namespace.
@@ -238,7 +212,7 @@ exec setpriv --reuid=1000 --regid=1000 --clear-groups --no-new-privs \
     env -i PATH="$stage/codex/bin:/usr/bin:/bin" HOME="$stage/home" TMPDIR="$stage/tmp" \
     XDG_CONFIG_HOME="$stage/home/.config" XDG_STATE_HOME="$stage/home/.local/state" \
     GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=file \
-    PYTHONPATH="$stage/pair-diagnostic:$stage/repo/tests:plugins/claudexx:$stage/wheels/pyte.whl:$stage/wheels/wcwidth.whl" \
+    PYTHONPATH="$stage/repo/tests:plugins/claudexx:$stage/wheels/pyte.whl:$stage/wheels/wcwidth.whl" \
     /bin/sh -eu -s -- "$stage" "$visible" "$windows_root" <<'WORKTREE'
 stage=$1
 visible=$2

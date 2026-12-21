@@ -4,7 +4,7 @@ name: WSL2 return recovery diagnostic
 on:
   push:
     branches: [ci/wsl-return-recovery]
-    paths: [.github/workflows/wsl-return-recovery.yml, tests/wsl2_native_fixture.sh, tests/wsl2_native_observer.py, tests/wsl2_drvfs_probe.py, tests/wsl2_managed_daemon_probe.py, tests/probe_native_managed_resume.py, tests/wsl2_pair_diagnostics.patch, tests/wsl2_hook_observer.py, tests/wsl2_redraw_control.py, tests/wsl2_receipt_fix.patch, tests/wsl2_fresh_receipt_check.py]
+    paths: [.github/workflows/wsl-return-recovery.yml, tests/wsl2_native_fixture.sh, tests/wsl2_native_observer.py, tests/wsl2_drvfs_probe.py, tests/wsl2_managed_daemon_probe.py, tests/probe_native_managed_resume.py, tests/wsl2_receipt_fix.patch, tests/wsl2_fresh_receipt_check.py]
 
 permissions:
   contents: read
@@ -98,9 +98,13 @@ jobs:
               Invoke-WebRequest -TimeoutSec 120 -Uri $uri -OutFile (Join-Path $payload $file)
               Confirm-Artifact $file $digest
             }
-            $product = 'c017254944a291038dabe6a31940f90c6dbba9a2'
+            $product = 'a28b0dc6df8b4802779e149eaf5a86dd8348bad5'
+            $publicDraft = & git rev-parse --verify refs/remotes/origin/release/beta6-candidate
+            if ($LASTEXITCODE -ne 0 -or $publicDraft -cne $product) {
+              throw 'The public beta.6 draft head no longer matches the qualification target.'
+            }
             $tree = & git rev-parse "$product^{tree}"
-            if ($LASTEXITCODE -ne 0 -or $tree -cne '371605b83a3d42de29cf408e55791598e196256c') {
+            if ($LASTEXITCODE -ne 0 -or $tree -cne 'b6b417a9998f022203793be74be88b46793cc344') {
               throw 'The requested product tree does not match the pinned integrated candidate.'
             }
             # Preserve the product as Git objects across the Windows-to-Linux
@@ -141,9 +145,6 @@ jobs:
             Copy-TrackedHelper 'tests/wsl2_drvfs_probe.py' 'wsl2_drvfs_probe.py'
             Copy-TrackedHelper 'tests/wsl2_managed_daemon_probe.py' 'managed.py'
             Copy-TrackedHelper 'tests/probe_native_managed_resume.py' 'managed_resume.py'
-            Copy-TrackedHelper 'tests/wsl2_pair_diagnostics.patch' 'pair-diagnostics.patch'
-            Copy-TrackedHelper 'tests/wsl2_hook_observer.py' 'hook-observer.py'
-            Copy-TrackedHelper 'tests/wsl2_redraw_control.py' 'redraw.py'
             Copy-TrackedHelper 'tests/wsl2_receipt_fix.patch' 'receipt-fix.patch'
             Copy-TrackedHelper 'tests/wsl2_fresh_receipt_check.py' 'fresh-receipt.py'
             $mountFixture = Join-Path $fixture 'mounted-probe'
@@ -159,7 +160,7 @@ jobs:
             if ($LASTEXITCODE -ne 0 -or $guestPath -notmatch "^/mnt/[a-z]/[^\r\n]+/${name}/payload$") {
               throw 'The guest did not locate the dedicated fixture payload.'
             }
-            & $wsl --distribution $name --user root --cd / --exec /usr/bin/env -i HOME=/root PATH=/usr/sbin:/usr/bin:/bin /bin/sh -eu "$guestPath/fixture.sh" $guestPath $fixtureRef qualification
+            & $wsl --distribution $name --user root --cd / --exec /usr/bin/env -i HOME=/root PATH=/usr/sbin:/usr/bin:/bin /bin/sh -eu "$guestPath/fixture.sh" $guestPath $fixtureRef
             if ($LASTEXITCODE -ne 0) {
               throw "The isolated WSL2 tests failed (exit $LASTEXITCODE)."
             }
