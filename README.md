@@ -12,9 +12,11 @@ Transfer selected context in either direction between linked conversations, even
 
 ## Installation
 
-Use Git and Python 3.10+. The test versions are Claude Code 2.1.347 with Mods enabled and Codex CLI 0.177.4. See the [platform validation matrix](docs/platform-support.md). The Claude plugin requires 2.1.346 or newer.
+Use Git and a maintained Python release. The bridge requires Python 3.10 or later. Current cross-platform tests use Claude Code 2.1.347 with Mods enabled and Codex CLI 0.178.0. See the [platform validation matrix](docs/platform-support.md). The Claude plugin requires 2.1.346 or newer.
 
-Install in a terminal configured for your separate Claude Code profile. For a new profile, first set `export CLAUDE_CONFIG_DIR="$HOME/.claude-claudexx"` and sign in when Claude Code asks. If you already use a profile alias, use it in place of `claude`.
+On native Windows, use the [PowerShell setup](docs/install.md#native-windows-and-wsl2) and the [local catalog installation](docs/install.md#native-windows-powershell-installation).
+
+On macOS, Linux and WSL2, install in a terminal configured for your separate Claude Code profile. For a new profile, first set `export CLAUDE_CONFIG_DIR="$HOME/.claude-claudexx"` and sign in when Claude Code asks. If you already use a profile alias, use it in place of `claude`.
 
 ```sh
 claude plugin install claudexx --marketplace 'https://github.com/alanperius/claudexx.git#main'
@@ -23,8 +25,6 @@ codex plugin add claudexx@claudexx-local
 ```
 
 The public marketplaces work over HTTPS without a GitHub account or SSH key. Sign in to Claude Code and Codex as usual to send model messages. Claudexx has no separate account or subscription. [Installation, updates and rollback](docs/install.md)
-
-For native Windows, follow the [PowerShell setup](docs/install.md#native-windows-and-wsl2), including the [local Claude catalog option](docs/install.md#install-from-github-over-https) if Claude Code cannot clone directly.
 
 ## Quick start
 

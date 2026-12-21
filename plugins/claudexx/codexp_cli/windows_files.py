@@ -320,7 +320,7 @@ def owner_attributes(*, directory):
 
 
 @contextmanager
-def private_root(path, *, create=False):
+def private_root_handle(path, *, create=False):
     path = local_ntfs(path)
     if path == path.parent:
         raise ValueError("Select a dedicated state directory.")
@@ -333,7 +333,13 @@ def private_root(path, *, create=False):
                         raise ctypes.WinError(error)
         with opened(path, directory=True) as (handle, identity):
             require_private(handle, protected=True)
-            yield identity
+            yield handle, identity
+
+
+@contextmanager
+def private_root(path, *, create=False):
+    with private_root_handle(path, create=create) as (_, identity):
+        yield identity
 
 
 @contextmanager

@@ -16,7 +16,8 @@ import time
 from typing import NamedTuple
 import uuid
 
-from .platform_paths import acquire_lock, authorized_path, default_state, try_exclusive_lock, user_id
+from .platform_paths import (TransferError, acquire_lock, authorized_path, default_state, is_wsl,
+                             require_guest_mount, require_wsl_guest_path, try_exclusive_lock, user_id)
 from .provenance import is_bridge_text, is_lookup_command
 
 if sys.platform == "win32":
@@ -34,23 +35,22 @@ def require_profile(profile):
     if profile is None:
         raise TransferError("Select an isolated Claude profile with --profile-dir or install one.")
     try:
-        return authorized_path(profile)
+        return require_wsl_guest_path(authorized_path(profile))
     except ValueError as exc:
         raise TransferError(str(exc)) from exc
-
-
-class TransferError(Exception):
-    pass
 
 
 def private(path, directory=False):
     if win:
         with win.private_root(path) if directory else win.private_file(path):
             return path
+    require_wsl_guest_path(path)
     mode = path.lstat()
     right_type = stat.S_ISDIR(mode.st_mode) if directory else stat.S_ISREG(mode.st_mode)
     if not right_type or mode.st_uid != user_id() or mode.st_mode & 0o077:
         raise TransferError("Área privada com tipo, proprietário ou permissões inesperados.")
+    if not directory and mode.st_nlink != 1:
+        raise TransferError("A private state file has more than one filesystem link.")
     return path
 
 
@@ -58,6 +58,7 @@ def private_dir(path):
     if win:
         with win.private_root(path, create=True):
             return path
+    require_wsl_guest_path(path)
     path.mkdir(mode=0o700, exist_ok=True)
     return private(path, directory=True)
 
@@ -75,6 +76,7 @@ def atomic_json(path, value):
         data = (json.dumps(value, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
         win.atomic_write(path, data)
         return
+    require_wsl_guest_path(path.parent)
     if path.exists() or path.is_symlink():
         private(path)
     fd, temporary = tempfile.mkstemp(dir=path.parent, prefix=".state-")
@@ -101,8 +103,18 @@ def locked(directory, *, wait=0, on_wait=None):
                 stack.enter_context(win.locked_file(path, wait=wait, on_wait=on_wait))
             else:
                 flags = os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW
-                lock = stack.enter_context(os.fdopen(os.open(path, flags, 0o600), "r+"))
+                guest = is_wsl()
+                if guest:
+                    root = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+                    stack.callback(os.close, root)
+                    require_guest_mount(root)
+                    descriptor = os.open(path.name, flags, 0o600, dir_fd=root)
+                else:
+                    descriptor = os.open(path, flags, 0o600)
+                lock = stack.enter_context(os.fdopen(descriptor, "r+"))
                 private(path)
+                if guest:
+                    require_guest_mount(lock.fileno())
                 acquire_lock(lambda: try_exclusive_lock(lock), wait=wait, on_wait=on_wait)
         except BlockingIOError as exc:
             raise TransferError("This transfer or its linked Codex session is still in use.") from exc
@@ -200,6 +212,8 @@ def source_file(source, sid, profile):
                 if (not stat.S_ISREG(inode.st_mode) or inode.st_nlink != 1
                         or inode.st_uid != user_id()):
                     raise TransferError("A transcrição mudou durante a abertura.")
+                if is_wsl():
+                    require_guest_mount(file.fileno())
                 yield file, inode
         finally:
             os.close(project_fd)
@@ -468,6 +482,11 @@ def metadata(db):
 def existing_archive(path, *, writable=False):
     if not win:
         private(path)
+        for suffix in ("-journal", "-wal", "-shm"):
+            try:
+                private(path.with_name(path.name + suffix))
+            except FileNotFoundError:
+                pass
     pin = win.private_file(path) if win else contextlib.nullcontext()
     mode = "rw" if writable else "ro"
     with pin, contextlib.closing(sqlite3.connect(path.as_uri() + "?mode=" + mode, uri=True, timeout=5)) as db:
@@ -554,7 +573,7 @@ def source_identity(source):
     return (info.st_dev, info.st_ino) if stat.S_ISREG(info.st_mode) else None
 
 
-def stable_source(file, source, inode, checkpoint, expected, progress):
+def stable_source(file, source, inode, checkpoint, expected, progress, *, committing=False):
     after = os.fstat(file.fileno())
     identity = (inode.st_dev, inode.st_ino)
     if (source_identity(source) != identity
@@ -562,20 +581,20 @@ def stable_source(file, source, inode, checkpoint, expected, progress):
             or (after.st_size == inode.st_size and
                 (after.st_mtime_ns, after.st_ctime_ns) != (inode.st_mtime_ns, inode.st_ctime_ns))):
         raise TransferError("The transcript was replaced or rewritten while reading. The prior archive is preserved.")
-    if win or after.st_size > inode.st_size:
-        # Windows can defer the modification timestamp while another writer is open.
-        # Appends are normal in a still-open Claude tab. Verify the consumed range
-        # again so concurrent rewrites mixed with appends cannot commit old data.
-        rechecked = hash_prefix(file, checkpoint, progress, "Verifying the growing transcript")
-        if progress:
-            progress.counts["full_reads" if checkpoint == inode.st_size else "partial_reads"] += 1
-        if rechecked.hexdigest() != expected:
-            raise TransferError("The transcript changed while growing. The prior archive is preserved.")
-        final = os.fstat(file.fileno())
-        if (source_identity(source) != identity
-                or final.st_size < after.st_size or (final.st_size == after.st_size and
-                   (final.st_mtime_ns, final.st_ctime_ns) != (after.st_mtime_ns, after.st_ctime_ns))):
-            raise TransferError("The transcript changed during prefix verification. The prior archive is preserved.")
+    if not (committing or win or after.st_size > inode.st_size):
+        return
+    # File timestamps can coincide across writes or be updated after a writer
+    # closes. Verify the consumed bytes when publishing any new checkpoint.
+    rechecked = hash_prefix(file, checkpoint, progress, "Verifying the transcript snapshot")
+    if progress:
+        progress.counts["full_reads" if checkpoint == inode.st_size else "partial_reads"] += 1
+    if rechecked.hexdigest() != expected:
+        raise TransferError("The transcript changed during byte verification. The prior archive is preserved.")
+    final = os.fstat(file.fileno())
+    if (source_identity(source) != identity
+            or final.st_size < after.st_size or (final.st_size == after.st_size and
+               (final.st_mtime_ns, final.st_ctime_ns) != (after.st_mtime_ns, after.st_ctime_ns))):
+        raise TransferError("The transcript changed during prefix verification. The prior archive is preserved.")
 
 
 def confirm_prefix(old_path, new_db, progress):
@@ -691,7 +710,7 @@ def ingest(source, archive, sid, profile=None, progress=None):
                     report = parse_source(file, inode.st_size, db, sid, progress=progress, prior=prior, raw=raw)
                     if progress:
                         progress.counts["full_reads"] += 1
-                    stable_source(file, source, inode, report["checkpoint"], report["sha256"], progress)
+                    stable_source(file, source, inode, report["checkpoint"], report["sha256"], progress, committing=True)
                     report["source_identity"] = current_identity
                     save_report(db, report, progress, exists=True)
                 return report
@@ -707,10 +726,10 @@ def ingest(source, archive, sid, profile=None, progress=None):
                 report = parse_source(file, inode.st_size, db, sid, progress=progress)
                 if progress:
                     progress.counts["full_reads"] += 1
-                stable_source(file, source, inode, report["checkpoint"], report["sha256"], progress)
                 report["source_identity"] = current_identity
                 if prior:
                     confirm_prefix(archive, db, progress)
+                stable_source(file, source, inode, report["checkpoint"], report["sha256"], progress, committing=True)
                 save_report(db, report, progress, exists=False)
             started = time.perf_counter_ns()
             replace_archive(temporary, archive, identity)
@@ -968,8 +987,8 @@ def first_visible(db):
     return row[0] if row else None
 
 
-def history_rows(db, *, start, end=None, mid=None, scope="verified", reverse=False):
-    """Stream ordered rows from the existing archive, with no index changes."""
+def history_rows(db, *, start, end=None, mid=None, scope="verified", reverse=False, page=None):
+    """Stream ordered rows, or return only the sequence numbers for a bounded page."""
     where, params = ["seq >= ?"], [start]
     if end is not None:
         where.append("seq <= ?")
@@ -982,7 +1001,11 @@ def history_rows(db, *, start, end=None, mid=None, scope="verified", reverse=Fal
     if scope == "prior":
         where.append("lane = 'other'")
     order = "DESC" if reverse else "ASC"
-    return db.execute(f"SELECT * FROM records WHERE {' AND '.join(where)} ORDER BY seq {order}", params)
+    columns, bounds = "*", ""
+    if page is not None:
+        columns, bounds = "seq", " LIMIT ? OFFSET ?"
+        params.extend(page)
+    return db.execute(f"SELECT {columns} FROM records WHERE {' AND '.join(where)} ORDER BY seq {order}{bounds}", params)
 
 
 def markers(db, sequences=None):

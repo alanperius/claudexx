@@ -11,6 +11,10 @@ import sys
 import time
 
 
+class TransferError(Exception):
+    pass
+
+
 def user_id():
     if not hasattr(os, "getuid"):
         raise ValueError("This platform does not yet support codexp private ownership checks.")
@@ -93,8 +97,62 @@ def authorized_path(value, *, home_allowed=False):
     return path
 
 
+def is_wsl():
+    return sys.platform == "linux" and ("microsoft" in os.uname().release.lower() or "WSL_INTEROP" in os.environ)
+
+
+def descriptor_mount_type(info, mounts):
+    failure = "Claudexx could not verify the WSL filesystem for private data."
+    ids = [line.partition(":")[2].strip() for line in info.splitlines() if line.startswith("mnt_id:")]
+    if len(ids) != 1 or not ids[0].isascii() or not ids[0].isdigit():
+        raise TransferError(failure)
+    matches = [line.partition(" - ") for line in mounts.splitlines() if line.startswith(ids[0] + " ")]
+    if len(matches) != 1:
+        raise TransferError(failure)
+    _, separator, details = matches[0]
+    fields = details.split()
+    if not separator or len(fields) != 3:
+        raise TransferError(failure)
+    return fields[0]
+
+
+def require_guest_mount(descriptor):
+    proc = Path("/proc/self")
+    try:
+        info = (proc / "fdinfo" / str(descriptor)).read_text()
+        mounts = (proc / "mountinfo").read_text(errors="surrogateescape")
+    except OSError as exc:
+        raise TransferError("Claudexx could not verify the WSL filesystem for private data.") from exc
+    if descriptor_mount_type(info, mounts) in {"9p", "drvfs", "virtiofs"}:
+        raise TransferError("Keep private Claudexx and agent data on the WSL guest filesystem. "
+                         "The mounted data was preserved.")
+
+
+def require_wsl_guest_path(path):
+    if not is_wsl():
+        return path
+    if not path.is_absolute() or ".." in path.parts:
+        raise TransferError("Use an absolute guest path without parent traversal for private data.")
+    flags = os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC
+    descriptor = os.open(path.anchor, flags)
+    try:
+        for part in path.parts[1:]:
+            try:
+                child = os.open(part, flags, dir_fd=descriptor)
+            except FileNotFoundError:
+                break
+            os.close(descriptor)
+            descriptor = child
+            if stat.S_ISLNK(os.fstat(descriptor).st_mode):
+                raise TransferError("Use a guest path without symbolic links for private data.")
+        require_guest_mount(descriptor)
+    finally:
+        os.close(descriptor)
+    return path
+
+
 def private_state():
-    return authorized_path(os.environ.get("CODEXP_HOME") or default_state())
+    return require_wsl_guest_path(authorized_path(os.environ.get("CODEXP_HOME") or default_state()))
 
 
 def windows_profile_identity(profile):

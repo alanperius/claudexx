@@ -1,8 +1,9 @@
 # Claude Code marketplace
 
-Install Claudexx from its marketplace on `main` for the reviewed version. To test a different Git ref, select it in a disposable profile first. A branch pin affects future updates. If switching an existing catalog to a different branch, review the listed plugins before removing the old catalog and adding the new one. You need Python 3.10+, a supported Claude Code terminal, an isolated profile and Codex CLI.
+Install Claudexx from its marketplace on `main` for the reviewed version. To test a different Git ref, select it in a disposable profile first. A branch pin affects future updates. If switching an existing catalog to a different branch, review the listed plugins before removing the old catalog and adding the new one. Use a maintained Python release that meets the [Python 3.10 minimum](install.md), a supported Claude Code terminal, an isolated profile and Codex CLI.
 
-While in your isolated Claude Code profile, enter:
+On native Windows, register the [local catalog cloned over HTTPS](install.md#native-windows-powershell-installation).
+On macOS, Linux or WSL2, enter this command in your isolated Claude Code profile:
 
 ```text
 /plugin install claudexx --marketplace https://github.com/alanperius/claudexx.git#main
@@ -36,7 +37,9 @@ The package requires Claude Code 2.1.346 or newer. Check `/plugin` for the activ
 
 ## Update or roll back
 
-For a marketplace already registered at `main`, refresh the official catalog and update the plugin in the same isolated profile:
+For a marketplace registered to a local Git checkout, update the checkout to
+the reviewed version first. For either that local catalog or the official
+Git marketplace, run these commands in the same isolated Claude profile:
 
 ```sh
 claude plugin marketplace update claudexx-marketplace
@@ -47,4 +50,24 @@ Open a new tab in that profile after updating. Use `claude plugin list` to check
 
 If you tested another build with the same version label, the Claude installer can reuse its versioned cache. To evaluate the final bits side by side, use a fresh isolated profile or start a new session with `--plugin-dir` pointing to `plugins/claudexx` in the verified final checkout. The session-only option keeps the existing marketplace installation available.
 
-For a session-only rollback, open Claude Code with `--plugin-dir` pointing to a verified copy of the previous release. Claude Code uses that copy in place of the installed plugin of the same name for that session. Use the same isolated profile so the private archive and bindings stay in the same location. Retain the beta.4 lookup helper and all return files if you need to open receipt IDs archived by beta.4.
+For a session-only rollback, set `previous_zip` to a verified release ZIP
+that supports your platform. Run these commands in the same isolated profile.
+The first lists the temporary plugin as `claudexx@inline`. The second starts
+Claude Code with it for one session.
+
+```sh
+claude --plugin-dir "$previous_zip" plugin list
+claude --plugin-dir "$previous_zip"
+```
+
+Claude Code uses that copy for the session and leaves the marketplace install
+in place. If you already use a local Git checkout as your marketplace, you can
+roll back that installation by checking out the verified older release in
+that checkout and running the same `marketplace update` and `plugin update`
+commands above. Run `claude plugin list` to confirm the installed version.
+Switch the checkout back to your update branch and run both commands again
+when you want to resume updates.
+
+Use the same isolated profile for either rollback so the private archive and
+bindings stay in the same location. Retain the lookup helper and all return
+files needed for receipt IDs archived by a newer version.

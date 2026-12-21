@@ -73,7 +73,9 @@ stores.
 Preview an exact session with `codexp cleanup --session <UUID> --preview`
 or a set with `codexp cleanup --older-than 90d --preview`. Rerun the same
 filter with `--confirm <token>` in place of `--preview` to remove the listed
-orphaned archives. The token must still match the archive metadata. Cleanup
+orphaned archives. On macOS and Linux, the token must still match both the
+archive contents and metadata. Preview and confirmation read each eligible
+archive, so they may take longer for large archives. Cleanup
 preserves sessions that still have an original transcript, a binding, a
 receipt or other files. The bridge cannot prove both native sessions are closed
 for such data. It also refuses archives held by another transfer. Native

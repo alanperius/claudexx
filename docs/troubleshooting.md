@@ -28,7 +28,20 @@ If the host correlates a failure or interruption with that attempt, Claudexx can
 
 Run `/to-claude --retry` in the linked Claude tab to requeue the pending receipt. Your next ordinary prompt receives a bounded preview. Use **Full evidence** in the recovery output to look up the remaining records. If you need to inspect or confirm it explicitly, use `/to-claude --show-receipt`, then submit the displayed recovery prompt in the linked Claude conversation. On hosts that report the same prompt ID at submission and completion, the recovery prompt can confirm the preview with a fresh challenge. To verify and acknowledge it locally, use the packaged CLI with `codexp return-history <Claude UUID> <receipt UUID> --ack` in the linked profile. Acknowledge only after verifying the evidence you want to confirm. Closing Codex is only needed if a legacy standalone wrapper is holding the binding.
 
-After rollback to an older plugin, use the beta.4 helper from an archived receipt’s **Full evidence** command to read that receipt. The active receipt remains available in the older JSON format.
+After rollback to a version that cannot read archived return receipts, use
+the lookup helper named in the original **Full evidence** command. The active
+receipt remains available in the older JSON format. If the helper reports a
+malformed receipt or segment, keep its files and avoid acknowledging the
+update until you can inspect the evidence with a verified helper.
+
+## Claudexx cannot verify the linked Codex home
+
+Reopen the original Codex session with the `CODEX_HOME` used when you linked
+it. If an alias selects a different home, return to the original alias and
+try again after the turn finishes. An ephemeral session has no persistent
+history. Use a saved Codex session for a new link. Claudexx keeps the existing
+binding and its pending receipts when the reported history location does
+not match.
 
 ## The App Server lost an injection acknowledgement
 
@@ -74,6 +87,18 @@ both `wl-copy` and `wl-paste` if you want automatic copying. On X11,
 `xclip` or `xsel` can use the clipboard selection. SSH and headless
 sessions can use the command without a clipboard.
 
+## WSL asks for guest storage
+
+Run both Linux CLIs inside the same WSL distro. In that guest, check where
+`CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `CODEXP_HOME` point. Put the profiles and
+bridge state under the guest home filesystem. Paths under `/mnt/c` can still
+give both agents a project working directory. Drop any overrides for Codex or
+Claudexx that point to Windows-backed data when setting up a fresh guest
+installation. For an existing link, keep its original state and profiles for
+recovery before choosing another location.
+
+[Set up the Linux CLIs and an isolated profile](install.md#native-windows-and-wsl2).
+
 ## Windows reports a profile or permission error
 
 Start both CLIs as the same standard Windows user. Use a Claude profile and
@@ -96,12 +121,18 @@ bytes including its terminator. For a fresh setup, choose a short local
 `CODEX_HOME` path. A junction to a longer path does not shorten the canonical
 socket address.
 For a foreground setup, keep a separate terminal running
-`codex app-server --listen unix://`. After preparing a link, resume in another
-terminal with `codex --remote unix:// resume <UUID>`, using the UUID printed by
-Claudexx. The Windows Server and Windows 11 ARM64 session tests used this setup.
+`codex app-server --listen unix://` as the same standard user and with the
+same `CODEX_HOME`. Use `codex --remote unix:// resume <UUID>` only for that
+server you started. This command selects the socket explicitly and reports
+an error if it cannot connect. For the managed daemon, use the short command
+printed by Claudexx. The Windows Server and Windows 11 ARM64 session tests
+used the foreground setup.
 In the Windows Server fixture, the short `codex resume <UUID>` command loaded
 the linked thread on the foreground server after only daemon auto-start was
 disabled in the disposable config. The explicit command used the chosen
-foreground endpoint with daemon auto-start left enabled. [Windows attachment check](https://github.com/alanperius/claudexx/actions/runs/49695718995)
+foreground endpoint with daemon auto-start left enabled. An invocation-only
+feature override opened a recovery screen with Codex 0.178.0 in the hosted
+fixtures. For an App Server you started yourself, use the explicit attachment
+command above without changing daemon settings. [Earlier Windows attachment check](https://github.com/alanperius/claudexx/actions/runs/49695718995)
 
-[Codex 0.177.4 daemon documentation](https://github.com/openai/codex/blob/rust-v0.177.4/codex-rs/app-server-daemon/README.md)
+[Codex 0.178.0 daemon documentation](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/app-server-daemon/README.md)

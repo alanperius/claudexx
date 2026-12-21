@@ -103,18 +103,22 @@ class Fixture(unittest.TestCase):
 
     def test_rejects_a_fifo_replacing_the_validated_transcript(self):
         real_open = os.open
+        replaced = False
 
         def swap_before_open(name, flags, *args, **kwargs):
-            if name == self.source.name:
+            nonlocal replaced
+            if name == self.source.name and not flags & getattr(os, "O_PATH", 0):
                 self.assertTrue(flags & os.O_NONBLOCK)
                 self.source.unlink()
                 os.mkfifo(self.source, 0o600)
+                replaced = True
             return real_open(name, flags, *args, **kwargs)
 
         with (patch.object(h.os, "open", side_effect=swap_before_open),
               self.assertRaises(h.TransferError)):
             with h.source_file(self.source, self.sid, self.profile):
                 self.fail("A FIFO must not be opened as transcript evidence")
+        self.assertTrue(replaced, "The test must replace the transcript immediately before the read open")
 
     def test_cli_modes_and_rejects_duplicate_flags(self):
         self.assertEqual(c.parse_hook_args("--light --quiet"),("light",False,False,["--quiet"]))
@@ -194,6 +198,38 @@ class Fixture(unittest.TestCase):
         db,state=converted(self.sid,example)
         self.assertEqual(state["preserved"],5)
         self.assertTrue(all(db.rows[n]["lane"]=="before_compaction" for n in range(1,5)))
+
+    def test_unfiltered_history_uses_the_same_range_and_order_for_each_scope(self):
+        rows = [row(self.sid, "root", "user", "Initial fictitious task.")]
+        for number in range(1, 12):
+            rows.append(row(self.sid, f"step-{number}", "assistant", f"Fixture stage #{number}.", rows[-1]["uuid"]))
+        db, _ = converted(self.sid, rows)
+        for seq in (2, 4, 6, 8, 10):
+            db.set_lane(db.rows[seq], "other")
+        for scope in ("verified", "all", "prior"):
+            for reverse in (False, True):
+                for mid in (None, "step-5"):
+                    options = dict(start=2, end=10, scope=scope, reverse=reverse, mid=mid)
+                    unbounded = [row["seq"] for row in h.history_rows(db, **options)]
+                    for skip in (0, 1, 3, 10):
+                        with self.subTest(scope=scope, reverse=reverse, mid=mid, skip=skip):
+                            page = list(h.history_rows(db, page=(2, skip), **options))
+                            self.assertEqual(page, [{"seq": seq} for seq in unbounded[skip:skip+2]])
+
+    def test_unfiltered_history_keeps_pagination_and_neighbouring_evidence(self):
+        rows = [row(self.sid, "root", "user", "Fictitious first.")]
+        for text, mid in (("Fictitious second.", "second"), ("Fictitious third.", "third"),
+                          ("Fictitious fourth.", "fourth")):
+            rows.append(row(self.sid, mid, "assistant", text, rows[-1]["uuid"]))
+        db, _ = converted(self.sid, rows)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            c.print_history(db, query(limit=1, skip=1, around=1, reverse=True))
+        body = output.getvalue()
+        self.assertLess(body.index("Fictitious third."), body.index("Fictitious second."))
+        self.assertIn("Fictitious fourth.", body)
+        self.assertNotIn("Fictitious first.", body)
+        self.assertIn("--skip 2", body)
 
     def test_batch_search_exact_unicode_neighbours_dedup_and_pagination(self):
         rows=[row(self.sid,"root","user","Catálogo fictício.")]

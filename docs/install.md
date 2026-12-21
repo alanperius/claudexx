@@ -2,9 +2,9 @@
 
 ## Install the plugins
 
-Use Git, Python 3.10+ and both native CLIs on your `PATH`. The plugin
-requires Claude Code 2.1.346 or newer. The test versions are Claude Code
-2.1.347 with Mods enabled and Codex CLI 0.177.4. Consult the
+Put Git, a maintained Python release, and both native CLIs on your `PATH`. The bridge requires Python 3.10 or later. Python 3.10 reached end-of-life in October 2026. For a new installation, use a version that still receives updates. [Python release status](https://devguide.python.org/versions/). The plugin
+requires Claude Code 2.1.346 or newer. Current cross-platform tests use Claude Code
+2.1.347 with Mods enabled and Codex CLI 0.178.0. Consult the
 [platform matrix](platform-support.md) for the systems and workflows covered.
 
 On macOS, the default state directory is
@@ -46,27 +46,56 @@ python.exe --version
 ```
 
 In WSL2, follow the Linux steps inside the guest, using the Linux version of
-both CLIs. Keep the agent profiles and bridge archive on the guest filesystem.
-A project folder on a Windows-mounted drive passed a separate test with this
-configuration. See the [WSL2 validation](development-validation.md#030-beta6-candidate).
+both CLIs. Keep `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `CODEXP_HOME` on the
+guest filesystem, such as the distro's ext4 home. Claudexx refuses private
+profiles or state on detected Windows-backed mounts such as `/mnt/c`. You
+can keep a project on a Windows-mounted drive and use the Linux CLIs with
+private state on guest ext4. See the [WSL2 validation](development-validation.md#030-beta6-candidate).
 
 ### Install from GitHub over HTTPS
 
-Choose an existing, separate Claude Code profile or set one up for Claudexx.
-For a new profile, run this in the terminal you will use for Claude:
+Select a separate Claude Code profile before installing. Use the same profile
+in every Claude tab and when resuming a linked conversation. If an alias
+already selects your profile, use it for the Claude commands. Access to the
+public GitHub repository requires no GitHub account or SSH key. Sign in to
+each agent when you are ready to send model messages.
+
+#### Native Windows PowerShell installation
+
+Use a local catalog cloned over HTTPS for both CLIs. Direct Claude cloning
+failed in the hosted Windows tests, while both local catalogs installed the
+verified package. Use your existing isolated profile, or set a path for a
+new one in PowerShell:
+
+```powershell
+$env:CLAUDE_CONFIG_DIR = Join-Path $HOME '.claude-claudexx'
+```
+
+For a first installation, choose a new local directory for the marketplace
+checkout. Run these commands in the same terminal:
+
+```powershell
+$catalog = Join-Path $env:LOCALAPPDATA 'claudexx-market'
+git -c core.autocrlf=false clone --single-branch --branch main --depth 1 https://github.com/alanperius/claudexx.git $catalog
+claude plugin marketplace add $catalog
+claude plugin install claudexx@claudexx-marketplace
+codex plugin marketplace add $catalog
+codex plugin add claudexx@claudexx-local
+```
+
+To update this local catalog, fetch its changes with
+`git -C $catalog -c core.autocrlf=false pull --ff-only`. Then [update the
+Claude plugin](marketplace.md#update-or-roll-back) and [reinstall the Codex
+plugin from that catalog](codex-plugin.md#update-or-roll-back). The Git option
+applies to the command where you set it.
+
+#### macOS, Linux and WSL2 installation
+
+For a new Claude profile, set its path in the terminal you use to install:
 
 ```sh
 export CLAUDE_CONFIG_DIR="$HOME/.claude-claudexx"
 ```
-
-In PowerShell, select the profile in the current terminal with
-`$env:CLAUDE_CONFIG_DIR = Join-Path $HOME '.claude-claudexx'`.
-
-Open `claude` in that terminal and sign in if prompted. Repeat the export in new
-Claude terminals, including the terminal where you run a resume command. If
-you already have a shell alias that selects the profile, use it in place of
-`claude`. The bridge reads the selected session in that profile's own
-`projects` directory.
 
 ```sh
 claude plugin install claudexx --marketplace 'https://github.com/alanperius/claudexx.git#main'
@@ -74,26 +103,9 @@ codex plugin marketplace add https://github.com/alanperius/claudexx.git --ref ma
 codex plugin add claudexx@claudexx-local
 ```
 
-The public marketplaces work without a GitHub account or SSH key. The
-agents use their usual sign-in and billing for model turns. Claude may report
-four unconfigured plugin options after installation. You can leave them blank
-for the first transfer. A reviewed local checkout also works as the Codex
-marketplace source. Omit `--ref` for a local path.
-
-If Claude Code on Windows reports a Git clone failure while adding the
-marketplace over HTTPS, clone the public catalog with Git and register the
-checkout as a local marketplace. Both installed packages were verified on
-Windows Server using this Claude route and the direct Codex route above.
-
-```powershell
-$catalog = Join-Path $env:LOCALAPPDATA 'claudexx-market'
-git -c core.autocrlf=false clone --branch main --depth 1 https://github.com/alanperius/claudexx.git $catalog
-claude plugin marketplace add $catalog
-claude plugin install claudexx@claudexx-marketplace
-```
-
-To update this local catalog, fetch its changes with
-`git -C $catalog pull --ff-only` before updating the plugin.
+Claude may report four unconfigured plugin options after installation. You
+can leave them blank for the first transfer. A reviewed local checkout also
+works as the marketplace source. Omit `--ref` for a local path.
 
 ### Start the first transfer
 
@@ -102,11 +114,12 @@ To update this local catalog, fetch its changes with
 2. Open a fresh Claude tab in the selected profile, send an ordinary message
    and wait for the turn to finish. Run `/to-codex`. If the name is taken, use
    `/claudexx:to-codex` with the Claudexx Mod loaded.
-3. Resume from another terminal. For the validated native Windows setup,
-   run `codex --remote unix:// resume <UUID>` with the UUID Claudexx displays.
-   Keep the [foreground App Server](troubleshooting.md#windows-native-codex-cannot-attach-to-its-local-daemon)
-   open. On macOS, Linux and WSL2, run the displayed command. Choose **Use
-   session directory** if Codex asks. Return using [Push, Pull or resume](../README.md#quick-start).
+3. Resume from another terminal. If you started a foreground App Server on
+   Windows, run `codex --remote unix:// resume <UUID>` with the UUID Claudexx
+   displays. Keep the [foreground App Server](troubleshooting.md#windows-native-codex-cannot-attach-to-its-local-daemon)
+   open. With the managed Windows daemon, or on macOS, Linux or WSL2, run
+   the displayed command. Choose **Use session directory** if Codex asks.
+   Return using [Push, Pull or resume](../README.md#quick-start).
 
 ### Check versions, update or uninstall
 

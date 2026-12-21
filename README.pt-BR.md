@@ -12,9 +12,11 @@ Transfira o contexto selecionado nos dois sentidos entre as conversas vinculadas
 
 ## Instalação
 
-Tenha Git e Python 3.10+. Os testes usam Claude Code 2.1.347 com Mods habilitado e Codex CLI 0.177.4. Consulte a [matriz de validação por plataforma](docs/platform-support.md). O plugin do Claude requer a versão 2.1.346 ou mais recente.
+Tenha Git e uma versão do Python que ainda receba atualizações. O bridge requer Python 3.10 ou posterior. Os testes multiplataforma mais recentes usam Claude Code 2.1.347 com Mods habilitado e Codex CLI 0.178.0. Consulte a [matriz de validação por plataforma](docs/platform-support.md). O plugin do Claude requer a versão 2.1.346 ou mais recente.
 
-Use um terminal configurado para seu perfil separado do Claude Code. Para criar um perfil, execute `export CLAUDE_CONFIG_DIR="$HOME/.claude-claudexx"` e entre na sua conta quando o Claude Code solicitar. Se já usar um alias para o perfil, substitua `claude` pelo alias.
+No Windows nativo, siga a [configuração no PowerShell](docs/install.md#native-windows-and-wsl2) e a [instalação pelo catálogo local](docs/install.md#native-windows-powershell-installation).
+
+No macOS, Linux e WSL2, use um terminal configurado para seu perfil separado do Claude Code. Para criar um perfil, execute `export CLAUDE_CONFIG_DIR="$HOME/.claude-claudexx"` e entre na sua conta quando o Claude Code solicitar. Se já usar um alias para o perfil, substitua `claude` pelo alias.
 
 ```sh
 claude plugin install claudexx --marketplace 'https://github.com/alanperius/claudexx.git#main'
@@ -23,8 +25,6 @@ codex plugin add claudexx@claudexx-local
 ```
 
 Os marketplaces públicos funcionam por HTTPS sem conta no GitHub nem chave SSH. Use as contas do Claude Code e do Codex normalmente para enviar mensagens aos modelos. O Claudexx dispensa conta e assinatura próprias. [Instalação, atualização e rollback](docs/install.md)
-
-No Windows nativo, siga a [configuração no PowerShell](docs/install.md#native-windows-and-wsl2), com a [opção de catálogo local do Claude](docs/install.md#install-from-github-over-https) se o Claude Code não conseguir clonar diretamente.
 
 ## Primeira transferência
 

@@ -124,16 +124,66 @@ class StorageTest(unittest.TestCase):
             self.preview(directory)
         self.assertTrue(archive.exists())
 
-    def test_same_size_and_mtime_never_replay_confirmation(self):
+    def test_changed_bytes_with_unchanged_metadata_invalidate_confirmation(self):
+        directory, archive = self.fixture()
+        archive.write_bytes(b"fixture A")
+        info = archive.stat()
+        take_snapshot = storage.snapshot
+
+        def coarse_snapshot(current):
+            observed = take_snapshot(current)
+            if (current.st_dev, current.st_ino) == (info.st_dev, info.st_ino):
+                # Both writes can fall in the same ctime tick on Linux.
+                return observed._replace(ctime_ns=info.st_ctime_ns)
+            return observed
+
+        with patch.object(storage, "snapshot", side_effect=coarse_snapshot):
+            token = self.preview(directory).split("Confirmation token: ")[-1].strip()
+            archive.write_bytes(b"fixture B")
+            os.utime(archive, ns=(info.st_atime_ns, info.st_mtime_ns))
+            self.assertEqual(coarse_snapshot(archive.stat()), coarse_snapshot(info))
+            with self.assertRaisesRegex(history.TransferError, "archive changed"):
+                storage.cleanup(["--session", directory.name, "--confirm", token])
+        self.assertEqual(archive.read_bytes(), b"fixture B")
+
+    def test_content_change_on_move_restores_archive(self):
         directory, archive = self.fixture()
         archive.write_bytes(b"fixture A")
         token = self.preview(directory).split("Confirmation token: ")[-1].strip()
-        info = archive.stat()
-        archive.write_bytes(b"fixture B")
-        os.utime(archive, ns=(info.st_atime_ns, info.st_mtime_ns))
-        with self.assertRaises(history.TransferError):
-            storage.cleanup(["--session", directory.name, "--confirm", token])
+        original = archive.stat()
+        rename = os.rename
+
+        def move_then_write(src, dst, *, src_dir_fd, dst_dir_fd):
+            rename(src, dst, src_dir_fd=src_dir_fd, dst_dir_fd=dst_dir_fd)
+            with os.fdopen(os.open(dst, os.O_WRONLY, dir_fd=dst_dir_fd), "wb") as stream:
+                stream.write(b"fixture B")
+                stream.flush()
+                os.utime(stream.fileno(), ns=(original.st_atime_ns, original.st_mtime_ns))
+
+        with patch.object(storage.os, "rename", side_effect=move_then_write):
+            with self.assertRaisesRegex(history.TransferError, "archive contents changed"):
+                storage.cleanup(["--session", directory.name, "--confirm", token])
         self.assertEqual(archive.read_bytes(), b"fixture B")
+        self.assertEqual(list(self.root.glob(".cleanup-*")), [])
+
+    def test_source_reappearing_during_fingerprint_restores_archive(self):
+        directory, archive = self.fixture()
+        token = self.preview(directory).split("Confirmation token: ")[-1].strip()
+        transcript = self.project / f"{directory.name}.jsonl"
+        fingerprint = storage.archive_fingerprint
+
+        def reappear(descriptor, name, expected):
+            digest = fingerprint(descriptor, name, expected)
+            if name == directory.name:
+                transcript.touch()
+            return digest
+
+        with (patch.object(storage, "archive_fingerprint", side_effect=reappear),
+              patch.object(storage, "directory_stamp", side_effect=lambda info: (info.st_dev, info.st_ino))):
+            with self.assertRaisesRegex(history.TransferError, "source projects changed"):
+                storage.cleanup(["--session", directory.name, "--confirm", token])
+        self.assertTrue(archive.exists())
+        self.assertTrue(transcript.exists())
 
     def test_sources_rechecked_after_every_removal(self):
         defined = sorted([self.fixture(), self.fixture()])

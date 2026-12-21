@@ -7,11 +7,12 @@ import json
 import os
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 from uuid import uuid4
 
-from codexp_cli import codexp, history, platform_paths, storage, windows_files as win
+from codexp_cli import bridge, codexp, history, platform_paths, storage, windows_files as win
 
 
 class NativeWindowsArchive(unittest.TestCase):
@@ -64,6 +65,62 @@ class NativeWindowsArchive(unittest.TestCase):
         self.assertEqual(self.read_rows(), ["fictional marker one", "fictional marker two"])
         self.assertFalse(list(self.directory.glob(".archive-*")))
 
+    def test_return_chain_pins_the_ntfs_root_until_verification_finishes(self):
+        thread = str(uuid4())
+        state = {"uuid": self.session, "thread_id": thread}
+        binding = self.directory / "binding.json"
+        evidence = [{"kind": "userMessage", "text": "fictional recorded marker"}]
+        older = bridge.prepare(self.directory, state, binding, evidence, (None, []), [], push=True)
+        evidence = evidence + [{"kind": "userMessage", "text": "second fictional marker"}]
+        current = bridge.prepare(self.directory, state, binding, evidence, (None, []), [], push=True)
+        rename_destination = self.directory.with_name("Temporary rename target")
+        read = bridge.read_windows_delta
+        seen = []
+
+        def observe(directory, receipt, *, parent):
+            seen.append((receipt, parent))
+            with self.assertRaises(PermissionError):
+                directory.rename(rename_destination)
+            return read(directory, receipt, parent=parent)
+
+        with patch.object(bridge, "read_windows_delta", side_effect=observe):
+            self.assertEqual(bridge.archived_packet(self.directory, self.session, current["receipt"]), current)
+        self.assertEqual([receipt for receipt, _ in seen], [current["receipt"], older["receipt"]])
+        self.assertEqual(seen[0][1], seen[1][1])
+        self.directory.rename(rename_destination)
+        rename_destination.rename(self.directory)
+
+    def test_malformed_ntfs_delta_keeps_the_materialized_receipt(self):
+        state = {"uuid": self.session, "thread_id": str(uuid4())}
+        binding = self.directory / "binding.json"
+        evidence = [{"kind": "userMessage", "text": "fictional recorded marker"}]
+        packet = bridge.prepare(self.directory, state, binding, evidence, (None, []), [], push=True)
+        receipt = packet["receipt"]
+        segment = bridge.delta_path(self.directory, receipt)
+        history.atomic_json(segment, [])
+        saved = binding.read_bytes()
+        with self.assertRaisesRegex(history.TransferError, "archived return segment is malformed"):
+            bridge.archived_packet(self.directory, self.session, receipt)
+        self.assertEqual(binding.read_bytes(), saved)
+        self.assertEqual(segment.read_bytes().strip(), b"[]")
+        self.assertEqual(bridge.packet(self.directory, self.session, receipt), packet)
+
+    def test_return_delta_refuses_an_ntfs_hardlink_and_preserves_receipt(self):
+        thread = str(uuid4())
+        state = {"uuid": self.session, "thread_id": thread}
+        binding = self.directory / "binding.json"
+        evidence = [{"kind": "userMessage", "text": "fictional recorded marker"}]
+        receipt = bridge.prepare(self.directory, state, binding, evidence, (None, []), [], push=True)
+        segment = bridge.delta_path(self.directory, receipt["receipt"])
+        self.assertEqual(bridge.archived_packet(self.directory, self.session, receipt["receipt"]), receipt)
+        alias = self.directory / "linked segment.json"
+        os.link(segment, alias)
+        with self.assertRaises(ValueError):
+            bridge.archived_packet(self.directory, self.session, receipt["receipt"])
+        self.assertEqual(bridge.packet(self.directory, self.session, receipt["receipt"]), receipt)
+        alias.unlink()
+        self.assertEqual(bridge.archived_packet(self.directory, self.session, receipt["receipt"]), receipt)
+
     def test_incremental_sqlite_journal_has_private_ownership_before_commit(self):
         parent = self.append("fictional earlier decision")
         with history.locked(self.directory):
@@ -100,6 +157,28 @@ class NativeWindowsArchive(unittest.TestCase):
         self.assertEqual(self.archive.read_bytes(), before)
         self.assertTrue(journal.samefile(other))
         self.assertEqual(other.read_bytes(), b"")
+
+    def test_unfiltered_history_page_preserves_the_archive_and_read_order(self):
+        parent = None
+        for number in range(1, 7):
+            parent = self.append(f"fictional history record {number}", parent=parent)
+        with history.locked(self.directory):
+            history.ingest(self.source, self.archive, self.session, self.profile)
+        before = self.archive.read_bytes()
+        settings = SimpleNamespace(text=[], words=[], file=None, all_branches=False, prior_context=False,
+                                   reverse=True, rank=False, start=2, to=5, id=None, limit=1, skip=1,
+                                   budget=2000, any_term=False, offset=None, around=0)
+        with storage.archive_reader(self.directory), history.read_archive(self.archive) as database:
+            page = list(history.history_rows(database, start=2, end=5, reverse=True, page=(2, 1)))
+            self.assertEqual([tuple(row) for row in page], [(4,), (3,)])
+            output = io.StringIO()
+            with redirect_stdout(output):
+                self.assertEqual(codexp.print_history(database, settings), 0)
+        self.assertIn("fictional history record 4", output.getvalue())
+        self.assertNotIn("fictional history record 5", output.getvalue())
+        self.assertNotIn("fictional history record 3", output.getvalue())
+        self.assertIn("--skip 2", output.getvalue())
+        self.assertEqual(self.archive.read_bytes(), before)
 
     def test_distinct_ntfs_profiles_with_the_same_uuid_keep_separate_archives(self):
         state = history.private_dir(self.profile.parent / "State")

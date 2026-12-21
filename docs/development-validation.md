@@ -2,6 +2,23 @@
 
 ## 0.3.0-beta.6 candidate
 
+### Windows x64 catalog update and rollback
+
+In a Windows 11 x64 service terminal under a disposable standard-user account,
+Codex CLI 0.178.0 and Claude Code 2.1.347 installed from pinned local catalog
+snapshots. The same catalog and profiles moved from beta.5 to beta.6 and back.
+Each CLI reported the expected active version and matched all 28, 32, or 28
+package files. The fixture changed the catalog contents in place and used zero
+model prompts.
+
+Claude refreshed the marketplace and updated the installed plugin in both
+directions. The retired package members stayed intact alongside one
+`.orphaned_at` marker. Codex reinstalled the plugin from the same catalog in
+both directions. `codex plugin marketplace upgrade` returned a nonzero exit
+code for the local catalog. Both profiles retained their synthetic settings
+and bridge sentinels. The interactive desktop and managed-daemon workflow requires its
+own validation.
+
 On Windows Server 2025 x64, official Claude Code 2.1.347 and Codex CLI 0.177.4
 completed ten bidirectional cycles with loopback providers, using a fresh
 standard-user profile and a foreground Codex App Server. The test verified
@@ -18,14 +35,35 @@ completed ten paired cycles with loopback providers and explicit foreground
 App Server attachment. The fixture also checked closed-session recovery,
 clipboard, and reinstall. [Windows ARM64 result](https://github.com/alanperius/claudexx/actions/runs/49694643531)
 
-A separate clean Windows marketplace fixture installed Codex directly from
-the public Git repository over HTTPS. The Claude native client did not clone
-the remote catalog in that fixture. Registering a local catalog cloned with
-Git over anonymous HTTPS succeeded. Both caches matched the tested package
-byte for byte. A follow-up removed and reinstalled both plugins after closing
-the fixture sessions. The package digest, link and private SQLite archive
-remained identical. These checks used a development snapshot of the plugin
-runtime. [Windows reinstall result](https://github.com/alanperius/claudexx/actions/runs/49687821980)
+On hosted Windows Server 2025 x64 and Windows 11 ARM64 with Git configured
+to convert line endings, the direct Codex HTTPS install started from the
+public default branch before switching to the candidate ref. Twelve
+installed files differed only in line endings. The direct Claude catalog
+clone failed. Cloning the candidate ref first over anonymous HTTPS and
+registering the verified local checkout installed all 32 exact package
+files in both CLIs. A separate local Git fixture with LF rules on the
+default branch verified the direct Codex path under the same CRLF settings.
+It also verified Claude through a local catalog. These results cover the
+candidate ref and the normalized test fixture. The public default-branch
+install still requires verification after the normalization change lands.
+[Windows marketplace results](https://github.com/alanperius/claudexx/actions/runs/49734498799)
+
+The later exact package with malformed receipt handling repeated this
+contrast on Windows Server 2025 x64 and Windows 11 ARM64. The hosted
+fixtures ran the official CLIs in separate disposable standard-user
+profiles. The one-command Claude install failed to clone with both the
+forced-CRLF and command-scoped LF Git settings. With scoped LF settings,
+Codex direct HTTPS produced the exact cache. Registering the local checkout
+cloned over anonymous HTTPS produced all 32 matching files in both CLIs.
+The normalized-default loopback Git fixture also passed. Direct installation
+from the real public default branch still needs a post-merge check after LF
+normalization. No fixture submitted a model prompt.
+[Exact Windows marketplace results](https://github.com/alanperius/claudexx/actions/runs/49745098691)
+
+A separate reinstall fixture removed and reinstalled both plugins after
+closing the fixture sessions. The package digest, link and private SQLite
+archive stayed identical.
+[Windows reinstall result](https://github.com/alanperius/claudexx/actions/runs/49687821980)
 
 A separate Windows Server 2025 x64 test interrupted a subprocess during an
 incremental SQLite update to a synthetic 1 GB transcript. The private
@@ -46,6 +84,165 @@ The separate permissions probe confirmed that the Linux mode could be `0700`
 while the Windows access control list stayed unchanged. Keep private state on
 the guest filesystem.
 [Windows-mounted project result](https://github.com/alanperius/claudexx/actions/runs/49698344774)
+
+The integrated stabilization candidate at `13405c5` repeated both WSL2
+workspace cases. It rebuilt the exact ZIP and verified the expected Git file
+modes. An isolated Codex 0.178.0 managed daemon started on guest ext4, accepted
+a local Claudexx connection and stopped without an agent prompt. The storage
+tests rejected eight Windows-backed private operations, including lock and
+receipt writes. The two paired hosts ran inside the guest with simulated
+providers. [Integrated WSL2 result](https://github.com/alanperius/claudexx/actions/runs/49721492731)
+
+
+At candidate `74af40b`, ordinary `codex resume` reached the managed
+Codex App Server in ten paired cycles each on hosted macOS 26 Apple
+Silicon, standalone Linux x64, and Ubuntu 24.04 x64 inside WSL2. Each
+suite included an embedded-server control. The loopback provider verified
+a different process marker for that control and the managed process
+marker for every paired request. The WSL2 suite also rebuilt the exact
+ZIP and passed two more paired cycles with a Windows-mounted worktree
+and private state on guest ext4.
+[Managed macOS result](https://github.com/alanperius/claudexx/actions/runs/49725965805) ·
+[Native Linux result](https://github.com/alanperius/claudexx/actions/runs/49725395133) ·
+[Managed WSL2 result](https://github.com/alanperius/claudexx/actions/runs/49725629454)
+
+The stabilized Ubuntu candidate ran the official Codex 0.178.0 and Claude
+Code 2.1.347 binaries in Ubuntu 22.04 x64, Ubuntu 24.04 x64 and Ubuntu 24.04
+ARM64 containers on matching hosted CPU architectures. Each container ran 134 Python tests,
+skipped two macOS-only clipboard tests, rebuilt the same ZIP, and finished
+ten paired Push/Pull cycles through ordinary managed resume. Simulated
+providers accessible on loopback distinguished the managed process from an
+embedded control. The storage suite verified that rewriting archive bytes
+without changing metadata invalidates a cleanup confirmation, and that
+source reappearance during verification preserves the archive.
+[Ubuntu 22.04 x64 and 24.04 ARM64 results](https://github.com/alanperius/claudexx/actions/runs/49729138801) ·
+[Ubuntu 24.04 x64 result](https://github.com/alanperius/claudexx/actions/runs/49730345669)
+
+The same integrated runtime rebuilt an identical package on hosted Windows
+Server 2025 x64 and Windows 11 ARM64. Each runner passed 33 transport and
+NTFS fixtures plus ten bidirectional cycles with the native CLIs, local
+providers and a foreground App Server. Each fixture also passed closed-tab
+resume, explicit retry, acknowledgement and reinstall. The foreground test
+does not validate managed startup or the Windows 11 x64 desktop.
+[Native Windows retest](https://github.com/alanperius/claudexx/actions/runs/49729987376)
+
+A separate Codex 0.178.0 routing probe on those two hosted Windows images
+used an owned foreground server. The explicit local command loaded the
+expected UUID, and an absent socket produced an error. Ordinary resume
+changed the fixture's `tui` configuration and did not verify attachment to
+that server. An invocation-only feature override opened a recovery screen.
+The diagnostic failed its overall settings-preservation assertion. The
+explicit route left the settings unchanged in that fixture. Neither run sent
+terminal input or made a request to the loopback providers.
+[Windows routing probe](https://github.com/alanperius/claudexx/actions/runs/49736985442)
+
+The real Ubuntu 24.04 WSL2 guest rebuilt the same package and used ordinary
+`codex resume` through the managed App Server in ten loopback cycles on
+guest ext4. Two more cycles used a Windows-backed linked worktree with
+private state on ext4. The guest regression suite also passed the beta.4
+rollback and reinstall with native Codex and simulated Claude hooks.
+[WSL2 retest](https://github.com/alanperius/claudexx/actions/runs/49729987639)
+
+After the archive isolation changes, hosted macOS 26 Apple Silicon and
+macOS 15 Intel each passed 139 Python tests and rebuilt the same package.
+Each architecture passed ten Push/Pull cycles over the managed Codex App
+Server with both official CLIs and simulated providers. Each also passed
+the beta.4 rollback and reinstall fixture with native Codex and simulated
+Claude hooks, preserving the linked thread and private archive.
+[Native macOS retest](https://github.com/alanperius/claudexx/actions/runs/49733221667)
+
+The candidate containing the malformed receipt handling rebuilt the same
+32-file ZIP on hosted Windows Server 2025 x64, Windows 11 ARM64, macOS 26
+Apple Silicon, macOS 15 Intel, Ubuntu 22.04 x64 and Ubuntu 24.04 ARM64.
+Each ran ten paired cycles with the official CLIs and simulated providers.
+Windows used the foreground App Server and verified closed-tab resume, retry
+and reinstall. macOS and Ubuntu used ordinary resume through managed Codex.
+[Windows](https://github.com/alanperius/claudexx/actions/runs/49740300903) ·
+[macOS](https://github.com/alanperius/claudexx/actions/runs/49740304350) ·
+[Ubuntu](https://github.com/alanperius/claudexx/actions/runs/49740512706)
+
+Two hosted WSL2 runs on the same package passed ten managed guest ext4 cycles
+and two with a Windows-mounted linked worktree. The ext4 runs verified one
+copy of each fresh marker in the expected loopback model request and a visible
+response. The second run used the default hook launcher and collected the
+additional diagnostic counts after the prompt. Earlier, another run recorded
+a matching pending receipt but did not find the expected marker in the
+request's tagged evidence on the fifth PUSH. The checkpoint stayed pending;
+the later passes leave that earlier omission unexplained. These tests use
+simulated providers. The native Windows 11 Desktop x64 fixture still requires
+an execution on that platform.
+[WSL2 failure](https://github.com/alanperius/claudexx/actions/runs/49741888380) ·
+[WSL2 first pass](https://github.com/alanperius/claudexx/actions/runs/49743418234) ·
+[WSL2 default-launcher control](https://github.com/alanperius/claudexx/actions/runs/49744087288)
+
+A resize-only control on the native WSL2 terminal showed that the old screen
+checks accepted redisplayed output from the previous transfer. The receipt,
+clipboard, and loopback request counts stayed unchanged. The updated fixture
+requires a fresh receipt for the linked thread and verifies both selectors
+before it submits the ordinary message to Claude. One run with that guard
+timed out before it submitted the message. The cause of the earlier failure
+remains open.
+
+The full retest checked the selected command in the live Codex composer on
+ext4 as well. Ten managed guest ext4 cycles and two cycles with a mounted
+linked worktree passed with the same package and simulated providers. Each
+round verified fresh receipt state, one copy of the marker in the provider
+request's transfer evidence, and no reinjection in the follow-up. Beta.4 rollback passed, eight private
+Windows-backed operations were refused, and the Windows fixture DACL stayed
+unchanged.
+[Resize control](https://github.com/alanperius/claudexx/actions/runs/50697904436) ·
+[Receipt timeout](https://github.com/alanperius/claudexx/actions/runs/50700050377) ·
+[Full retest](https://github.com/alanperius/claudexx/actions/runs/50700695205)
+
+On physical Apple Silicon, the published beta.4 launcher and the candidate
+launcher alternated on the same linked return history with synthetic hook
+input. A late acknowledgement of the old receipt advanced its checkpoint and
+kept the newer suffix pending. The suffix attached once on a normal prompt.
+Both launchers rendered the same retired receipt from its saved segments, and
+a different profile could not acknowledge it. When a receipt or segment was
+malformed, the candidate lookup returned a short error and preserved the
+binding and files.
+
+### Archive compatibility and scale
+
+On physical Apple Silicon, the published beta.4 runtime and the stabilized
+beta.6 candidate alternated access to one disposable SQLite archive. Beta.4
+created it, beta.6 verified the unchanged prefix and appended a second batch,
+then beta.4 read the archive without a transcript and appended a third batch.
+Beta.6 reopened it again. The unchanged reopens parsed zero bytes. After the
+last append, the archive held 1,155 distinct records. The ordered records,
+links and source checkpoint matched a clean beta.6 rebuild from the same
+transcript. This fixture uses synthetic transcripts and tests the SQLite
+archive separately from marketplace lifecycle and the return receipt format.
+
+An interleaved comparison on Apple Silicon used three fresh archives per
+runtime and size, from 1 MB to 1 GB. In every trial, the published beta.4
+and the candidate produced identical record counts, archive sizes, selected
+excerpts and ranked search output. Unchanged reopens parsed zero bytes.
+
+| Synthetic input | Beta.4 append median [min, max] | Candidate append median [min, max] |
+| ---: | ---: | ---: |
+| 1 MB | 69.3 [69.0, 73.9] ms | 73.4 [72.9, 76.9] ms |
+| 10 MB | 77.3 [76.1, 78.5] ms | 79.7 [76.3, 84.0] ms |
+| 100 MB | 106.8 [106.2, 173.8] ms | 143.1 [141.5, 147.8] ms |
+| 500 MB | 255.4 [243.4, 256.7] ms | 421.8 [419.3, 486.5] ms |
+| 1 GB | 426.2 [409.1, 486.4] ms | 861.7 [766.1, 1290.6] ms |
+
+At 1 GB, both versions parsed the same 4,041,396 new bytes. The candidate
+also rechecks the consumed source bytes before committing. A mismatch
+at that check preserves the prior archive. Peak process
+RSS medians were 230 MB and 232 MB, and both initial archives occupied
+982,122,496 bytes. The timings measure local archive work on this host.
+
+An earlier beta.6 build handled 5,000 consecutive simulated PUSH commands
+in an offline Linux ARM64 container. The run without acknowledgements
+retained all 5,000 ordered pending records, occupied 5.02 MB on disk and
+used 40.25 MiB peak process RSS. The median of the final ten preparations
+was 192 ms, compared with 12 ms when each update was explicitly confirmed.
+The growing pending prefix is still verified before preparing new context.
+Explicit retry recovered all pending records locally and prepared a bounded
+7,936-byte preview. Preparation latency here excludes native transport and
+model inference.
 
 ## 0.3.0-beta.4
 
