@@ -51,7 +51,7 @@ NATIVE_STAGES = {"process_spawn", "process_identity", "pid_write", "pid_publish"
 NATIVE_CODES = {1: "eperm", 2: "enoent", 13: "eacces", 22: "einval", 48: "eaddrinuse",
                 61: "econnrefused", 63: "enametoolong"}
 NATIVE_RESULT_FIELDS = {"timestampMs", "processPid", "stage", "outcome", "elapsedMs", "failure"}
-RELEASE = "0.178.0-aarch64-apple-darwin"
+RELEASE = "0.179.0-aarch64-apple-darwin"
 
 
 class MarkedProvider(pair.FixtureProvider):
@@ -275,7 +275,7 @@ def report_start_failure(home, stderr, start_pid):
     chain, cause, context = cli_cause_chain(data)
     native = native_start_stages(data, start_pid)
     package_root = home / "packages" / "app-server-daemon"
-    install_message = b"Installing daemon from CLI version 0.178.0 into " + os.fsencode(package_root) + b"..."
+    install_message = b"Installing daemon from CLI version 0.179.0 into " + os.fsencode(package_root) + b"..."
     entries = data.splitlines().count(install_message) if len(data) <= STDERR_LIMIT and data.endswith(b"\n") else -1
     install = {0: "not-observed", 1: "observed"}.get(entries, "inconclusive")
     release, selection, operation = "not-checked", "not-checked", "not-checked"
@@ -354,7 +354,7 @@ def managed_server(binary, workspace, env, home):
         require(boot["status"] == "started", "daemon-start-status")
         print("Managed resume checkpoint: daemon-started", flush=True)
         version = command(binary, "version", workspace, env)
-        require(version["status"] == "running" and version["appServerVersion"] == "0.178.0",
+        require(version["status"] == "running" and version["appServerVersion"] == "0.179.0",
                 "daemon-version")
         endpoint = transport.daemon_socket(home)
         reported = Path(version["socketPath"]).resolve(strict=True)

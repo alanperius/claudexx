@@ -32,7 +32,7 @@ jobs:
           FIXTURE_ARCH: arm64
           FIXTURE_RUNNER_ARCH: ARM64
           CODEX_ARCH: aarch64
-          CODEX_SHA: a039520624ee9051173c11d88c46a3623d8820e17315176586573b2d3b651f8a
+          CODEX_SHA: f5ddaf7d46079c0129c96a7f338aaa45720dc01ff0c27354c211e7beeecc9333
           CLAUDE_ARCH: arm64
           CLAUDE_SHA: 5dc9dac5dede526b8c9fc7b8cceebc3c8b731f0bf705ba59b569897412894e57
         run: |
@@ -79,7 +79,7 @@ jobs:
             printf '%s  %s\n' "$digest" "$destination" | shasum -a 256 -c
           }
           fetch_verified \
-            "https://github.com/openai/codex/releases/download/rust-v0.178.0/codex-package-${CODEX_ARCH}-apple-darwin.tar.gz" \
+            "https://github.com/openai/codex/releases/download/rust-v0.179.0/codex-package-${CODEX_ARCH}-apple-darwin.tar.gz" \
             "$CODEX_SHA" "$lab/codex.tar.gz"
           tar -xzf "$lab/codex.tar.gz" -C "$lab/native"
           fetch_verified "https://downloads.claude.ai/claude-code-releases/2.1.347/darwin-${CLAUDE_ARCH}/claude" \
@@ -144,7 +144,7 @@ jobs:
           print("ARM64 sandbox passed executable and external connection denials with working loopback.")
           PREFLIGHT
           cd "$lab/product"
-          test "$(isolated "$lab/native/bin/codex" --version)" = "codex-cli 0.178.0"
+          test "$(isolated "$lab/native/bin/codex" --version)" = "codex-cli 0.179.0"
           test "$(isolated "$lab/claude/claude" --version)" = "2.1.347 (Claude Code)"
           if fixture tests/run_regression.py > "$lab/regression.log" 2>&1; then
             grep -E '^Ran [0-9]+ tests in ' "$lab/regression.log"
