@@ -33,6 +33,7 @@ jobs:
           . /etc/os-release
           test "$ID/$VERSION_ID" = ubuntu/22.04
           printf '%s\n' 'Verified native GitHub Ubuntu 22.04 ARM64 host.'
+          printf 'Verified benchmark kernel %s.\n' "$(uname -r)"
 
           umask 077
           fixture=$(mktemp -d "$RUNNER_TEMP/claudexx-arm64-selection.XXXXXXXX")
@@ -113,6 +114,7 @@ jobs:
           18fe885ddfec28c526f084ab3a4bbbac7cdfd0f1c88b6e983dd0410bb0a95a59  /scratch/baseline.zip
           c7122d1d4d62362385846e55fa2938d058fd364aec9ace6243e8c45bb67294b7  /scratch/candidate.zip
           ZIP_PINS
+          python3 -IB /diag/benchmark.py --memory-control
           for stage in smoke large; do
             if ! python3 -IB /diag/benchmark.py --stage "$stage" > "/scratch/$stage.jsonl"; then
               cat "/scratch/$stage.jsonl"

@@ -10,7 +10,7 @@ import statistics
 CASES = (('initial', 100_000), ('incremental', 8_000))
 CORPORA = ('repeat', 'mixed', 'unique')
 VARIANTS = ('baseline', 'candidate')
-TIMINGS = ('elapsed_ns', 'peak_rss_bytes')
+MEASUREMENTS = ('elapsed_ns', 'vmhwm_before_bytes', 'vmhwm_after_bytes', 'ru_maxrss_bytes')
 
 
 def verify(path, stage):
@@ -42,11 +42,11 @@ def verify(path, stage):
             for variant in VARIANTS:
                 sample = record['samples'][variant]
                 assert len(sample) == pairs
-                assert all({key: value for key, value in item.items() if key not in TIMINGS} == semantics for item in sample)
-                for field in TIMINGS:
+                assert all({key: value for key, value in item.items() if key not in MEASUREMENTS} == semantics for item in sample)
+                for field in MEASUREMENTS:
                     values = [item[field] for item in sample]
                     assert all(type(value) is int and value > 0 for value in values)
-                    if field == 'peak_rss_bytes':
+                    if field != 'elapsed_ns':
                         assert all(value % 1024 == 0 for value in values)
                     assert record['summary'][variant][field] == {
                         'median': statistics.median(values), 'min': min(values), 'max': max(values),
@@ -62,9 +62,9 @@ def main():
     args = parser.parse_args()
     for record in verify(args.capture, args.stage):
         start, end = [record['summary'][variant]['elapsed_ns']['median'] for variant in VARIANTS]
-        worker_peak = [record['summary'][variant]['peak_rss_bytes']['median'] for variant in VARIANTS]
+        worker_peak = [record['summary'][variant]['vmhwm_after_bytes']['median'] for variant in VARIANTS]
         print(f"{record['corpus']:>6} {record['case']:>11} {start/1e6:9.3f} → {end/1e6:9.3f} ms  "
-              f"{(end/start-1)*100:6.1f}%  Δ peak {(worker_peak[1]-worker_peak[0])/1024**2:+.2f} MiB")
+              f"{(end/start-1)*100:6.1f}%  Δ VmHWM {(worker_peak[1]-worker_peak[0])/1024**2:+.2f} MiB")
 
 
 if __name__ == '__main__':

@@ -22,6 +22,7 @@ SCRATCH = Path('/scratch')
 FREE_FLOOR = 6 * 1024**3
 FILE_LIMIT = 2 * 1024**3
 SIDECARS = ('-journal', '-wal', '-shm')
+MEASUREMENTS = ('elapsed_ns', 'vmhwm_before_bytes', 'vmhwm_after_bytes', 'ru_maxrss_bytes')
 VARIANTS = ('baseline', 'candidate')
 CORPORA = ('repeat', 'mixed', 'unique')
 
@@ -66,19 +67,62 @@ class Metrics:
         pass
 
 
+def parse_vmhwm(status):
+    readings = [line.partition(':')[2].split() for line in status.splitlines() if line.startswith('VmHWM:')]
+    assert len(readings) == 1 and len(readings[0]) == 2, 'Expected one VmHWM field'
+    count, unit = readings[0]
+    assert unit == 'kB' and count.isascii() and count.isdecimal() and int(count) > 0
+    return int(count) * 1024
+
+
+def memory_snapshot():
+    return {'vmhwm_bytes': parse_vmhwm(Path('/proc/self/status').read_text()),
+            'ru_maxrss_bytes': resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024}
+
+
+def run_worker(arguments):
+    command = [sys.executable, '-IB', __file__, *arguments]
+    result = subprocess.run(command, cwd=ROOT, stdin=subprocess.DEVNULL, capture_output=True,
+                            timeout=60, check=True, close_fds=True)
+    assert not result.stderr and 0 < len(result.stdout) < 8192
+    return json.loads(result.stdout)
+
+
+def memory_control():
+    verify_network()
+    low, high = 'ordinary', 'touched'
+    padding = 48 * 1024**2
+    results = {}
+    for label, size in ((low, 0), (high, padding)):
+        pages = bytearray(size)
+        for index in range(0, size, resource.getpagesize()):
+            pages[index] = 1
+        results[label] = {'parent': memory_snapshot(), 'child': run_worker(['--memory-control-child'])}
+        del pages
+    variation = {role: {field: results[high][role][field] - results[low][role][field]
+                        for field in ('vmhwm_bytes', 'ru_maxrss_bytes')} for role in ('parent', 'child')}
+    distinguished = (variation['parent']['vmhwm_bytes'] >= padding // 2
+                     and variation['child']['ru_maxrss_bytes'] >= padding // 2
+                     and abs(variation['child']['vmhwm_bytes']) <= padding // 4)
+    return {'memory_control': 'prior-peak-observed' if distinguished else 'inconclusive',
+            'padding_bytes': padding, 'samples': results}
+
+
 def worker(variant, archive, budget, after):
     history, selection = load_runtime(variant)
     metrics = Metrics()
     with history.read_archive(archive) as connection:
         observed = CountedQueries(connection)
+        memory_before = memory_snapshot()
         start = time.perf_counter_ns()
         selected = selection.choose(observed, budget, set(), after=after, fingerprints=(),
                                     render=history.format_row, body_text=history.row_text,
                                     metrics=metrics)
         elapsed_ns = time.perf_counter_ns() - start
-        peak_rss_bytes = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024
+        memory_after = memory_snapshot()
     body, ids, charged = selected
-    return {'elapsed_ns': elapsed_ns, 'peak_rss_bytes': peak_rss_bytes,
+    return {'elapsed_ns': elapsed_ns, 'vmhwm_before_bytes': memory_before['vmhwm_bytes'],
+            'vmhwm_after_bytes': memory_after['vmhwm_bytes'], 'ru_maxrss_bytes': memory_after['ru_maxrss_bytes'],
             'output_digest': digest(selected), 'ordered_ids_digest': digest(ids),
             'rows_selected': len(ids), 'body_bytes': len(body.encode()), 'charged_bytes': charged,
             'body_selects': observed.body_selects, 'metrics': metrics.counts}
@@ -130,14 +174,9 @@ def run_pair(history, byte_target, corpus, pairs):
                 order = VARIANTS if pair % 2 == 0 else VARIANTS[::-1]
                 orders.append(order)
                 for variant in order:
-                    command = [sys.executable, '-IB', __file__, '--worker', variant,
-                               str(archive), str(budget), str(after)]
-                    completed = subprocess.run(command, cwd=ROOT, stdin=subprocess.DEVNULL, capture_output=True,
-                                               timeout=60, check=True, close_fds=True)
-                    assert not completed.stderr and len(completed.stdout) < 8192
-                    samples[variant].append(json.loads(completed.stdout))
+                    samples[variant].append(run_worker(['--worker', variant, str(archive), str(budget), str(after)]))
             def semantics(sample):
-                return {key: value for key, value in sample.items() if key not in {'elapsed_ns', 'peak_rss_bytes'}}
+                return {key: value for key, value in sample.items() if key not in MEASUREMENTS}
             expected = semantics(samples[VARIANTS[0]][0])
             assert all(semantics(row) == expected for batch in samples.values() for row in batch), (corpus, case)
             assert expected['rows_selected'] > 0 and expected['charged_bytes'] <= budget, (corpus, case)
@@ -145,7 +184,7 @@ def run_pair(history, byte_target, corpus, pairs):
                               'source_bytes': source_bytes, 'archive_bytes': before[2], 'archive_rows': rows,
                               'archive_digest': archive_digest, 'budget': budget, 'after': after, 'orders': orders,
                               'semantic_parity': True, 'semantics': expected, 'samples': samples,
-                              'summary': {variant: {field: stats(batch, field) for field in ('elapsed_ns', 'peak_rss_bytes')}
+                              'summary': {variant: {field: stats(batch, field) for field in MEASUREMENTS}
                                           for variant, batch in samples.items()}})
         assert archive_facts(archive) == before
         assert file_digest(archive) == archive_digest
@@ -197,7 +236,15 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--worker', nargs=4)
     mode.add_argument('--stage', choices=('smoke', 'large'))
+    mode.add_argument('--memory-control', action='store_true')
+    mode.add_argument('--memory-control-child', action='store_true')
     args = parser.parse_args()
+    if args.memory_control:
+        print(json.dumps(memory_control(), sort_keys=True))
+        return
+    if args.memory_control_child:
+        print(json.dumps(memory_snapshot(), sort_keys=True))
+        return
     if args.worker:
         variant, archive, budget, after = args.worker
         assert variant in VARIANTS
