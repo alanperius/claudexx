@@ -1,0 +1,93 @@
+name: Beta.6 Linux receipt contention diagnostic
+on:
+  push:
+    branches: [ci/beta6-linux-receipt-contention]
+    paths:
+      - .github/workflows/beta6-linux-receipt-contention.yml
+      - .github/diagnostics/beta6-receipt-contention.py
+permissions:
+  contents: read
+concurrency:
+  group: beta6-linux-receipt-contention
+  cancel-in-progress: false
+
+jobs:
+  receipt-contention:
+    if: github.repository == 'alanperius/claudexx' && github.ref == 'refs/heads/ci/beta6-linux-receipt-contention'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out the diagnostic harness
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Check out the pinned package source
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: c017254944a291038dabe6a31940f90c6dbba9a2
+          path: candidate-src
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: '3.12.13'
+      - name: Rebuild the pinned package and test receipt contention
+        shell: bash
+        env:
+          FIXTURE_RUNNER_KIND: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$FIXTURE_RUNNER_KIND" = github-hosted
+          test "$(uname -m)" = x86_64
+          test "$(git -C candidate-src rev-parse HEAD)" = c017254944a291038dabe6a31940f90c6dbba9a2
+          test "$(git -C candidate-src rev-parse 'HEAD^{tree}')" = 371605b83a3d42de29cf408e55791598e196256c
+          test -z "$(git -C candidate-src status --porcelain --untracked-files=all)"
+          fixture_parent="$(realpath -e -- "$RUNNER_TEMP")"
+          fixture="$(mktemp -d "$fixture_parent/cx-contention.XXXXXXXX")"
+          cleanup() {
+            if [[ "$fixture" == "$fixture_parent"/cx-contention.* && -d "$fixture" && ! -L "$fixture" ]]; then
+              rm -rf -- "$fixture"
+            fi
+          }
+          trap cleanup EXIT
+          mkdir -m 700 -- "$fixture/home" "$fixture/temp"
+          cp -- .github/diagnostics/beta6-receipt-contention.py "$fixture/receipt_contention.py"
+          fixture_python="$(realpath -e -- "$(command -v python)")"
+          test "$(stat -c '%u' "$fixture")" = "$(id -u)"
+          test "$(id -u)" -ne 0
+          cd candidate-src
+          env -i HOME="$fixture/home" TMPDIR="$fixture/temp" PATH=/usr/bin:/bin \
+            PYTHONPATH=plugins/claudexx:. "$fixture_python" -B tools/build_plugin.py "$fixture/package.zip" >"$fixture/build.log"
+          cd "$fixture"
+          printf '%s  %s\n' 18fe885ddfec28c526f084ab3a4bbbac7cdfd0f1c88b6e983dd0410bb0a95a59 package.zip | sha256sum -c -
+          fixture_uid="$(id -u)"
+          fixture_gid="$(id -g)"
+          parent_netns="$(readlink /proc/self/ns/net)"
+          /usr/bin/timeout --kill-after=5s 75s /usr/bin/sudo -n /usr/bin/unshare --net -- \
+            /usr/bin/setpriv --reuid="$fixture_uid" --regid="$fixture_gid" --clear-groups \
+            --inh-caps=-all --bounding-set=-all --ambient-caps=-all --no-new-privs \
+            /usr/bin/env -i HOME="$fixture/home" TMPDIR="$fixture/temp" PATH=/usr/bin:/bin \
+            FIXTURE_RUNNER_TEMP="$fixture_parent" FIXTURE_PARENT_NETNS="$parent_netns" \
+            "$fixture_python" -IB "$fixture/receipt_contention.py" </dev/null >result.json 2>diagnostic.log || {
+              if test -s result.json; then
+                "$fixture_python" -IB -c 'import json; d=json.load(open("result.json")); assert set(d) == {"failure"}; print(json.dumps(d))'
+              fi
+              exit 1
+            }
+          test ! -s diagnostic.log
+          test -z "$(find "$fixture/temp" -mindepth 1 -maxdepth 1 -print -quit)"
+          "$fixture_python" -IB - <<'PY'
+          import json
+          from pathlib import Path
+          report = json.loads(Path("result.json").read_bytes())
+          assert report == {
+              "concurrent_workers": 12, "same_profile_links": 10, "duplicate_uuid_links": 2,
+              "parallel_publications": 96, "lock_wait_observed": True,
+              "owned_writer_interrupted": True, "orphan_readable_inactive": True,
+              "retry_idempotent": True, "explicit_ack_isolated": True, "agent_processes": False,
+              "clipboard": False, "private_temp_empty": True,
+          }
+          print(json.dumps(report, sort_keys=True))
+          PY
+          sha256sum result.json
