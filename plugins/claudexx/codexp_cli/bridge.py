@@ -1,14 +1,19 @@
 """Private return packets and provenance for native agent handoffs."""
 
 from collections import Counter
+from functools import partial
 import hashlib
 from itertools import chain, islice
 import json
+import os
+from pathlib import Path
 import re
-import shlex
+import stat
+import sys
 import uuid
 
 from . import delivery, history as h
+from .platform_paths import launcher_command, shell_command
 
 from .provenance import RETURN_MARKER, RETURN_OUTPUT, RETURN_REVIEW, is_bridge_text, is_lookup_command
 
@@ -34,7 +39,28 @@ def stable_digest(value):
     return digest.hexdigest()
 
 
-def read_native_thread(server, thread_id, *, allow_active=False):
+def matches_reported_storage(thread, home):
+    ephemeral = thread.get("ephemeral")
+    if ephemeral is not None and ephemeral is not False:
+        return False
+    rollout = thread.get("path")
+    # App Server documents this unstable field as nullable. The exact UUID
+    # and selected local server still apply when no rollout path is exposed.
+    if rollout is None:
+        return True
+    if not isinstance(rollout, str) or not rollout:
+        return False
+    try:
+        if sys.platform == "win32":
+            from .windows_files import rollout_in_home
+            return rollout_in_home(rollout, home)
+        path = Path(rollout)
+        return path.is_absolute() and home in path.resolve().parents
+    except (OSError, RuntimeError, ValueError):
+        return False
+
+
+def read_native_thread(server, thread_id, *, allow_active=False, codex_home=None):
     response = server.request("thread/read", {"threadId": thread_id})
     thread = response.get("thread") or {}
     if thread.get("id") != thread_id:
@@ -45,6 +71,9 @@ def read_native_thread(server, thread_id, *, allow_active=False):
         if isinstance(status, dict) and status.get("type") == "active":
             raise h.TransferError("The linked Codex session is busy. Retry after its turn finishes.")
         raise h.TransferError("The linked Codex session is unavailable. Reopen it in Codex and retry.")
+    if codex_home is not None and not matches_reported_storage(thread, codex_home):
+        raise h.TransferError("The linked session is not stored in the selected Codex home. "
+                              "Reopen the original Codex session and retry.")
     return thread
 
 
@@ -72,7 +101,7 @@ def native_turns(server, thread_id, anchor=None, *, omit_turn=None):
                 continue
             if turn.get("status") not in {"completed", "interrupted", "failed"}:
                 raise h.TransferError("Wait until the current Codex turn has stopped.")
-            if not isinstance(turn.get("items"), list):
+            if turn.get("itemsView", "full") != "full" or not isinstance(turn.get("items"), list):
                 raise h.TransferError("This App Server did not provide full turn items.")
             yield turn
             if turn_id == anchor:
@@ -167,8 +196,8 @@ def normalized(turn, seen_text):
     return records
 
 
-def collect(server, thread_id, receipt, *, omit_turn=None):
-    status = {"allow_active": omit_turn is not None}
+def collect(server, thread_id, receipt, *, omit_turn=None, codex_home=None):
+    status = {"allow_active": omit_turn is not None, "codex_home": codex_home}
     read_native_thread(server, thread_id, **status)
     anchor = receipt.get("anchor") or {}
     newest = []
@@ -216,6 +245,8 @@ def delta_path(directory, receipt):
 
 
 def verified_packet(value, sid, receipt):
+    if not isinstance(value, dict) or not isinstance(value.get("records"), list):
+        raise h.TransferError("The return receipt is malformed. Its files were preserved.")
     unsigned = {key: data for key, data in value.items() if key != "checksum"}
     if (value.get("source") != sid or value.get("receipt") != receipt
             or value.get("checksum") != stable_digest(unsigned)):
@@ -223,16 +254,51 @@ def verified_packet(value, sid, receipt):
     return value
 
 
+def read_windows_delta(directory, receipt, *, parent):
+    h.win.require_private(parent, protected=True)
+    with h.win.opened(delta_path(directory, receipt)) as (handle, _):
+        h.win.require_private(handle)
+        with h.win.binary_stream(handle) as stream:
+            return json.loads(stream.read().decode("utf-8"))
+
+
 def read_delta(directory, receipt):
-    path = h.private(delta_path(directory, receipt))
-    if path.stat().st_nlink != 1:
-        raise h.TransferError("The archived return segment is not a private, unshared file.")
-    return json.loads(path.read_text(encoding="utf-8"))
+    if h.win:
+        with h.win.private_root_handle(directory) as (handle, _):
+            return read_windows_delta(directory, receipt, parent=handle)
+    path = delta_path(directory, receipt)
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    with os.fdopen(os.open(path, flags), "r", encoding="utf-8") as stream:
+        info = os.fstat(stream.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != h.user_id()
+                or info.st_mode & 0o077 or info.st_nlink != 1):
+            raise h.TransferError("The archived return segment is not a private, unshared file.")
+        if h.is_wsl():
+            h.require_guest_mount(stream.fileno())
+        return json.load(stream)
 
 
 def archived_packet(directory, sid, receipt):
     """Reconstruct an immutable receipt from its saved append-only record segments."""
-    head = read_delta(directory, receipt)
+    if h.win:
+        # A pinned directory and its ancestors stay open throughout the walk. The
+        # reader still checks the root DACL and the segment's own ACL on every read.
+        with h.win.private_root_handle(directory) as (handle, _):
+            return reconstruct_packet(sid, receipt, partial(read_windows_delta, directory, parent=handle))
+    return reconstruct_packet(sid, receipt, partial(read_delta, directory))
+
+
+def checked_segment(delta):
+    if (not isinstance(delta, dict) or not isinstance(delta.get("packet"), dict)
+            or not isinstance(delta["packet"].get("thread"), str) or not isinstance(delta.get("suffix"), list)
+            or type(delta.get("count")) is not int or "base" not in delta
+            or (delta["base"] is not None and not isinstance(delta["base"], str))):
+        raise h.TransferError("The archived return segment is malformed. Its files were preserved.")
+    return delta
+
+
+def reconstruct_packet(sid, receipt, read_segment):
+    head = checked_segment(read_segment(receipt))
     thread = head["packet"]["thread"]
     segments, visited = [], set()
     current, remaining = receipt, head["count"]
@@ -240,11 +306,11 @@ def archived_packet(directory, sid, receipt):
         if current in visited:
             raise h.TransferError("The archived return contains a cycle.")
         visited.add(current)
-        delta = head if current == receipt else read_delta(directory, current)
+        delta = head if current == receipt else checked_segment(read_segment(current))
         metadata, suffix = delta["packet"], delta["suffix"]
         if (metadata.get("source") != sid or metadata.get("thread") != thread
-                or metadata.get("receipt") != current or not isinstance(suffix, list)
-                or delta["count"] != remaining or not 0 < len(suffix) <= remaining):
+                or metadata.get("receipt") != current or delta["count"] != remaining
+                or not 0 < len(suffix) <= remaining):
             raise h.TransferError("The archived return chain does not match the linked session.")
         segments.append(suffix)
         remaining -= len(suffix)
@@ -291,9 +357,16 @@ def publish_return(directory, path, state, previous, *, compact=False):
                 continue
             archived = archived_packet(directory, state["uuid"], receipt)
             materialized = packet_path(directory, receipt)
-            if (materialized.stat().st_nlink == 1
-                    and verified_packet(json.loads(materialized.read_text(encoding="utf-8")),
-                                        state["uuid"], receipt)["checksum"] == archived["checksum"]):
+            if h.win:
+                with (h.win.private_root(directory),
+                      h.win.opened(materialized, publish=True) as (handle, _),
+                      h.win.binary_stream(handle) as stream):
+                    h.win.require_private(handle)
+                    if verified_packet(json.load(stream), state["uuid"], receipt)["checksum"] == archived["checksum"]:
+                        h.win.mark_for_deletion(handle)
+            elif (materialized.stat().st_nlink == 1
+                  and verified_packet(json.loads(materialized.read_text(encoding="utf-8")),
+                                      state["uuid"], receipt)["checksum"] == archived["checksum"]):
                 materialized.unlink()
                 h.sync_dir(directory)
         except (OSError, KeyError, TypeError, ValueError, AttributeError, h.TransferError):
@@ -497,7 +570,7 @@ def validate_command(command):
 
 
 def shell_line(command, source, receipt):
-    return shlex.join([validate_command(command), "--resume", source, prompt(source, receipt)])
+    return shell_command([validate_command(command), "--resume", source, prompt(source, receipt)])
 
 
 def render(value, *, initial=False, start=0, offset=0, limit=OVERVIEW_BYTES, launcher=None, record_offset=0):
@@ -510,8 +583,7 @@ def render(value, *, initial=False, start=0, offset=0, limit=OVERVIEW_BYTES, lau
         header = header.encode()[:limit // 3].decode(errors="ignore")
     hint = ""
     if initial:
-        hint = "Full evidence: " + shlex.join(
-            [str(launcher or "codexp"), "return-history", value["source"], value["receipt"]])
+        hint = "Full evidence: " + shell_command(launcher_command(launcher) + ["return-history", value["source"], value["receipt"]])
         if len(hint.encode()) > limit // 3:
             hint = "Full evidence is available through the installed codexp launcher."
     lines = [header]

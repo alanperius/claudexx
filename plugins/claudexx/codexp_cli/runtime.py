@@ -5,6 +5,7 @@ import hashlib
 from pathlib import Path
 import shutil
 import tempfile
+import uuid
 
 from . import history as h, package_files
 
@@ -23,13 +24,18 @@ def lookup_launcher(plugin_launcher, state_root):
     root = h.private_dir(state_root / "lookup")
     release = root / digest.hexdigest()[:24]
     if not release.exists() and not release.is_symlink():
-        temporary = Path(tempfile.mkdtemp(prefix=".package-", dir=root))
+        temporary = (h.private_dir(root / f".package-{uuid.uuid4().hex}") if h.win
+                     else Path(tempfile.mkdtemp(prefix=".package-", dir=root)))
         try:
             for relative, data in contents:
                 path = temporary / relative
-                path.parent.mkdir(mode=0o700, exist_ok=True)
-                path.write_bytes(data)
-                path.chmod(0o700 if relative == package_files.LOOKUP[0] else 0o600)
+                if h.win:
+                    h.private_dir(path.parent)
+                    h.win.atomic_write(path, data)
+                else:
+                    path.parent.mkdir(mode=0o700, exist_ok=True)
+                    path.write_bytes(data)
+                    path.chmod(0o700 if relative == package_files.LOOKUP[0] else 0o600)
             try:
                 temporary.rename(release)
             except OSError as exc:
@@ -44,4 +50,4 @@ def lookup_launcher(plugin_launcher, state_root):
         h.private(path.parent, directory=True)
         if h.private(path).read_bytes() != data:
             raise h.TransferError("The private Claudexx lookup package failed verification.")
-    return release / package_files.LOOKUP[0]
+    return release / ("bin/codexp.py" if h.win else "bin/codexp")

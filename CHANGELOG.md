@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0-beta.6
+
+- Add experimental native Windows marketplace support using PowerShell and local NTFS, with coverage on hosted Windows x64 and ARM64. Keep the Windows state path separate from WSL and verify the Codex home by physical file identity.
+- Preserve resume, retry and acknowledgement in the official CLI workflow tested on Windows Server 2025 with a foreground Codex App Server and simulated providers. See the [platform matrix](docs/platform-support.md) for the validated configurations.
+- Verify the paired workflow with official Linux CLIs on Ubuntu 24.04 WSL2, including a Windows-mounted project with private state on guest ext4. Use the Linux installation instructions inside the guest.
+- Create Windows SQLite update journals with explicit private ownership so an interrupted archive write can be recovered.
+- Keep SQLite archive cleanup in preview mode on Windows. The preview leaves the archive in place.
+
 ## 0.3.0-beta.5
 
 - Add Linux return clipboard support for Wayland and X11. Headless sessions retain the command for manual copying. Automatic copies on Linux require exact readback.

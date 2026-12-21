@@ -29,3 +29,30 @@ describes the scope of PR, push, and manual runs.
 
 The [privacy guide](docs/privacy.md) describes the product's handling of local
 data. Review provenance and attribution for materials you contribute.
+
+## Verify a release ZIP
+
+Use a clean checkout of the commit approved for the release. Set `approved_commit`
+to the full reviewed Git SHA and `release_tag` to the expected version with its
+`v` prefix. Set `release_zip` and `release_checksums` to the ZIP and its matching
+`SHA256SUMS` file. Run this check on the candidate files and again on the files
+downloaded after publication.
+
+```sh
+python3 -B tools/check_distribution.py \
+  --commit "$approved_commit" --release-tag "$release_tag" \
+  --archive "$release_zip" --sha256sums "$release_checksums"
+```
+
+The check compares the checkout's package files and catalogs to their committed
+Git blobs and verifies their Git modes, including the executable launcher used
+by marketplace installs. It checks the package version, rebuilds the ZIP twice, and compares
+its exact bytes and SHA-256 with the supplied release files. The checksum file
+should contain one entry naming that ZIP.
+
+For the post-publication check, fetch the tag from the official repository in
+an isolated clone and keep `approved_commit` set to the SHA previously reviewed.
+Download the release ZIP and `SHA256SUMS` from GitHub Releases, then repeat the
+command with `--require-tag`. The check resolves the fetched tag to a commit and
+requires it to match both the approved SHA and the checkout, even when two
+commits build identical ZIPs.

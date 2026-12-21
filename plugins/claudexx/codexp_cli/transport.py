@@ -1,4 +1,4 @@
-"""Local WebSocket transport for the native Codex daemon's Unix endpoint."""
+"""Local WebSocket transport for the native Codex daemon's AF_UNIX endpoint."""
 
 import base64
 import ctypes
@@ -15,6 +15,11 @@ import time
 
 from .history import TransferError
 
+if sys.platform == "win32":
+    from . import windows_peer
+else:
+    windows_peer = None
+
 
 CONTROL_SOCKET = "app-server-control.sock"
 WEBSOCKET_GUID = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
@@ -26,6 +31,14 @@ def daemon_socket(home):
     directory = home / "app-server-control"
     link = directory / CONTROL_SOCKET
     error = "The Codex control socket has an unexpected path, owner, or permissions."
+    if windows_peer:
+        try:
+            with windows_peer.endpoint_guard(link):
+                return link
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError) as exc:
+            raise TransferError(error) from exc
     try:
         parent_info = directory.lstat()
     except FileNotFoundError:
@@ -79,18 +92,41 @@ def peer_uid(connection):
     raise OSError("Unix peer credentials unavailable on this platform")
 
 
+def time_remaining(deadline):
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError("The local Codex daemon exceeded its deadline.")
+    return remaining
+
+
 class UnixWebSocket:
-    def __init__(self, path):
+    def __init__(self, path, *, deadline=None):
         self.lock = threading.Lock()
-        self.socket = socket.socket(socket.AF_UNIX)
+        family = windows_peer.AF_UNIX if windows_peer else socket.AF_UNIX
+        self.socket = socket.socket(family)
         self.stream = None
+        self.deadline = deadline
+        handshake_deadline = time.monotonic() + 4
+        if deadline is not None:
+            handshake_deadline = min(handshake_deadline, deadline)
         try:
-            self.socket.settimeout(4)
-            self.socket.connect(os.fspath(path))
-            if peer_uid(self.socket) != os.geteuid():
-                raise OSError("Unexpected Unix peer")
+            if windows_peer:
+                with windows_peer.endpoint_guard(path):
+                    self.socket.settimeout(time_remaining(handshake_deadline))
+                    started = windows_peer.time_before_connect()
+                    windows_peer.connect(self.socket, path)
+                    windows_peer.verify_peer(self.socket, started)
+            else:
+                self.socket.settimeout(time_remaining(handshake_deadline))
+                self.socket.connect(os.fspath(path))
+                if peer_uid(self.socket) != os.geteuid():
+                    raise OSError("Unexpected Unix peer")
             self.stream = self.socket.makefile("rb")
-            self.handshake()
+            self.handshake(handshake_deadline)
+        except TimeoutError as exc:
+            self.close()
+            raise TransferError("The local Codex daemon did not connect before the deadline. "
+                                "No transfer was sent.") from exc
         except (OSError, ValueError) as exc:
             self.close()
             raise TransferError("The local Codex daemon failed its WebSocket handshake. No transfer was sent.") from exc
@@ -98,17 +134,35 @@ class UnixWebSocket:
             self.close()
             raise
 
-    def handshake(self):
+    def upgrade_line(self, limit, deadline):
+        line = bytearray()
+        while len(line) < limit:
+            self.socket.settimeout(time_remaining(deadline))
+            # Peek may wait for one socket read. Consume only buffered bytes so
+            # progress on a header cannot reset the overall handshake budget.
+            buffered = self.stream.peek(1)
+            if not buffered:
+                raise ValueError("Incomplete upgrade response")
+            available = min(len(buffered), limit - len(line))
+            end = buffered.find(b"\n", 0, available)
+            if end != -1:
+                line.extend(self.stream.read(end + 1))
+                return bytes(line)
+            line.extend(self.stream.read(available))
+        raise ValueError("Upgrade response line is too large")
+
+    def handshake(self, deadline):
         key = base64.b64encode(os.urandom(16))
+        self.socket.settimeout(time_remaining(deadline))
         self.socket.sendall(b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\n"
                             b"Upgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: " + key + b"\r\n\r\n")
-        status = self.stream.readline(512).split()
+        status = self.upgrade_line(512, deadline).split()
         if status[:2] != [b"HTTP/1.1", b"101"]:
             raise ValueError("Invalid upgrade status")
         headers = {}
         remaining = 8192
         while remaining:
-            line = self.stream.readline(remaining)
+            line = self.upgrade_line(remaining, deadline)
             if line == b"\r\n":
                 break
             if not line.endswith(b"\r\n") or b":" not in line:
@@ -125,7 +179,10 @@ class UnixWebSocket:
                 or b"upgrade" not in connection or b"sec-websocket-extensions" in headers
                 or b"sec-websocket-protocol" in headers):
             raise ValueError("Unexpected WebSocket negotiation")
+        time_remaining(deadline)
         self.socket.settimeout(None)
+        if windows_peer:
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_SNDTIMEO, 1000)
 
     def write(self, payload, opcode=1):
         size = len(payload)
@@ -142,11 +199,13 @@ class UnixWebSocket:
         frame = memoryview(header + mask + masked)
         with self.lock:
             deadline = time.monotonic() + 10
+            if self.deadline is not None:
+                deadline = min(deadline, self.deadline)
             while frame:
-                if not select.select([], [self.socket], [], max(0, deadline - time.monotonic()))[1]:
+                if not select.select([], [self.socket], [], time_remaining(deadline))[1]:
                     raise TimeoutError("Codex daemon write timed out")
                 try:
-                    sent = self.socket.send(frame, socket.MSG_DONTWAIT)
+                    sent = self.socket.send(frame, getattr(socket, "MSG_DONTWAIT", 0))
                 except BlockingIOError:
                     if time.monotonic() >= deadline:
                         raise TimeoutError("Codex daemon write timed out") from None

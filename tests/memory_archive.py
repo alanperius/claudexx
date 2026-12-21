@@ -153,7 +153,8 @@ class MemoryArchive:
                           if seq in self.rows and self.rows[seq]["lane"] != "other")
         if operation.startswith(("SELECT seq FROM records WHERE lane", "SELECT min(seq),max(seq) FROM records WHERE lane")):
             return self.legacy_candidate_query(operation, args)
-        if operation.startswith(("SELECT * FROM records", "SELECT seq,message_id,parent_id,logical_parent,role,lane")):
+        if operation.startswith(("SELECT * FROM records", "SELECT seq FROM records WHERE seq >= ?",
+                                 "SELECT seq,message_id,parent_id,logical_parent,role,lane")):
             return self.reader_query(operation, args)
         if operation.startswith("SELECT cwd,paths,count(*)"):
             counts = Counter((row["cwd"], row["paths"]) for row in self.rows.values()
@@ -215,5 +216,8 @@ class MemoryArchive:
                   and (scope=="all" or (row["lane"]=="other")==(scope=="prior")))
         if limit is not None:
             from itertools import islice
-            selected=islice(selected,limit)
+            offset = next(arguments) if "OFFSET ?" in operation else 0
+            selected = islice(selected, offset, offset + limit)
+        if operation.startswith("SELECT seq FROM records WHERE seq >= ?"):
+            selected = ({"seq": row["seq"]} for row in selected)
         return Result(selected)

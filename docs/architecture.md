@@ -1,8 +1,22 @@
 # Architecture
 
-The Claude Code Mod verifies the selected source UUID and physical transcript path, handles the transfer before inference, and returns a command. The marketplace enables copying by default when the macOS clipboard is available. Only the resume command is copied.
+The Claude Code Mod verifies the selected source UUID and physical transcript
+path, handles the transfer before inference, and returns a command. Automatic
+copying uses the available clipboard interface. Only the resume command is copied.
 
 The CLI streams JSONL, filters and indexes eligible evidence locally, preserves lineage and eligible prior compacted context, and retains per-excerpt fingerprints in a per-profile binding. An existing native thread ID is reused on successful imports. The marketplace Mod delegates preparation to the same Python CLI and displays the resume command only after it verifies the destination. App Server requests use JSON-RPC over local stdio or the native daemon's Unix WebSocket. The daemon transport validates the published socket, peer user and reported Codex home before exchanging context. An invalid existing endpoint fails closed. A retained pending marker blocks unsafe re-injection if the acknowledgement is uncertain. File locks prevent concurrent activity through codexp for that binding.
+
+Before publishing an imported archive or advancing its checkpoint, the
+bridge rereads and hashes the consumed bytes from the open transcript. An
+in-place edit can keep the same size and filesystem timestamps. If the bytes
+differ from what was parsed, the bridge aborts the write and preserves any
+previous archive. A later transfer can retry. The native agent may still
+append to its transcript independently of the bridge.
+
+Managed private files must have a single filesystem link. On macOS and
+Linux, the bridge checks the archive and any existing SQLite sidecar before
+opening the database. If a link shares one file between two profile
+directories, the bridge stops and preserves both directory entries.
 
 The model window and local budget are in tokens. The local selection also uses a conservative UTF-8 byte limit. The displayed token estimate is approximately one token per three UTF-8 bytes and is intended for comparison. History queries use a separate byte budget. The model's own context management remains authoritative.
 
@@ -19,6 +33,15 @@ flowchart LR
 ## Session identity and transport
 
 The profile's filesystem identity and the Claude UUID select a binding. The Codex UUID and task ID remain in that binding, along with forward and reverse checkpoints. The profile path selects a separate state directory per profile. Project and worktree inspection supplies a fresh snapshot where possible, and records the absence of a successful Git read. It does not assign local changes to an agent.
+
+On Windows, Claudexx opens managed state on local NTFS and checks ownership
+and access through file handles. Participating writers use a byte-range lock
+and publish private files with an atomic rename. The linked transcript
+remains an external input. The bridge validates its saved prefix before
+appending evidence and preserves the earlier archive if verification fails.
+The local App Server uses a protected Windows AF_UNIX endpoint. The bridge
+verifies endpoint identity, peer identity and the reported Codex home before
+using it.
 
 The reverse path reads the exact native thread with App Server `thread/read` and pages `thread/turns/list` until the last acknowledged turn. It verifies the anchor and rechecks the head. It preserves textual user messages, plans and assistant replies, observed command status, bounded allowlisted test output, observed file-change paths and compaction markers. It omits free-form tool/MCP bodies, patches, images, hooks, reasoning and approval records. Bridge-originated envelopes, lookup results and exact duplicate returned text are suppressed. Informal paraphrases have no reliable agent provenance.
 

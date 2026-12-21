@@ -44,7 +44,11 @@ The forward transfer reports excerpt counts. The return reports whether the next
 
 Run `/to-claude --retry` in the linked Claude tab to requeue the pending receipt explicitly. The next ordinary prompt receives a bounded preview, and the rest remains available through the **Full evidence** history lookup. A regular Push or Pull keeps earlier attempted evidence in the archive and queues only newer records. `codexp status` distinguishes a queued update from an unconfirmed delivery. See [return recovery](troubleshooting.md#recover-an-unconfirmed-claude-update) for explicit acknowledgement and history lookup.
 
-On the Claude-only beta.6, use `/to-claude` in the original Claude tab once the Codex turn finishes. From another Claude tab in the same profile, pass the Codex UUID to generate the resume command for the original conversation. With the standalone launcher, `/to-codex --max --copy --offer-return` starts the wrapper and prints the return instructions in tab B at exit.
+With the legacy Claude-only integration, use `/to-claude` in the original
+Claude tab once the Codex turn finishes. From another Claude tab in the same
+profile, pass the Codex UUID to generate the resume command for the original
+conversation. With the standalone launcher, `/to-codex --max --copy --offer-return`
+starts the wrapper and prints the return instructions in tab B at exit.
 
 ## Keep the originating Claude tab open
 
@@ -58,8 +62,9 @@ An official App Server `thread/unsubscribe` affects the connection that calls it
 
 Use `codexp storage` or `codexp storage --details` to see the selected
 profile's local state. With plugin-only installation, run the packaged
-`plugins/claudexx/bin/codexp` from the reviewed checkout. Outside the
-standalone installation, pass `--profile-dir <isolated-profile-path>`.
+`plugins/claudexx/bin/codexp` from the reviewed checkout. On Windows, run
+`python -I -B plugins/claudexx/bin/codexp.py storage --details --profile-dir <isolated-profile-path>`.
+Outside the standalone installation, pass `--profile-dir <isolated-profile-path>`.
 The detail view shows the last observed local state change, not the last time
 the native model used it. Totals cover files immediately inside bridge session
 directories. They exclude nested conversation directories, backups and agent
@@ -68,8 +73,14 @@ stores.
 Preview an exact session with `codexp cleanup --session <UUID> --preview`
 or a set with `codexp cleanup --older-than 90d --preview`. Rerun the same
 filter with `--confirm <token>` in place of `--preview` to remove the listed
-orphaned archives. The token must still match the archive metadata. Cleanup
+orphaned archives. On macOS and Linux, the token must still match both the
+archive contents and metadata. Preview and confirmation read each eligible
+archive, so they may take longer for large archives. Cleanup
 preserves sessions that still have an original transcript, a binding, a
 receipt or other files. The bridge cannot prove both native sessions are closed
 for such data. It also refuses archives held by another transfer. Native
 agent sessions, project files and backups have separate lifecycles.
+
+On Windows, SQLite cleanup is preview-only. A transcript can reappear while
+its directory is being scanned. Claudexx preserves the archive and keeps it
+available in `storage --details`.

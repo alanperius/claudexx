@@ -81,9 +81,12 @@ class MarketplaceTest(unittest.TestCase):
         self.assertIsNone(re.fullmatch(record["matcher"], "to-codex"))
         job, = record["hooks"]
         self.assertEqual(job["onFailure"], "block")
-        self.assertEqual(job["command"].replace("${CLAUDE_PLUGIN_ROOT}", str(self.package)),
-                         str(self.launcher))
-        self.assertEqual(job["args"], ["_mod-required"])
+        self.assertEqual(job["command"], "python3")
+        self.assertEqual(job["args"], ["-I", "-B", "${CLAUDE_PLUGIN_ROOT}/bin/codexp.py", "_mod-required"])
+        executable = [job["command"], *(part.replace("${CLAUDE_PLUGIN_ROOT}", str(self.package))
+                                        for part in job["args"])]
+        actual = subprocess.check_output(executable, input=json.dumps(self.event), env=self.env, text=True, timeout=5)
+        self.assertEqual(json.loads(actual)["decision"], "block")
         version = subprocess.check_output([self.launcher, "--version"], env=self.env, text=True).strip()
         self.assertEqual(version, plugin["version"])
 

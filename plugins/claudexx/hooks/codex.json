@@ -6,7 +6,8 @@
           {
             "type": "command",
             "command": "python3 -I -B \"$PLUGIN_ROOT/hooks/codex-return.py\"",
-            "timeout": 32
+            "timeout": 32,
+            "commandWindows": "python.exe -I -B -c \"import os,runpy; runpy.run_path(os.path.join(os.environ['PLUGIN_ROOT'], 'hooks', 'codex-return.py'), run_name='__main__')\""
           }
         ]
       }

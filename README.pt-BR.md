@@ -4,7 +4,7 @@
 
 Transfira o contexto selecionado nos dois sentidos entre as conversas vinculadas, mesmo com as duas abas abertas.
 
-[![Pré-release beta.5](https://img.shields.io/badge/pr%C3%A9--release-v0.3.0--beta.5-blue)](https://github.com/alanperius/claudexx/releases) · [![Licença MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-blue.svg)](LICENSE) · [Instalação](#instalação) · [Primeira transferência](#primeira-transferência) · [English](README.md)
+[Versões publicadas](https://github.com/alanperius/claudexx/releases) · [![Licença MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-blue.svg)](LICENSE) · [Instalação](#instalação) · [Primeira transferência](#primeira-transferência) · [English](README.md)
 
 ![Com as duas abas abertas, o usuário envia o plano do Claude ao Codex, acrescenta Prisma e espera o turno terminar. Na aba original do Claude, executa /to-claude e pergunta o que mudou. O Claude mantém PostgreSQL e recomenda Prisma para acesso aos dados.](docs/assets/claudexx-demo.gif)
 
@@ -12,9 +12,11 @@ Transfira o contexto selecionado nos dois sentidos entre as conversas vinculadas
 
 ## Instalação
 
-Tenha Git e Python 3.10+. Os testes usam Claude Code 2.1.347 com Mods habilitado e Codex CLI 0.177.4. Consulte a [matriz de validação de macOS e Linux](docs/platform-support.md). O plugin do Claude requer a versão 2.1.346 ou mais recente.
+Tenha Git e uma versão do Python que ainda receba atualizações. O bridge requer Python 3.10 ou posterior. Os testes multiplataforma mais recentes usam Claude Code 2.1.347 com Mods habilitado e Codex CLI 0.178.0. Consulte a [matriz de validação por plataforma](docs/platform-support.md). O plugin do Claude requer a versão 2.1.346 ou mais recente.
 
-Use um terminal configurado para seu perfil separado do Claude Code. Para criar um perfil, execute `export CLAUDE_CONFIG_DIR="$HOME/.claude-claudexx"` e entre na sua conta quando o Claude Code solicitar. Se já usar um alias para o perfil, substitua `claude` pelo alias.
+No Windows nativo, siga a [configuração no PowerShell](docs/install.md#native-windows-and-wsl2) e a [instalação pelo catálogo local](docs/install.md#native-windows-powershell-installation).
+
+No macOS, Linux e WSL2, use um terminal configurado para seu perfil separado do Claude Code. Para criar um perfil, execute `export CLAUDE_CONFIG_DIR="$HOME/.claude-claudexx"` e entre na sua conta quando o Claude Code solicitar. Se já usar um alias para o perfil, substitua `claude` pelo alias.
 
 ```sh
 claude plugin install claudexx --marketplace 'https://github.com/alanperius/claudexx.git#main'

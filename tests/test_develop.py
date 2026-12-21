@@ -1,6 +1,7 @@
 import contextlib
 import io
 import json
+import os
 from pathlib import Path
 import sqlite3
 import tempfile
@@ -36,13 +37,15 @@ class Native:
         self.injected = []
         self.status = "idle"
         self.cwd = None
+        self.rollout = None
 
     def request(self, method, params):
         self.calls.append(method)
         if "threadId" in params:
             assert params["threadId"] == self.tid
         if method == "thread/read":
-            return {"thread": {"id": self.tid, "status": {"type": self.status}, "cwd": self.cwd}}
+            return {"thread": {"id": self.tid, "status": {"type": self.status}, "cwd": self.cwd,
+                               "path": self.rollout}}
         if method == "thread/turns/list":
             assert params["itemsView"] == "full" and params["sortDirection"] == "desc"
             page = int(params.get("cursor", "0"))
@@ -120,6 +123,34 @@ class DevelopTest(unittest.TestCase):
 
     def acknowledge(self, receipt):
         self.return_event("Stop", **self.review_fields(receipt))
+
+    def test_malformed_return_lookup_keeps_binding_and_redacts_diagnostics(self):
+        receipt = str(uuid.uuid4())
+        full = self.directory / f"{receipt}.return.json"
+        delta = bridge.delta_path(self.directory, receipt)
+        state = self.state_path.read_bytes()
+        for path, corrupted in (
+            (full, []), (full, {"records": {}}), (delta, []),
+            (delta, {"packet": [], "suffix": [], "base": None, "count": 1}),
+            (delta, {"packet": {"thread": self.tid}, "suffix": [{}], "base": [], "count": 1}),
+        ):
+            with self.subTest(path=path.suffixes, corrupted=corrupted):
+                h.atomic_json(path, corrupted)
+                original = path.read_bytes()
+                try:
+                    with (patch.object(c, "configure"),
+                          patch.object(c.sys, "argv", ["codexp", "return-history", self.sid, receipt, "--ack"]),
+                          contextlib.redirect_stdout(io.StringIO()) as output,
+                          contextlib.redirect_stderr(io.StringIO()) as error):
+                        self.assertEqual(c.entry(), 1)
+                    self.assertFalse(output.getvalue())
+                    self.assertIn("is malformed. Its files were preserved.", error.getvalue())
+                    self.assertNotIn(str(path), error.getvalue())
+                    self.assertNotIn(receipt, error.getvalue())
+                    self.assertEqual(path.read_bytes(), original)
+                    self.assertEqual(self.state_path.read_bytes(), state)
+                finally:
+                    path.unlink()
 
     def test_completed_and_failed_turns_without_receipt_never_replay_or_confirm(self):
         examples = ("blue", '{"color":"blue"}', "return 'blue'", "No confirmation requested")
@@ -228,6 +259,17 @@ class DevelopTest(unittest.TestCase):
             self.assertIn(marker_b, recovery)
             self.assertIsNone(self.return_event())
 
+    def test_rejects_partial_turn_items_before_preparing_a_return(self):
+        missing = native_turn("older", message("answer", "agentMessage", "An incomplete synthetic response"))
+        newer = native_turn("newer", message("answer2", "agentMessage", "A newer synthetic response"))
+        for view in ("summary", "notLoaded", None):
+            with self.subTest(view=view), self.return_fixture([dict(missing, itemsView=view), newer]):
+                original = self.state_path.read_bytes()
+                with self.assertRaisesRegex(h.TransferError, "did not provide full turn items"):
+                    c.prepare_return(self.tid, None, source_id=self.sid)
+                self.assertEqual(self.state_path.read_bytes(), original)
+                self.assertEqual(list(self.directory.glob("*.return.json")), [])
+
     def test_return_archive_keeps_old_ids_and_a_backward_compatible_active_receipt(self):
         evidence, receipts = [], []
         with self.return_fixture():
@@ -248,6 +290,43 @@ class DevelopTest(unittest.TestCase):
                 self.assertEqual(historical["records"], evidence[:index + 1])
                 self.assertEqual(historical["checksum"], checksum)
             self.assertNotIn("return_checkpoint", state)
+
+    def test_return_delta_reads_only_the_verified_file_descriptor(self):
+        receipt = str(uuid.uuid4())
+        delta = bridge.delta_path(self.directory, receipt)
+        replacement = self.directory / "replacement.json"
+        h.atomic_json(delta, {"fixture": "original"})
+        h.atomic_json(replacement, {"fixture": "replacement"})
+        original_open = os.open
+
+        def replace_entry_after_open(path, flags):
+            descriptor = original_open(path, flags)
+            if path == delta:
+                delta.rename(self.directory / "retained.json")
+                delta.symlink_to(replacement)
+            return descriptor
+
+        with patch.object(bridge.os, "open", side_effect=replace_entry_after_open):
+            self.assertEqual(bridge.read_delta(self.directory, receipt), {"fixture": "original"})
+        with self.assertRaises(OSError):
+            bridge.read_delta(self.directory, receipt)
+        self.assertEqual(json.loads(replacement.read_bytes()), {"fixture": "replacement"})
+
+    def test_return_delta_refuses_hardlinks_fifos_and_broad_permissions(self):
+        receipt = str(uuid.uuid4())
+        delta = bridge.delta_path(self.directory, receipt)
+        os.mkfifo(delta, mode=0o600)
+        with self.assertRaises(h.TransferError):
+            bridge.read_delta(self.directory, receipt)
+        delta.unlink()
+        h.atomic_json(delta, {})
+        delta.chmod(0o640)
+        with self.assertRaises(h.TransferError):
+            bridge.read_delta(self.directory, receipt)
+        delta.chmod(0o600)
+        os.link(delta, self.directory / "alias.json")
+        with self.assertRaises(h.TransferError):
+            bridge.read_delta(self.directory, receipt)
 
     def test_return_archive_keeps_redundant_copy_if_delta_is_incomplete(self):
         state = self.state.copy()
@@ -880,6 +959,47 @@ class DevelopTest(unittest.TestCase):
             bridge.collect(native, self.tid, {})
         self.assertEqual(self.state_path.read_bytes(), before)
 
+    def test_return_preserves_the_binding_if_codex_reports_a_different_home(self):
+        target = self.root / "linked-codex"
+        target.mkdir()
+        rollout = target / "linked-rollout.jsonl"
+        rollout.touch()
+        foreign = self.root / "other-rollout.jsonl"
+        foreign.touch()
+
+        cases = (
+            ("pull with misplaced rollout", None, 1, {"path": str(foreign)}),
+            ("push with a new rollout after listing", "fixture-hook", 2, {"path": str(foreign)}),
+            ("push with an ephemeral thread", "fixture-hook", 1, {"ephemeral": True, "path": None}),
+            ("pull with a relative rollout", None, 1, {"path": "relative.jsonl"}),
+        )
+        for label, hook, changed_read, metadata in cases:
+            with self.subTest(label=label), self.return_fixture([
+                native_turn("completed", message("item", "agentMessage", "Fictional linked report")),
+            ]) as server:
+                original = server.request
+
+                def checked(method, params):
+                    result = original(method, params)
+                    if method == "thread/read":
+                        result["thread"]["path"] = str(rollout)
+                        if server.calls.count(method) == changed_read:
+                            result["thread"].update(metadata)
+                    return result
+
+                before = self.state_path.read_bytes()
+                existing = set(self.directory.iterdir()) - {self.directory / "lock"}
+                with (patch.object(c, "linked_codex_home", return_value=target),
+                      patch.object(server, "request", side_effect=checked),
+                      self.assertRaisesRegex(h.TransferError, "selected Codex home")):
+                    c.prepare_return(self.tid, "fixture-claude", source_id=self.sid, hook_turn=hook)
+                self.assertEqual(self.state_path.read_bytes(), before)
+                self.assertEqual(set(self.directory.iterdir()) - {self.directory / "lock"}, existing)
+                self.assertEqual(server.calls.count("thread/read"), changed_read)
+                self.assertNotIn("thread/resume", server.calls)
+                if changed_read == 1:
+                    self.assertNotIn("thread/turns/list", server.calls)
+
     def test_duplicate_user_wording_at_different_turns_is_preserved(self):
         native = Native(self.tid, [
             native_turn("turn1", message("u1", "userMessage", "Use the original ordering.")),
@@ -947,6 +1067,10 @@ class DevelopTest(unittest.TestCase):
         self.state.update(origin_profile=str(self.profile), projects=[{"root": str(self.root)}])
         h.atomic_json(self.state_path, self.state)
         home = self.root / "isolated-codex"
+        home.mkdir()
+        rollout = home / "linked-rollout.jsonl"
+        rollout.touch()
+        native.rollout = str(rollout)
         with (patch.object(c, "AppServer", return_value=contextlib.nullcontext(native)),
               patch.object(c, "actual_dir", return_value=self.root),
               patch.object(c, "codex_executable", return_value="synthetic"),
@@ -970,6 +1094,27 @@ class DevelopTest(unittest.TestCase):
                 self.assertEqual(c.resolve_return_alias(None, {}, "plugin-alias"), ("plugin-alias", "configured"))
             settings["profile"] = str(self.root / "other-profile")
             self.assertEqual(c.resolve_return_alias(None, {}), (None, "default"))
+
+    def test_windows_mod_reports_native_copy_result_for_only_the_verified_command(self):
+        payload = {"session_id": self.sid, "transcript_path": str(self.source), "command_args": ""}
+        for requested, result in ((True, True), (True, False), (False, False), (True, OSError("fixture clipboard busy"))):
+            with self.subTest(requested=requested, result=result):
+                output = io.StringIO()
+                details = {"alias": "test-codex", "thread_id": self.tid, "copy": requested}
+                with (patch.object(c.sys, "stdin", io.StringIO(json.dumps(payload))),
+                      patch.object(c.sys, "platform", "win32"), contextlib.redirect_stdout(output),
+                      patch.object(c, "plugin_profile", return_value=self.profile), patch.object(c, "configure"),
+                      patch.object(h, "profile_projects", return_value=self.source.parent),
+                      patch.object(h, "validate_source"), patch.object(c, "prepare_and_launch", return_value=details),
+                      patch.object(c, "copy_launch_command", side_effect=[result]) as copy):
+                    self.assertEqual(c.mod_command(self.profile, self.root / "codexp.py"), 0)
+                outcome = json.loads(output.getvalue())
+                self.assertEqual(outcome["thread_id"], self.tid)
+                self.assertIs(outcome["clipboard_copied"], result is True)
+                if requested:
+                    copy.assert_called_once_with(f"test-codex resume {self.tid}")
+                else:
+                    copy.assert_not_called()
 
     def test_standalone_summary_does_not_poison_a_native_binding_for_the_mod(self):
         class Terminal(io.StringIO):
