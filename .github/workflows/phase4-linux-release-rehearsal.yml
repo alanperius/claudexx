@@ -1,0 +1,161 @@
+name: Phase 4 Linux version rehearsal diagnostic
+
+on:
+  push:
+    branches: [ci/phase4-linux-release-rehearsal]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phase4-linux-release-rehearsal-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  local-marketplace:
+    if: github.repository == 'alanperius/claudexx' && github.event_name == 'push'
+    name: Ubuntu 22.04 x64 offline distribution rehearsal
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    env:
+      BETA4: 370ded00c69735802074090a846a1a800219c2e9
+      BETA6: a28b0dc6df8b4802779e149eaf5a86dd8348bad5
+      BETA4_ZIP: ef832b4de89dad57c9c0ae8135ab0a1bb5f17e87edf82c0781f56ccc0b3a398c
+      PHASE4: b87664c918bc57269e9e090b02a288d4c1e0afab
+      PHASE4_DIAGNOSTIC: 576ec3706d91aecc97796ab09106dd43cf45f30d
+      CODEX_SHA: 493626d618ba486c9322d273f475d28ab55d45301c4827f148b702a39377a84d
+      CLAUDE_SHA: 4e4eea994ca6eb684ac161b897e1871aa286d900b57cd7a0a813c96cdc394fb9
+      UBUNTU_BASE: docker.io/library/ubuntu@sha256:9040fa528ca1bf83869d9572c53fa2047335e980ac5606774b369d3363d97591
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Fetch pinned public snapshots and CLI assets
+        shell: bash
+        env:
+          FIXTURE_RUNNER: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY_ID" = 1496798655
+          test "$GITHUB_REF" = refs/heads/ci/phase4-linux-release-rehearsal
+          test "$FIXTURE_RUNNER" = github-hosted
+          test "$RUNNER_ARCH" = X64
+          test "$(uname -m)" = x86_64
+          fixture="$RUNNER_TEMP/claudexx-release-rehearsal"
+          test ! -e "$fixture"
+          install -d "$fixture/home" "$fixture/catalog.git" "$fixture/assets" \
+            "$fixture/native-codex" "$fixture/native-claude" "$fixture/build"
+          fetch() {
+            local url="$1" digest="$2" destination="$3"
+            env -i PATH=/usr/bin:/bin HOME="$fixture/home" \
+              curl --disable --fail --silent --show-error --location --proto =https --proto-redir =https \
+              --retry 2 --max-time 120 "$url" --output "$destination"
+            printf '%s  %s\n' "$digest" "$destination" | sha256sum --check
+          }
+          git_source() {
+            env -i PATH=/usr/bin:/bin HOME="$fixture/home" GIT_CONFIG_GLOBAL=/dev/null \
+              GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=https \
+              git --git-dir="$fixture/catalog.git" -c credential.helper= -c http.followRedirects=false "$@"
+          }
+          git_source init --quiet --bare --template=
+          git_source fetch --quiet --no-tags --depth=2 https://github.com/alanperius/claudexx.git \
+            refs/tags/v0.3.0-beta.4:refs/tags/v0.3.0-beta.4 \
+            refs/heads/release/beta6-candidate:refs/heads/beta6 \
+            refs/heads/ci/phase4-linux-recovery:refs/heads/phase4-diagnostic
+          test "$(git_source rev-parse refs/tags/v0.3.0-beta.4^{commit})" = "$BETA4"
+          test "$(git_source rev-parse refs/tags/v0.3.0-beta.4^{tree})" = cd284a237fdacee9b870c9030bbf0a8f45eec689
+          test "$(git_source rev-parse refs/heads/beta6)" = "$BETA6"
+          test "$(git_source rev-parse refs/heads/beta6^{tree})" = b6b417a9998f022203793be74be88b46793cc344
+          test "$(git_source rev-parse refs/heads/phase4-diagnostic)" = "$PHASE4_DIAGNOSTIC"
+          test "$(git_source rev-parse refs/heads/phase4-diagnostic^)" = "$PHASE4"
+          test "$(git_source rev-parse "$PHASE4^{tree}")" = ade0e5839695b92ab02737cb1c7c2d1bcf30baa9
+          git_source update-ref refs/heads/beta4 "$BETA4"
+          git_source update-ref -d refs/tags/v0.3.0-beta.4
+          test -z "$(git_source tag --list)"
+          git_source update-ref refs/heads/phase4 "$PHASE4"
+          git_source update-ref -d refs/heads/phase4-diagnostic "$PHASE4_DIAGNOSTIC"
+          git_source symbolic-ref HEAD refs/heads/beta6
+          fetch https://github.com/alanperius/claudexx/releases/download/v0.3.0-beta.4/claudexx-v0.3.0-beta.4.zip \
+            "$BETA4_ZIP" "$fixture/assets/beta4.zip"
+          fetch https://github.com/openai/codex/releases/download/rust-v0.178.0/codex-package-x86_64-unknown-linux-musl.tar.gz \
+            "$CODEX_SHA" "$fixture/codex.tar.gz"
+          tar --extract --gzip --file "$fixture/codex.tar.gz" --directory "$fixture/native-codex"
+          fetch https://downloads.claude.ai/claude-code-releases/2.1.347/linux-x64/claude \
+            "$CLAUDE_SHA" "$fixture/native-claude/claude"
+          chmod 755 "$fixture/native-claude/claude"
+          cat > "$fixture/build/Dockerfile" <<'DOCKERFILE'
+          ARG BASE
+          FROM ${BASE}
+          RUN apt-get -qq update \
+              && DEBIAN_FRONTEND=noninteractive apt-get -qq install --no-install-recommends git python3 \
+              && rm -rf /var/lib/apt/lists/*
+          RUN if fixture_user=$(id -un 1000 2>/dev/null); then \
+                  usermod --home /fixture/account-home "$fixture_user"; \
+              else \
+                  useradd --uid 1000 --no-create-home --home-dir /fixture/account-home \
+                      --shell /usr/sbin/nologin claudexx-test; \
+              fi
+          DOCKERFILE
+          docker build --platform linux/amd64 --build-arg "BASE=$UBUNTU_BASE" \
+            --tag claudexx-release-rehearsal-fixture "$fixture/build"
+          test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' claudexx-release-rehearsal-fixture)" = linux/amd64
+
+      - name: Run both official CLIs on a single offline catalog checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          fixture="$RUNNER_TEMP/claudexx-release-rehearsal"
+          docker run --rm --interactive --platform linux/amd64 --network none --read-only --cap-drop ALL \
+            --security-opt no-new-privileges --user 1000:1000 \
+            --tmpfs /tmp:rw,exec,mode=1777 --tmpfs /fixture:rw,exec,mode=1777 \
+            --mount "type=bind,source=$fixture/catalog.git,target=/source-catalog,readonly" \
+            --mount "type=bind,source=$fixture/assets,target=/assets,readonly" \
+            --mount "type=bind,source=$fixture/native-codex,target=/native-codex,readonly" \
+            --mount "type=bind,source=$fixture/native-claude,target=/native-claude,readonly" \
+            --mount "type=bind,source=$GITHUB_WORKSPACE/.github/diagnostics/phase4-linux-release-rehearsal,target=/diag,readonly" \
+            --workdir /fixture claudexx-release-rehearsal-fixture \
+            env -i PATH=/usr/bin:/bin sh -eu -s <<'FIXTURE'
+          umask 077
+          python3 -IB - <<'PREFLIGHT'
+          import errno
+          import os
+          from pathlib import Path
+          import platform
+          import socket
+
+          assert set(os.getgroups()) <= {1000}
+          assert os.getuid() == os.getgid() == 1000
+          assert platform.machine() == "x86_64"
+          assert 'VERSION_ID="22.04"' in Path("/etc/os-release").read_text().splitlines()
+          status = dict(line.split(":", 1) for line in Path("/proc/self/status").read_text().splitlines())
+          assert status["NoNewPrivs"].strip() == "1" and int(status["CapEff"], 16) == 0
+          assert {name for _, name in socket.if_nameindex()} == {"lo"}
+          assert set(os.environ) <= {"PATH", "PWD", "LC_CTYPE", "SHLVL", "_"}
+          with socket.socket() as connection:
+              connection.settimeout(1)
+              try:
+                  connection.connect(("192.0.2.1", 9))
+              except OSError as error:
+                  assert error.errno in {errno.ENETUNREACH, errno.EHOSTUNREACH, errno.EPERM, errno.EACCES}
+              else:
+                  raise AssertionError("Unexpected external connection")
+          for path in ("/source-catalog", "/assets", "/native-codex", "/native-claude", "/diag"):
+              assert os.statvfs(path).f_flag & os.ST_RDONLY
+          for file in ("/native-codex/bin/codex", "/native-claude/claude"):
+              with Path(file).open("rb") as stream:
+                  header = stream.read(20)
+              assert header[:6] == b"\x7fELF\x02\x01" and int.from_bytes(header[18:20], "little") == 0x3e
+          print("Ubuntu 22.04 x64, read-only inputs, unprivileged user and offline network confirmed.")
+          PREFLIGHT
+          mkdir -m 700 /fixture/account-home /fixture/home /fixture/market
+          env -i PATH=/usr/bin:/bin python3 -IB -c 'from pathlib import Path; assert Path.home() == Path("/fixture/account-home")'
+          export HOME=/fixture/home TMPDIR=/fixture GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+          export GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=file
+          cp -R /source-catalog /fixture/catalog-input.git
+          test "$(stat -c %u /fixture/catalog-input.git)" = "$(id -u)"
+          python3 -IB /diag/prepare_catalog.py
+          status=0
+          python3 -IB /diag/lifecycle.py >/fixture/out.jsonl 2>/fixture/status.log || status=$?
+          python3 -IB /diag/report.py "$status"
+          FIXTURE
