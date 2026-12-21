@@ -63,9 +63,6 @@ def require_host():
     require(status["NoNewPrivs"].strip() == "1"
             and all(int(status[key].strip(), 16) == 0 for key in ("CapEff", "CapPrm", "CapBnd")),
             "runner-capabilities")
-    require(os.readlink("/proc/self/ns/net") != os.environ["FIXTURE_PARENT_NETNS"]
-            and {name for _, name in socket.if_nameindex()} == {"lo"}
-            and len(Path("/proc/net/route").read_text().splitlines()) == 1, "runner-network-namespace")
     descriptors = set()
     for item in os.listdir("/proc/self/fd"):
         try:
@@ -76,6 +73,26 @@ def require_host():
         else:
             descriptors.add(int(item))
     require(descriptors == {0, 1, 2}, "runner-descriptors")
+    namespace = os.readlink("/proc/self/ns/net")
+    parent_namespace = os.environ["FIXTURE_PARENT_NETNS"]
+    require(re.fullmatch(r"net:\[[0-9]+\]", namespace)
+            and re.fullmatch(r"net:\[[0-9]+\]", parent_namespace)
+            and namespace != parent_namespace, "runner-network-namespace")
+    require({name for _, name in socket.if_nameindex()} == {"lo"}, "runner-socket-interfaces")
+    device_rows = Path("/proc/self/net/dev").read_text().splitlines()[2:]
+    require([row.partition(":")[0].strip() for row in device_rows if row.strip()] == ["lo"],
+            "runner-proc-interfaces")
+    for version in (4, 6):
+        result = subprocess.run(["/usr/sbin/ip", "-j", f"-{version}", "route", "show", "table", "all"],
+                                stdin=subprocess.DEVNULL, capture_output=True, timeout=2, check=False)
+        require(result.returncode == 0 and not result.stderr and len(result.stdout) < 4096,
+                f"runner-ipv{version}-route-query")
+        require(json.loads(result.stdout) == [], f"runner-ipv{version}-route-list")
+    # /proc may omit the header when the main IPv4 table is not listed. Only the
+    # validated Netlink dumps above establish that there are no routes.
+    proc_routes = [row.split() for row in Path("/proc/self/net/route").read_text().splitlines() if row.strip()]
+    header = "Iface Destination Gateway Flags RefCnt Use Metric Mask MTU Window IRTT".split()
+    require(not proc_routes or proc_routes == [header], "runner-ipv4-proc-format")
     with socket.socket() as connection:
         connection.settimeout(1)
         try:
@@ -84,6 +101,7 @@ def require_host():
             require(error.errno in (errno.ENETUNREACH, errno.EHOSTUNREACH), "external-route-expectation")
         else:
             raise ValueError("unexpected-external-route")
+    return "header" if proc_routes else "header-absent"
 
 
 def load_product(*, install):
@@ -384,7 +402,7 @@ def coordinator(batch, api, processes):
 
 
 def main():
-    require_host()
+    proc_route_view = require_host()
     child = len(sys.argv) > 1
     api = load_product(install=not child)
     if child:
@@ -406,7 +424,7 @@ def main():
                         for entry in batch.rglob("*")), "cleanup-link")
             shutil.rmtree(batch)
     require(not any(SCRATCH.iterdir()), "private-temp-not-empty")
-    print(json.dumps(result | {"private_temp_empty": True}))
+    print(json.dumps(result | {"private_temp_empty": True, "proc_ipv4_view": proc_route_view}))
     return 0
 
 

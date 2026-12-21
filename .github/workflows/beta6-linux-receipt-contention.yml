@@ -81,6 +81,8 @@ jobs:
           import json
           from pathlib import Path
           report = json.loads(Path("result.json").read_bytes())
+          route_view = report.pop("proc_ipv4_view")
+          assert route_view in {"header", "header-absent"}
           assert report == {
               "concurrent_workers": 12, "same_profile_links": 10, "duplicate_uuid_links": 2,
               "parallel_publications": 96, "lock_wait_observed": True,
@@ -88,6 +90,6 @@ jobs:
               "retry_idempotent": True, "explicit_ack_isolated": True, "agent_processes": False,
               "clipboard": False, "private_temp_empty": True,
           }
-          print(json.dumps(report, sort_keys=True))
+          print(json.dumps(report | {"proc_ipv4_view": route_view}, sort_keys=True))
           PY
           sha256sum result.json
