@@ -7,6 +7,7 @@ import json
 import os
 import platform
 from pathlib import Path
+import re
 import shlex
 import socket
 import stat
@@ -24,6 +25,27 @@ from native_codex import complete_turn, native_environment
 
 HEADER = "X-Claudexx-Fixture-Origin"
 VARIABLE = "CLAUDEXX_TEST_ORIGIN"
+STDERR_LIMIT = 65_536
+CLI_START_SIGNATURES = (
+    (b"app server did not become ready on ", "readiness"),
+    (b"failed to spawn detached app-server process using ", "spawn"),
+    (b"failed to resolve managed Codex binary ", "binary-path"),
+    (b"failed to open stderr log for pid-managed app server ", "stderr-open"),
+    (b"timed out waiting for daemon operation lock ", "operation-lock"),
+    (b"failed to resolve CODEX_HOME", "codex-home"),
+)
+CHILD_START_SIGNATURES = (
+    (b"app-server control socket path exists and is not a socket: ", "socket-collision"),
+    (b"app-server control socket is already in use at ", "socket-collision"),
+    (b"app-server socket directory ", "socket-setup"),
+    (b"socket parent must be ", "socket-setup"),
+    (b"socket directory ", "socket-setup"),
+    (b"untrusted socket directory", "socket-setup"),
+    (b"failed to initialize sqlite state runtime ", "sqlite"),
+    (b"error parsing -c overrides: ", "config"),
+    (b"error loading default config after config error: ", "config"),
+    (b"error loading otel config: ", "config"),
+)
 
 
 class MarkedProvider(pair.FixtureProvider):
@@ -46,10 +68,140 @@ def set_origin_header(home):
         file.write(f'\n[model_providers.fixture.env_http_headers]\n"{HEADER}" = "{VARIABLE}"\n')
 
 
+def stderr_summary(data, *, child=False):
+    if len(data) > STDERR_LIMIT:
+        return "oversized"
+    if not data:
+        return "empty"
+    if not data.endswith(b"\n"):
+        return "incomplete"
+    signatures = CHILD_START_SIGNATURES if child else CLI_START_SIGNATURES
+    for line in data.splitlines():
+        if line.startswith(b"Error: "):
+            message = line.removeprefix(b"Error: ")
+            for signature, label in signatures:
+                if message == signature or (signature.endswith(b" ") and message.startswith(signature)):
+                    return label
+            if child and re.match(rb"[^:]+/(?:config|requirements)\.toml:\d+:\d+: ", message):
+                return "config"
+        if child and (line.startswith(b"fatal runtime error: ")
+                      or re.match(rb"thread '(codex-main|main)' .* panicked at ", line)):
+            return "crash"
+    return "unknown"
+
+
+def cli_os_error(data):
+    if len(data) > STDERR_LIMIT or not data.endswith(b"\n"):
+        return "unavailable"
+    _, separator, causes = data.partition(b"\nCaused by:\n")
+    if not separator:
+        return "absent"
+    for line in causes.splitlines():
+        match = re.fullmatch(rb"\s*(?:\d+: )?[^\r\n]+ \(os error (\d{1,3})\)", line)
+        if match:
+            return {
+                b"1": "operation-denied",
+                b"2": "not-found",
+                b"13": "permission-denied",
+                b"22": "invalid-argument",
+                b"48": "address-in-use",
+                b"61": "connection-refused",
+                b"63": "name-too-long",
+            }.get(match[1], "unknown")
+        if not line.strip():
+            break
+    return "absent"
+
+
+def private_directory(path, *, dir_fd=None):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dir_fd)
+    try:
+        info = os.fstat(fd)
+        if info.st_uid != os.geteuid() or info.st_mode & 0o077:
+            raise PermissionError("fixture directory lacks owner-only permissions")
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def managed_stderr(directory, filename):
+    try:
+        fd = os.open(filename, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+        try:
+            info = os.fstat(fd)
+            if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                    or info.st_uid != os.geteuid() or info.st_mode & 0o077):
+                return "invalid"
+            with os.fdopen(fd, "rb", closefd=False) as stream:
+                return stderr_summary(stream.read(STDERR_LIMIT + 1), child=True)
+        finally:
+            os.close(fd)
+    except FileNotFoundError:
+        return "absent"
+    except OSError:
+        return "unreadable"
+
+
+def artifact(directory, filename, file_type, present="present"):
+    try:
+        info = os.stat(filename, dir_fd=directory, follow_symlinks=False)
+        return present if file_type(info.st_mode) and info.st_uid == os.geteuid() else "invalid"
+    except FileNotFoundError:
+        return "absent"
+    except OSError:
+        return "unreadable"
+
+
+def report_start_failure(home, stderr):
+    stderr.seek(0)
+    data = stderr.read(STDERR_LIMIT + 1)
+    cli = stderr_summary(data)
+    cause = cli_os_error(data)
+    try:
+        if home.resolve(strict=True) != home:
+            raise PermissionError("fixture home is not physical")
+        with ExitStack() as stack:
+            home_fd = private_directory(home)
+            stack.callback(os.close, home_fd)
+            directory = private_directory("app-server-daemon", dir_fd=home_fd)
+            stack.callback(os.close, directory)
+            managed = managed_stderr(directory, "daemon.stderr.log")
+            legacy = managed_stderr(directory, "app-server.stderr.log")
+            daemon_pid = artifact(directory, "daemon.pid", stat.S_ISREG)
+            legacy_pid = artifact(directory, "app-server.pid", stat.S_ISREG)
+            try:
+                control = private_directory("app-server-control", dir_fd=home_fd)
+            except FileNotFoundError:
+                rendezvous = "absent"
+            except OSError:
+                rendezvous = "unreadable"
+            else:
+                stack.callback(os.close, control)
+                rendezvous = artifact(control, transport.CONTROL_SOCKET, stat.S_ISLNK, present="link")
+    except OSError:
+        managed = legacy = daemon_pid = legacy_pid = rendezvous = "unreadable"
+    endpoint = "not-checked"
+    if rendezvous == "link":
+        try:
+            endpoint = "validated" if transport.daemon_socket(home) is not None else "missing"
+        except (OSError, RuntimeError, transport.TransferError):
+            endpoint = "rejected"
+    print(f"Managed start diagnostic: cli={cli} os-error={cause} managed={managed} legacy={legacy} "
+          f"daemon-pid={daemon_pid} legacy-pid={legacy_pid} rendezvous={rendezvous} endpoint={endpoint}", flush=True)
+
+
 def command(binary, action, workspace, env):
-    with tempfile.TemporaryFile() as output:
+    with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as errors:
         result = subprocess.run([binary, "app-server", "daemon", action], env=env, cwd=workspace,
-                                stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.DEVNULL, timeout=35)
+                                stdin=subprocess.DEVNULL, stdout=output,
+                                stderr=errors if action == "start" else subprocess.DEVNULL, timeout=35)
+        if action == "start" and result.returncode:
+            try:
+                report_start_failure(Path(env["CODEX_HOME"]), errors)
+            except Exception:
+                # This report must not change the result of the failed start.
+                pass
         require(not result.returncode, f"daemon-{action}-exit-{result.returncode}")
         output.seek(0)
         data = output.read(65_537)

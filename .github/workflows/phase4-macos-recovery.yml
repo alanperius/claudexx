@@ -159,6 +159,15 @@ jobs:
               -e 'Managed resume check failed: (embedded-control-(socket|marker)|hosted-macos-fixture|unprivileged-linux-fixture|non-loopback-interface|paired-fixture-home|managed-fixture-not-started|managed-origin-marker|native-codex-launcher)' \
               -e '(Managed resume diagnostic failed|Fixture daemon cleanup unverified) \([A-Za-z]+\)\.' \
               "$lab/paired.log" || true
+            stderr_state='absent|empty|incomplete|invalid|oversized|unreadable|unknown'
+            cli_state="$stderr_state|readiness|spawn|binary-path|stderr-open|operation-lock|codex-home"
+            os_state='absent|unavailable|unknown|operation-denied|not-found|permission-denied|invalid-argument|address-in-use|connection-refused|name-too-long'
+            child_state="$stderr_state|socket-collision|socket-setup|sqlite|config|crash"
+            artifact_state='absent|invalid|present|unreadable'
+            link_state='absent|invalid|link|unreadable'
+            endpoint_state='not-checked|validated|missing|rejected'
+            grep -Ex "Managed start diagnostic: cli=($cli_state) os-error=($os_state) managed=($child_state) legacy=($child_state) daemon-pid=($artifact_state) legacy-pid=($artifact_state) rendezvous=($link_state) endpoint=($endpoint_state)" \
+              "$lab/paired.log" || true
             grep -xF -e 'Both native CLI caches match the pinned 32-member Phase 4 package.' \
               -e 'Explicit embedded control confirmed its separate loopback origin.' "$lab/paired.log" || true
             printf 'The isolated macOS paired fixture failed (exit %s).\n' "$exit_code" >&2
