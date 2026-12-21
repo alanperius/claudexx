@@ -1,0 +1,177 @@
+name: Phase 4 WSL2 version rehearsal diagnostic
+
+on:
+  push:
+    branches: [ci/phase4-wsl-release-rehearsal]
+
+permissions:
+  contents: read
+
+jobs:
+  release-rehearsal:
+    if: github.repository == 'alanperius/claudexx' && github.event_name == 'push'
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Rehearse both official CLIs in a disposable WSL2 distribution
+        shell: pwsh
+        env:
+          HOSTED: ${{ runner.environment }}
+        run: |
+          if ($env:GITHUB_ACTIONS -cne 'true' -or
+              $env:GITHUB_REPOSITORY -cne 'alanperius/claudexx' -or
+              $env:GITHUB_REPOSITORY_ID -ne '1496798655' -or
+              $env:GITHUB_EVENT_NAME -cne 'push' -or
+              $env:GITHUB_REF -cne 'refs/heads/ci/phase4-wsl-release-rehearsal' -or
+              $env:HOSTED -cne 'github-hosted' -or
+              $env:RUNNER_OS -cne 'Windows' -or $env:RUNNER_ARCH -cne 'X64') {
+            throw 'The rehearsal requires the designated GitHub-hosted Windows runner.'
+          }
+          $PSNativeCommandUseErrorActionPreference = $false
+          $env:WSLENV = ''
+          $wsl = Join-Path $env:SystemRoot 'System32\wsl.exe'
+          if (!(Test-Path -LiteralPath $wsl -PathType Leaf)) {
+            throw 'The Windows image does not contain wsl.exe.'
+          }
+          $beta4Ref = 'refs/tags/v0.3.0-beta.4'
+          $beta6Ref = 'refs/remotes/origin/release/beta6-candidate'
+          $phase4Ref = 'refs/remotes/origin/ci/phase4-linux-recovery'
+          function Confirm-Ref([string] $ref, [string] $expected) {
+            $actual = & git rev-parse --verify $ref
+            if ($LASTEXITCODE -ne 0 -or $actual -cne $expected) {
+              throw 'The tracked Git snapshot does not match the rehearsal pin.'
+            }
+          }
+          Confirm-Ref 'HEAD' $env:GITHUB_SHA
+          Confirm-Ref 'HEAD^' '0241ea3fcf541adec7f8e980d578016b35bcfb5e'
+          Confirm-Ref "${beta4Ref}^{commit}" '370ded00c69735802074090a846a1a800219c2e9'
+          Confirm-Ref "${beta4Ref}^{tree}" 'cd284a237fdacee9b870c9030bbf0a8f45eec689'
+          Confirm-Ref $beta6Ref 'a28b0dc6df8b4802779e149eaf5a86dd8348bad5'
+          Confirm-Ref "${beta6Ref}^{tree}" 'b6b417a9998f022203793be74be88b46793cc344'
+          Confirm-Ref $phase4Ref '576ec3706d91aecc97796ab09106dd43cf45f30d'
+          Confirm-Ref "${phase4Ref}^" 'b87664c918bc57269e9e090b02a288d4c1e0afab'
+          Confirm-Ref "${phase4Ref}^^{tree}" 'ade0e5839695b92ab02737cb1c7c2d1bcf30baa9'
+
+          $name = 'ClaudexxFixture' + [guid]::NewGuid().ToString('N')
+          $registry = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss'
+          function Find-OwnRegistration {
+            if (Test-Path -LiteralPath $registry) {
+              foreach ($key in Get-ChildItem -LiteralPath $registry) {
+                $metadata = Get-ItemProperty -LiteralPath $key.PSPath
+                if ($metadata.DistributionName -ieq $name) { $metadata }
+              }
+            }
+          }
+          if (@(Find-OwnRegistration).Count -ne 0) {
+            throw 'The generated distribution name is already in use.'
+          }
+          $fixture = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) $name
+          New-Item -ItemType Directory -Path $fixture | Out-Null
+          $image = Join-Path $fixture 'ubuntu-base.tar.gz'
+          $location = Join-Path $fixture 'root'
+          $attempted = $false
+          $registered = $false
+          $cleanupFailed = $false
+          try {
+            $payload = Join-Path $fixture 'payload'
+            New-Item -ItemType Directory -Path $payload | Out-Null
+            $manifest = [Collections.Generic.List[string]]::new()
+            function Confirm-Artifact([string] $file, [string] $digest) {
+              if ((Get-FileHash -LiteralPath (Join-Path $payload $file) -Algorithm SHA256).Hash -ine $digest) {
+                throw 'A pinned rehearsal artifact did not pass checksum verification.'
+              }
+              $manifest.Add("$digest  $file")
+            }
+            function Get-VerifiedArtifact([string] $uri, [string] $file, [string] $digest) {
+              Invoke-WebRequest -TimeoutSec 120 -Uri $uri -OutFile (Join-Path $payload $file)
+              Confirm-Artifact $file $digest
+            }
+            & git bundle create (Join-Path $payload 'source.bundle') $beta4Ref $beta6Ref $phase4Ref
+            if ($LASTEXITCODE -ne 0) { throw 'The pinned Git source bundle could not be created.' }
+            $bundleDigest = (Get-FileHash -LiteralPath (Join-Path $payload 'source.bundle') -Algorithm SHA256).Hash.ToLowerInvariant()
+            $manifest.Add("$bundleDigest  source.bundle")
+            Get-VerifiedArtifact 'https://github.com/alanperius/claudexx/releases/download/v0.3.0-beta.4/claudexx-v0.3.0-beta.4.zip' 'beta4.zip' 'ef832b4de89dad57c9c0ae8135ab0a1bb5f17e87edf82c0781f56ccc0b3a398c'
+            Get-VerifiedArtifact 'https://github.com/openai/codex/releases/download/rust-v0.178.0/codex-package-x86_64-unknown-linux-musl.tar.gz' 'codex.tar.gz' '493626d618ba486c9322d273f475d28ab55d45301c4827f148b702a39377a84d'
+            Get-VerifiedArtifact 'https://downloads.claude.ai/claude-code-releases/2.1.347/linux-x64/claude' 'claude.bin' '4e4eea994ca6eb684ac161b897e1871aa286d900b57cd7a0a813c96cdc394fb9'
+            function Copy-TrackedHelper([string] $source, [string] $file) {
+              $output = Join-Path $payload $file
+              $body = [IO.File]::ReadAllText((Join-Path $env:GITHUB_WORKSPACE $source))
+              [IO.File]::WriteAllText($output, $body.Replace("`r`n", "`n"))
+              $wanted = & git rev-parse "HEAD:$source"
+              if ($LASTEXITCODE -ne 0) { throw 'A rehearsal helper is not tracked.' }
+              $actual = & git hash-object --no-filters $output
+              if ($LASTEXITCODE -ne 0 -or $actual -cne $wanted) {
+                throw 'A copied rehearsal helper does not match its stored Git blob.'
+              }
+              $digest = (Get-FileHash -LiteralPath $output -Algorithm SHA256).Hash.ToLowerInvariant()
+              $manifest.Add("$digest  $file")
+            }
+            Copy-TrackedHelper '.github/diagnostics/phase4-wsl-release-rehearsal/guest.sh' 'guest.sh'
+            Copy-TrackedHelper '.github/diagnostics/phase4-linux-release-rehearsal/lifecycle.py' 'lifecycle.py'
+            Copy-TrackedHelper '.github/diagnostics/phase4-linux-release-rehearsal/prepare_catalog.py' 'prepare_catalog.py'
+            Copy-TrackedHelper '.github/diagnostics/phase4-linux-release-rehearsal/report.py' 'report.py'
+            [IO.File]::WriteAllText((Join-Path $payload 'SHA256SUMS'), ($manifest -join "`n") + "`n")
+
+            Invoke-WebRequest -TimeoutSec 120 -Uri 'https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/ubuntu-base-24.04.5-base-amd64.tar.gz' -OutFile $image
+            $expected = 'e77b6f10c2590cef872b33ee9f635a0e3fd1f57fb074c0e52b5c7f56147a0c86'
+            if ((Get-FileHash -LiteralPath $image -Algorithm SHA256).Hash -ine $expected) {
+              throw 'The Canonical Ubuntu Base checksum did not match.'
+            }
+            $attempted = $true
+            & $wsl --import $name $location $image --version 2 *> $null
+            if ($LASTEXITCODE -ne 0) {
+              throw "The preinstalled WSL runtime rejected the version 2 import (exit $LASTEXITCODE)."
+            }
+            $registered = $true
+            $inventory = ((& $wsl --list --verbose 2>$null) -join "`n") -replace '\x00', ''
+            $own = @(Find-OwnRegistration)
+            if ($LASTEXITCODE -ne 0 -or $own.Count -ne 1 -or $own[0].Version -ne 2 -or
+                $inventory -notmatch "(?m)^[ \t]*(?:\*[ \t]*)?${name}[ \t]+[^\r\n]+[ \t]+2[ \t]*\r?$") {
+              throw 'The imported distribution was not listed with version 2.'
+            }
+            $guestPath = ((& $wsl --distribution $name --user root --cd / --exec /usr/bin/wslpath -a -u $payload 2>$null) -join "`n").Trim()
+            if ($LASTEXITCODE -ne 0 -or $guestPath -notmatch "^/mnt/[a-z]/[^\r\n]+/${name}/payload$") {
+              throw 'The guest did not locate the dedicated fixture payload.'
+            }
+            $report = @(& $wsl --distribution $name --user root --cd / --exec /usr/bin/env -i HOME=/root PATH=/usr/sbin:/usr/bin:/bin /bin/sh -eu "$guestPath/guest.sh" $guestPath 2>$null)
+            if ($LASTEXITCODE -ne 0) {
+              foreach ($line in $report) {
+                if ($line -cmatch '^Preparation failed: fixture-[A-Za-z0-9-]{1,80}$' -or
+                    $line -ceq 'The disposable WSL distribution could not install fixture prerequisites.') { Write-Output $line }
+              }
+              throw "The isolated WSL2 rehearsal failed (exit $LASTEXITCODE)."
+            }
+            if ($report.Count -ne 11 -or
+                $report[0] -cne 'WSL2 Ubuntu 24.04 x64 with private ext4, unprivileged user, loopback and no Windows mounts confirmed.') {
+              throw 'The guest did not emit the complete rehearsal report.'
+            }
+            foreach ($line in $report[1..10]) {
+              if ($line.Length -gt 4096 -or $line -cnotmatch '^\{[A-Za-z0-9" .,:_{}-]+\}$') {
+                throw 'The guest returned an unexpected rehearsal record.'
+              }
+              $null = ConvertFrom-Json -InputObject $line -ErrorAction Stop
+            }
+            $report | Write-Output
+          } finally {
+            if ($registered) {
+              & $wsl --unregister $name *> $null
+              $cleanupFailed = $LASTEXITCODE -ne 0 -or @(Find-OwnRegistration).Count -ne 0
+              if ($cleanupFailed) {
+                Write-Warning 'The disposable distribution could not be unregistered. Its files are left for runner teardown.'
+              }
+            }
+            if ((!$attempted -or $registered) -and !$cleanupFailed) {
+              try {
+                Remove-Item -LiteralPath $fixture -Recurse -Force -ErrorAction Stop
+              } catch {
+                $cleanupFailed = $true
+                Write-Warning 'The temporary files are left for runner teardown.'
+              }
+            }
+          }
+          if ($cleanupFailed) { throw 'The WSL2 rehearsal fixture did not clean up successfully.' }
+          Write-Output 'Disposable WSL2 rehearsal distribution cleanup confirmed.'
