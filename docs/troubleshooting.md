@@ -47,6 +47,18 @@ not match.
 
 Preview recovery using `--recover-injection --preview` with the original Claude UUID or linked Codex UUID. Run again without `--preview` to unblock future transfers. The patch preserves the batch as unconfirmed and excludes it from later automatic injection. Its complete evidence remains accessible through `codexp history`. The installed App Server's item list does not expose raw injected context as an independently verifiable delivery receipt. The local recovery sends no request to Codex. Bindings created by pre-recovery code may lack the saved excerpt manifest and remain blocked for inspection.
 
+## Claudexx reports full storage or denied local access
+
+For full storage, free space where Claudexx keeps its state and try the command
+again. For denied access or read-only storage, check access to the selected
+Claude profile, Claudexx state and Codex home. Keep the existing binding and
+its profile while you check them.
+
+If return preparation was interrupted, run `/to-claude` again in the linked Claude tab
+to check the update. That check can reuse the receipt if preparation finished
+before the interruption. Use the [unconfirmed update instructions](#recover-an-unconfirmed-claude-update)
+when you explicitly want to offer an earlier preview again.
+
 ## SQLite recovery or a replaced source
 
 If a writer stops abruptly, rerun the writable transfer to let SQLite recover its own committed revision before ingesting. A history-only query keeps its read-only behavior. An unexpected transcript replacement, a changed prefix or a divergent native turn is checked against the prior binding. Where the source cannot be verified, the prior valid state remains available.

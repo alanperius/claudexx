@@ -78,7 +78,7 @@ function harness(t, opts = {}) {
     } },
     process: { run: async (argv, options) => {
       taps.process.push({ argv, options });
-      return { exitCode: 0 };
+      return opts.returnResult ?? { exitCode: 0 };
     }, spawn: async function* (options) {
       const { argv } = options;
       taps.process.push({ argv, options });
@@ -94,7 +94,7 @@ function harness(t, opts = {}) {
         cwd: options.cwd, encoding: "utf8", input: options.input,
         env: {
           HOME: home, PATH: [fakeBin, process.env.PATH ?? "/usr/bin:/bin"].join(":"),
-          CLAUDE_CONFIG_DIR: opts.invalidProfile ? join(home, ".claude") : profile,
+          ...(opts.missingProfile ? {} : { CLAUDE_CONFIG_DIR: opts.invalidProfile ? join(home, ".claude") : profile }),
           CODEXP_HOME: join(home, "state"), CODEX_HOME: join(home, "codex"),
           ...(opts.unverified ? { FIXTURE_UNVERIFIED: "1" } : {}),
         },
@@ -351,6 +351,25 @@ test("does not run background, SDK or remote requests", async (t) => {
   assert.match((await run("to-codex")).text, /saved transcript on this machine/);
   assert.equal(taps.process.length, 0);
   assert.equal(taps.copies.length, 0);
+});
+
+test("shows the profile setup instruction from the bridge and stops before copying", async (t) => {
+  const { run, taps } = harness(t, { missingProfile: true });
+  const result = await run("to-codex");
+  assert.match(result.text, /Set CLAUDE_CONFIG_DIR to a separate Claude Code profile/);
+  assert.equal(result.isTextDisplayOnly, true);
+  assert.equal(taps.copies.length, 0);
+  assert.equal(taps.statuses.at(-1), undefined);
+});
+
+test("shows a structured return diagnostic from a nonzero process without copying", async (t) => {
+  const message = "Return preparation was interrupted. In the linked Claude tab, run /to-claude again to check the update.";
+  const { run, taps } = harness(t, { returnResult: { exitCode: 1, stdout: JSON.stringify({ error: message }) } });
+  const result = await run("to-claude");
+  assert.equal(result.text, `Claudexx: ${message}`);
+  assert.equal(result.isTextDisplayOnly, true);
+  assert.equal(taps.copies.length, 0);
+  assert.equal(taps.statuses.at(-1), undefined);
 });
 
 test("rejects mismatched UUIDs, default profiles and conflicting flags without clipboard writes", async (t) => {

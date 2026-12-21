@@ -390,6 +390,108 @@ class DevelopTest(unittest.TestCase):
             self.assertEqual(state["resume_receipt"], current["receipt"])
             self.assertNotIn("return_checkpoint", state)
 
+    def diagnostic_mod_result(self, command):
+        payload = {"session_id": self.sid, "transcript_path": str(self.source), "command_args": ""}
+        output, error = io.StringIO(), io.StringIO()
+        env = {"HOME": str(self.root), "CLAUDE_CONFIG_DIR": str(self.profile)}
+        with (patch.dict(os.environ, env, clear=True), patch.object(c, "configure"),
+              patch.object(c.sys, "stdin", io.StringIO(json.dumps(payload))),
+              contextlib.redirect_stdout(output), contextlib.redirect_stderr(error)):
+            code = command()
+        self.assertEqual(error.getvalue(), "")
+        self.assertEqual(code, 1)
+        result = json.loads(output.getvalue())
+        self.assertEqual(set(result), {"error"})
+        self.assertNotIn("fixture failure with a private filename", result["error"])
+        return result["error"]
+
+    def test_forward_mod_classifies_local_failures_without_raw_paths(self):
+        before = self.state_path.read_bytes()
+        space = "storage is full"
+        denied = "access was denied or storage is read-only"
+        detail = "fixture failure with a private filename"
+        cases = [
+            (OSError(errno.ENOSPC, detail, str(self.root)), space),
+            (OSError(errno.EROFS, detail), denied),
+            (PermissionError(errno.EACCES, detail), denied),
+            (OSError(errno.EINVAL, detail), "isolated Claude Code profile"),
+            (sqlite3.OperationalError(detail), "isolated Claude Code profile"),
+        ]
+        for label, expected in (("SQLITE_FULL", space), ("SQLITE_READONLY", denied)):
+            code = getattr(sqlite3, label, None)
+            if code is not None:
+                error = sqlite3.OperationalError(detail)
+                error.sqlite_errorcode = code | 0x100 if label == "SQLITE_READONLY" else code
+                cases.append((error, expected))
+        for failure, expected in cases:
+            with self.subTest(expected=expected), patch.object(c, "prepare_and_launch", side_effect=failure):
+                actual = self.diagnostic_mod_result(lambda: c.mod_command(self.profile, self.root / "codexp.py"))
+                self.assertIn(expected, actual)
+                self.assertNotIn(str(self.root), actual)
+                self.assertEqual(self.state_path.read_bytes(), before)
+
+    def test_pull_mod_reports_enospc_at_the_real_binding_write(self):
+        with self.return_fixture():
+            records = [{"kind": "userMessage", "text": "Fictitious return."}]
+            value = bridge.prepare(self.directory, self.state, self.state_path, records, (None, []), [])
+            before = self.state_path.read_bytes()
+            failure = OSError(errno.ENOSPC, "fixture failure with a private filename", str(self.state_path))
+            with patch.object(h, "atomic_json", side_effect=failure) as write:
+                actual = self.diagnostic_mod_result(lambda: c.mod_return(self.profile))
+                self.assertEqual(write.call_args.args[0], self.state_path)
+            self.assertIn("storage is full", actual)
+            self.assertNotIn(str(self.state_path), actual)
+            self.assertEqual(self.state_path.read_bytes(), before)
+            self.assertEqual(bridge.pending_packet(self.directory, json.loads(before)), value)
+
+    def test_pull_mod_reports_interrupt_before_and_after_binding_write_without_replay(self):
+        with self.return_fixture():
+            marker = "Fictitious turn for recovery."
+            records = [{"kind": "userMessage", "text": marker}]
+            value = bridge.prepare(self.directory, self.state, self.state_path, records, (None, []), [])
+            pristine = self.state_path.read_bytes()
+            write = h.atomic_json
+            for after_write in (False, True):
+                write(self.state_path, json.loads(pristine))
+
+                def interrupt(path, state):
+                    self.assertEqual(path, self.state_path)
+                    if after_write:
+                        write(path, state)
+                    raise KeyboardInterrupt
+
+                with self.subTest(after_write=after_write), patch.object(h, "atomic_json", side_effect=interrupt):
+                    message = self.diagnostic_mod_result(lambda: c.mod_return(self.profile))
+                self.assertIn("interrupted", message)
+                self.assertIn("/to-claude", message)
+                saved = json.loads(self.state_path.read_bytes())
+                self.assertEqual(saved["return_pending"]["receipt"], value["receipt"])
+                self.assertEqual("next_prompt_receipt" in saved, after_write)
+                self.assertNotIn("return_checkpoint", saved)
+                self.return_event(pull=True)
+                delivery = self.return_event()["hookSpecificOutput"]["additionalContext"]
+                self.assertEqual(delivery.count(marker), 1)
+                self.assertIsNone(self.return_event())
+                self.assertNotIn("return_checkpoint", json.loads(self.state_path.read_bytes()))
+
+    def test_plugin_profile_diagnostics_preserve_explicit_profile_requirement(self):
+        fake_home = self.root / "initial home"
+        fake_home.mkdir()
+        with patch.dict(os.environ, {"HOME": str(fake_home)}, clear=True):
+            with self.assertRaisesRegex(h.TransferError, "CLAUDE_CONFIG_DIR"):
+                c.plugin_profile(None)
+        alternative = self.root / "another isolated profile"
+        alternative.mkdir()
+        with patch.dict(os.environ, {"HOME": str(fake_home), "CLAUDE_CONFIG_DIR": str(self.profile)}, clear=True):
+            with self.assertRaisesRegex(h.TransferError, "Reopen"):
+                c.plugin_profile(alternative)
+            self.assertEqual(c.plugin_profile(self.profile), self.profile)
+        with patch.dict(os.environ, {"HOME": str(fake_home), "CLAUDE_CONFIG_DIR": str(fake_home / ".claude")},
+                        clear=True):
+            with self.assertRaisesRegex(h.TransferError, "outside the authorized boundary"):
+                c.plugin_profile(None)
+        self.assertFalse((fake_home / ".claude").exists())
+
     def test_return_delta_reads_only_the_verified_file_descriptor(self):
         receipt = str(uuid.uuid4())
         delta = bridge.delta_path(self.directory, receipt)
