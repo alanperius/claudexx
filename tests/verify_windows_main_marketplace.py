@@ -1,7 +1,7 @@
 """Install the exact public main catalog as an ordinary hosted Windows user."""
 
 import argparse
-from contextlib import redirect_stdout
+from contextlib import contextmanager, redirect_stdout
 import ctypes
 import hashlib
 import json
@@ -47,6 +47,19 @@ ASSETS = {
 def require(condition, label):
     if not condition:
         raise RuntimeError(label)
+
+
+@contextmanager
+def stage(label):
+    print(f"{label} begin", flush=True)
+    try:
+        yield
+    except OSError as error:
+        number = getattr(error, "winerror", None)
+        if type(number) is int:
+            print(f"{label} winerror-{number}", flush=True)
+        raise
+    print(f"{label} ok", flush=True)
 
 
 def command(label, arguments, directory, env, *, timeout=60, limit=65536):
@@ -110,7 +123,46 @@ def verify_source(label, metadata, expected):
             f"{label}-source-identity")
 
 
+def asset_hashes(directory):
+    require(directory.resolve(strict=True) == directory, "asset-physical-directory")
+    hashes = {}
+    for path in directory.rglob("*"):
+        observed = path.lstat()
+        require(not observed.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT, "asset-reparse")
+        if stat.S_ISDIR(observed.st_mode):
+            continue
+        require(stat.S_ISREG(observed.st_mode), "asset-file-type")
+        with path.open("rb") as stream:
+            hashes[path.relative_to(directory).as_posix()] = hashlib.file_digest(stream, "sha256").hexdigest()
+    require(bool(hashes), "asset-inventory-empty")
+    return hashes
+
+
+def verify_guest_inputs(args, root):
+    from codexp_cli.windows_files import opened
+
+    with stage("private-staging-canary"):
+        require(args.canary.parent.parent == root.parent and args.canary.name == "owner-only-canary"
+                and args.canary.parent.name.startswith("cx-market-assets-"), "canary-path")
+        try:
+            with opened(args.canary):
+                raise RuntimeError("private-staging-accessible")
+        except PermissionError as error:
+            require(getattr(error, "winerror", None) == 5, "canary-unexpected-denial")
+    with stage("guest-asset-read"):
+        assets = root / "assets"
+        require(args.codex.is_relative_to(assets / "codex") and args.claude == assets / "claude.exe"
+                and all(path.resolve(strict=True) == path for path in (args.codex, args.claude)),
+                "guest-binary-path")
+        manifest = (root / "assets.json").read_bytes()
+        require(hashlib.sha256(manifest).hexdigest() == args.assets_sha256, "guest-manifest-sha")
+        require(asset_hashes(assets) == json.loads(manifest), "guest-asset-bytes")
+        for path in (args.codex, args.claude):
+            check_machine(path, ASSETS[args.architecture][1])
+
+
 def install(args, root):
+    verify_guest_inputs(args, root)
     workspace = root / "workspace"
     workspace.mkdir()
     work = root / "public HTTPS fixture"
@@ -128,17 +180,18 @@ def install(args, root):
         "OPENAI_BASE_URL": "http://127.0.0.1:1/v1", "ANTHROPIC_BASE_URL": "http://127.0.0.1:1",
     }
     query = [git, "ls-remote", "--exit-code", "--symref", REPO, "HEAD", "refs/heads/main"]
-    public_head(command("public-head-before", query, workspace, env))
-    require(command("pre-checkout-crlf-policy", [git, "config", "--type=bool", "--get", "core.autocrlf"],
-                    workspace, env).strip() == b"true", "pre-checkout-crlf")
-    command("git-anonymous-checkout", [git, "clone", "--quiet", "--single-branch", "--depth", "1",
-                                     "--no-tags", "--branch", "main", REPO, checkout], workspace, env)
-    require(command("checkout-revision", [git, "rev-parse", "HEAD", "HEAD^{tree}"], checkout, env).splitlines()
-            == [COMMIT.encode(), TREE.encode()], "checkout-pins")
-    require(command("git-launcher-mode", [git, "ls-tree", "HEAD", "--", "plugins/claudexx/bin/codexp"],
-                    checkout, env).startswith(b"100755 blob "), "git-launcher-mode")
-    expected = package(root / "package.zip")
-    verify_inventory(checkout / "plugins" / "claudexx", expected)
+    with stage("checkout"):
+        public_head(command("public-head-before", query, workspace, env))
+        require(command("pre-checkout-crlf-policy", [git, "config", "--type=bool", "--get", "core.autocrlf"],
+                        workspace, env).strip() == b"true", "pre-checkout-crlf")
+        command("git-anonymous-checkout", [git, "clone", "--quiet", "--single-branch", "--depth", "1",
+                                         "--no-tags", "--branch", "main", REPO, checkout], workspace, env)
+        require(command("checkout-revision", [git, "rev-parse", "HEAD", "HEAD^{tree}"], checkout, env).splitlines()
+                == [COMMIT.encode(), TREE.encode()], "checkout-pins")
+        require(command("git-launcher-mode", [git, "ls-tree", "HEAD", "--", "plugins/claudexx/bin/codexp"],
+                        checkout, env).startswith(b"100755 blob "), "git-launcher-mode")
+        expected = package(root / "package.zip")
+        verify_inventory(checkout / "plugins" / "claudexx", expected)
 
     local = {**env, "GIT_ALLOW_PROTOCOL": "file"}
     for label, binary, home, catalog, action, version in (
@@ -154,11 +207,13 @@ def install(args, root):
             vendor["CODEX_HOME"] = str(other)
         require(not list(profile.iterdir()), f"{label}-empty-profile")
         short_version = b"0.178.0" if label == "codex" else b"2.1.347"
-        require(command(f"{label}-version", [binary, "--version"], workspace, vendor).strip() in (version, short_version),
-                f"{label}-cli-version")
+        with stage(f"{label}-version"):
+            require(command(f"{label}-version", [binary, "--version"], workspace, vendor).strip()
+                    in (version, short_version), f"{label}-cli-version")
         identity = f"claudexx@{catalog}"
-        command(f"{label}-marketplace-add", [binary, "plugin", "marketplace", "add", checkout], workspace, vendor)
-        command(f"{label}-plugin-install", [binary, "plugin", action, identity], workspace, vendor)
+        with stage(f"{label}-install"):
+            command(f"{label}-marketplace-add", [binary, "plugin", "marketplace", "add", checkout], workspace, vendor)
+            command(f"{label}-plugin-install", [binary, "plugin", action, identity], workspace, vendor)
         cache = profile / "plugins" / "cache" / catalog / "claudexx" / VERSION
         verify_inventory(cache, expected)
         if label == "codex":
@@ -229,7 +284,9 @@ def prepare(architecture, scratch, env):
             file.write(source)
 
     archive = scratch / "codex.tar.gz"
-    claude = scratch / "claude.exe"
+    assets = scratch / "assets"
+    assets.mkdir()
+    claude = assets / "claude.exe"
     system = Path(env["SYSTEMROOT"]) / "System32"
     for url, path, digest in (
         (f"https://github.com/openai/codex/releases/download/rust-v0.178.0/codex-package-{target}.tar.gz",
@@ -241,7 +298,7 @@ def prepare(architecture, scratch, env):
                              "--output", path, url], ROOT, env, timeout=130)
         with path.open("rb") as stream:
             require(hashlib.file_digest(stream, "sha256").hexdigest() == digest, "download-sha")
-    bins = scratch / "codex"
+    bins = assets / "codex"
     bins.mkdir()
     command("extract-codex", [system / "tar.exe", "-xzf", archive, "-C", bins], ROOT, env)
     codex, = bins.rglob("codex.exe")
@@ -263,23 +320,38 @@ def launch(architecture):
     git = Path(env["SYSTEMROOT"]).parent / "Program Files" / "Git" / "cmd" / "git.exe"
     require(command("diagnostic-revision", [git, "rev-parse", "HEAD"], ROOT, env).strip() == env["GITHUB_SHA"].encode(),
             "diagnostic-revision")
-    require(command("diagnostic-base", [git, "rev-parse", "HEAD^", "HEAD^^{tree}"], ROOT, env).splitlines()
+    require(command("diagnostic-base", [git, "rev-parse", f"{COMMIT}^{{commit}}", f"{COMMIT}^{{tree}}"],
+                    ROOT, env).splitlines()
             == [COMMIT.encode(), TREE.encode()], "diagnostic-base")
+    command("diagnostic-ancestry", [git, "merge-base", "--is-ancestor", COMMIT, "HEAD"], ROOT, env)
+    command("diagnostic-product-parity", [git, "diff", "--exit-code", COMMIT, "HEAD", "--",
+                                         ".gitattributes", ".agents", ".claude-plugin", "plugins/claudexx"], ROOT, env)
     with tempfile.TemporaryDirectory(prefix="cx-market-assets-", dir=env["RUNNER_TEMP"]) as temporary:
         scratch = Path(temporary).resolve(strict=True)
         product = scratch / "package.zip"
         command("build-package", [sys.executable, "-B", "tools/build_plugin.py", product], ROOT, env)
         package(product)
         codex, claude = prepare(architecture, scratch, env)
+        assets = scratch / "assets"
+        hashes = asset_hashes(assets)
+        manifest = json.dumps(hashes, sort_keys=True).encode()
+        canary = scratch / "owner-only-canary"
+        canary.write_bytes(b"synthetic staging canary")
+        require(canary.read_bytes() == b"synthetic staging canary", "creator-canary-read")
         from windows_temporary_account import fixture, guest_directories, require_hosted_fixture, run_on_desktop, temporary_account
 
         require_hosted_fixture()
         with temporary_account() as account, guest_directories(account[2]) as (root, guest):
             shutil.copyfile(product, root / "package.zip")
+            copy = root / "assets"
+            shutil.copytree(assets, copy, copy_function=shutil.copyfile)
+            require(asset_hashes(copy) == hashes, "guest-staging-copy")
+            (root / "assets.json").write_bytes(manifest)
             with fixture.fixture_desktop(account[2]) as desktop:
                 report = root / "result.txt"
                 args = ["--guest", "--report", str(report), "--architecture", architecture,
-                        "--codex", str(codex), "--claude", str(claude)]
+                        "--codex", str(copy / codex.relative_to(assets)), "--claude", str(copy / claude.relative_to(assets)),
+                        "--canary", str(canary), "--assets-sha256", hashlib.sha256(manifest).hexdigest()]
                 outcome = run_on_desktop(account, Path(__file__), args, guest, desktop, deadline_ms=420_000)
                 if report.is_file() and report.stat().st_size <= 4096:
                     print(report.read_text(encoding="utf-8"), end="")
@@ -294,10 +366,13 @@ def main():
     parser.add_argument("--report", type=Path)
     parser.add_argument("--codex", type=Path)
     parser.add_argument("--claude", type=Path)
+    parser.add_argument("--canary", type=Path)
+    parser.add_argument("--assets-sha256")
     args = parser.parse_args()
     if not args.guest:
         launch(args.architecture)
         return
+    require(all((args.report, args.codex, args.claude, args.canary, args.assets_sha256)), "guest-arguments")
     root = Path(os.environ["CLAUDEXX_HOSTED_FIXTURE_ROOT"]).resolve(strict=True)
     require(args.report == root / "result.txt" and Path(os.environ["CODEX_HOME"]) == root / "codex", "guest-root")
     with args.report.open("x", encoding="utf-8") as report, redirect_stdout(report):
