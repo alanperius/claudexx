@@ -5,6 +5,7 @@ from functools import partial
 import json
 import os
 from pathlib import Path
+import re
 import socket
 import subprocess
 import sys
@@ -98,6 +99,62 @@ def prove_embedded_control(binary, provider, marker):
     print("Explicit embedded control confirmed its separate loopback origin.", flush=True)
 
 
+def log_receipt_timeout(number, terminal, binding, prior, thread, anthropic, openai):
+    data = json.loads(binding.read_bytes())
+    pending = (data.get("return_pending") or {}).get("receipt")
+    expected = re.search(rf"Codex-cycle-{number}-[a-f0-9]{{24}}", json.dumps(openai.received[-1:]))
+    finalized = None
+    if expected:
+        try:
+            finalized = terminal.marker_in_finalized_history(expected[0])
+        except (AssertionError, KeyError, OSError, ValueError, codexp.h.TransferError):
+            pass
+    print("WSL2 fresh receipt timeout: " + json.dumps({
+        "round": number, "path": "push" if number % 2 else "pull",
+        "same_thread": data.get("thread_id") == thread,
+        "receipt_changed": bool(pending and pending != prior),
+        "next_prompt_matches": bool(pending and data.get("next_prompt_receipt") == pending),
+        "resume_matches": bool(pending and data.get("resume_receipt") == pending),
+        "finalized_codex_marker": finalized,
+        "verified_skill_submissions": terminal.fixture_skill_submissions,
+        "anthropic_requests": len(anthropic.captured), "openai_requests": len(openai.received),
+    }, sort_keys=True), flush=True)
+
+
+def verified_composer(terminal_type, original_exercise):
+    class CheckedCodex(terminal_type):
+        fixture_skill_submissions = 0
+
+        def send(self, value):
+            skill_selected = value == b"\r" and self.selected_skill_pending
+            result = super().send(value)
+            if skill_selected:
+                self.fixture_skill_submissions += 1
+            return result
+
+    def exercise(claude, terminal, anthropic, openai, binding, board, sid, thread, rounds):
+        original_guard = pair.wait_for_armed_receipt
+        number = 0
+
+        def guarded(binding_file, prior, thread_id, drain, *args, **kwargs):
+            nonlocal number
+            number += 1
+            try:
+                return original_guard(binding_file, prior, thread_id, drain, *args, **kwargs)
+            except AssertionError:
+                try:
+                    log_receipt_timeout(number, terminal, binding_file, prior, thread_id, anthropic, openai)
+                except Exception:
+                    # Classification must preserve the fixture's original failure.
+                    pass
+                raise
+
+        with patch.object(pair, "wait_for_armed_receipt", guarded):
+            return original_exercise(claude, terminal, anthropic, openai, binding, board, sid, thread, rounds)
+
+    return CheckedCodex, exercise
+
+
 def run(claude, binary, rounds):
     require(sys.platform == "linux" and os.geteuid() == 1000, "Expected the unprivileged Linux fixture.")
     require([name for _, name in socket.if_nameindex()] == ["lo"], "The fixture contains a non-loopback interface.")
@@ -149,13 +206,21 @@ def run(claude, binary, rounds):
 
     sys.argv = ["native_agent_pair", "--claude", claude, "--rounds", str(rounds)]
     require(binary == pair.shutil.which("codex"), "Unexpected native Codex launcher.")
-    with patch.object(pair, "FixtureProvider", MarkedProvider), patch.object(pair, "start_clis", observe):
+    with ExitStack() as stack:
+        if os.environ.get("CLAUDEXX_WSL_VERIFY_COMPOSER") == "1":
+            from observer import ObservedCodex
+            terminal, exercise = verified_composer(ObservedCodex, pair.exercise_rounds)
+            stack.enter_context(patch.object(pair, "Terminal", terminal))
+            stack.enter_context(patch.object(pair, "exercise_rounds", exercise))
+            print("Codex skill submission is checked against the live WSL2 composer.", flush=True)
+        stack.enter_context(patch.object(pair, "FixtureProvider", MarkedProvider))
+        stack.enter_context(patch.object(pair, "start_clis", observe))
         pair.main()
 
 
 def failure_checkpoint(error):
     modules = {"managed_resume.py": "managed-resume", "probe_native_managed_resume.py": "managed-resume",
-               "native_agent_pair.py": "agent-pair", "native_codex.py": "native-codex",
+               "native_agent_pair.py": "agent-pair", "native_codex.py": "native-codex", "observer.py": "codex-composer",
                "transport.py": "transport", "codexp.py": "bridge"}
     frames = []
     trace = error.__traceback__

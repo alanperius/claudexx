@@ -18,7 +18,7 @@ INPUT_SCREENS = ("ready composer", "visible draft")
 BLOCKERS = ("quick safety check", "do you want to use this api key?", "esc to interrupt")
 QUESTION = re.compile(r"Native Claude fixture question (\d+)\. What changed\?")
 CODEX_MODAL = ("1 hook is new or changed", "approve this request", "confirm $to-claude", "do you trust this",
-               "this conversation is open in another app", "use session directory")
+               "this conversation is open in another app", "use session directory", "esc to interrupt")
 CODEX_SKILL = "$claudexx:to-claude"
 
 

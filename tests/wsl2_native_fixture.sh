@@ -173,6 +173,7 @@ shutil.rmtree(root)
 
 run(["tests/run_regression.py"], check=True)
 run([str(stage / "fresh-receipt.py")], check=True, env=pair_env)
+pair_env["CLAUDEXX_WSL_VERIFY_COMPOSER"] = "1"
 with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
     result = run(["tests/native_codex_plugin.py", "--beta4", sys.argv[2]], stdout=stdout, stderr=stderr)
     if result.returncode != 0:
