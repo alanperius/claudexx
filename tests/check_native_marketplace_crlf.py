@@ -163,9 +163,14 @@ def trace_summary(path):
     exits = sorted({event['code'] for event in related if event.get('sid') in clones
                     and event.get('event') == 'exit' and type(event.get('code')) is int
                     and 0 <= event['code'] <= 255})
-    messages = [event['msg'].lower() for event in related if event.get('event') == 'error'
-                and isinstance(event.get('msg'), str)]
-    errors = sorted({category for message in messages for marker, category in TRACE_ERRORS.items() if marker in message})
+    error_events = [event for event in related if event.get('event') == 'error']
+    messages = [event['msg'].lower() for event in error_events if isinstance(event.get('msg'), str)]
+    errors = {category for message in messages for marker, category in TRACE_ERRORS.items() if marker in message}
+    for event in error_events:
+        if event.get('fmt') == 'missing config value %s' and event.get('msg') == 'missing config value GIT_CONFIG_VALUE_0':
+            errors.add('missing-empty-credential-helper-override')
+        if event.get('fmt') == 'unable to parse command-line config':
+            errors.add('command-line-config-invalid')
     options = sorted({option for argv in arguments for arg in argv if isinstance(arg, str)
                       and (option := arg.split('=', 1)[0]) in CLONE_OPTIONS})
     destination_lengths = {len(argv[-1]) for argv in arguments if len(argv) > 2 and argv[-2] == REPOSITORY
@@ -174,7 +179,7 @@ def trace_summary(path):
                    and isinstance(event.get('name'), str)}
     return {
         'capture': 'read', 'clone': bool(clones), 'clone_exit_codes': exits, 'clone_options': options,
-        'clone_error_seen': any(event.get('event') == 'error' for event in related), 'clone_error_categories': errors,
+        'clone_error_seen': bool(error_events), 'clone_error_categories': sorted(errors),
         'https_helper_requested': any(event.get('event') == 'child_start' and event.get('child_class') == 'remote-https'
                                       for event in related),
         'remote_curl_seen': 'remote-curl' in child_names, 'index_pack_seen': 'index-pack' in child_names,
@@ -187,20 +192,38 @@ def trace_summary(path):
     }
 
 
-def claude_https_trial(claude, git, work, workspace, env, revision, *, compact):
-    variant = 'compact' if compact else 'original'
-    # Keep both trial environments fresh. Only the Claude config directory moves closer to the fixture root.
-    root = work / ('claude second trial' if compact else 'claude pinned trial')
-    cli_env = new_profiles(root, {**env, 'GIT_ALLOW_PROTOCOL': 'https:file'})
-    if compact:
-        profile = work.parent / 'c'
-        profile.mkdir()
-        cli_env['CLAUDE_CONFIG_DIR'] = str(profile)
+def claude_https_trial(claude, git, work, workspace, env, revision, *, file_config):
+    variant = 'file' if file_config else 'environment'
+    root = work / ('claude config trial' if file_config else 'claude pinned trial')
+    cli_env = new_profiles(root, {**env, 'GIT_ALLOW_PROTOCOL': 'https:file', 'LC_ALL': 'C', 'LANG': 'C'})
+    if file_config:
+        del cli_env['GIT_CONFIG_COUNT']
+        for index in range(3):
+            del cli_env[f'GIT_CONFIG_KEY_{index}']
+            del cli_env[f'GIT_CONFIG_VALUE_{index}']
+        config = root / 'git.config'
+        with config.open('x', encoding='ascii', newline='\n') as file:
+            file.write('[credential]\n    helper =\n[core]\n    autocrlf = true\n    eol = crlf\n')
+        cli_env['GIT_CONFIG_GLOBAL'] = str(config)
+    for key, expected in (('credential.helper', b''), ('core.autocrlf', b'true'), ('core.eol', b'crlf')):
+        value = command(f'Git {variant} config policy', [git, 'config', '--get-all', key], workspace, cli_env)
+        if value.splitlines() != [expected]:
+            raise RuntimeError('The manual and Claude clone require the expected anonymous Git policy.')
+    checkout = root / 'manual-checkout'
+    manual_trace = root / 'manual.trace'
+    command(f'Git {variant} manual clone', [git, 'clone', '--depth', '1', '--no-local', '--branch', BRANCH,
+                                          REPOSITORY, checkout], workspace,
+            {**cli_env, 'GIT_TRACE2_EVENT': str(manual_trace)})
+    manual = trace_summary(manual_trace)
+    if (manual.get('clone_exit_codes') != [0] or not manual.get('clone_branch_arg') or not manual.get('clone_url')):
+        raise RuntimeError('The manual clone lacked the expected Trace2 positive control.')
+    assert command('Manual clone revision', [git, 'rev-parse', 'HEAD'], checkout, cli_env).strip() == revision.encode('ascii')
+    assert verify_package(checkout / 'plugins/claudexx') == DIGEST
     trace = root / 'add.trace'
     source = f'{REPOSITORY}#{BRANCH}'
     added = command(f'Claude {variant} HTTPS catalog', [claude, 'plugin', 'marketplace', 'add', source],
                     workspace, {**cli_env, 'GIT_TRACE2_EVENT': str(trace)}, optional=True, limit=45)
-    result = {'git_trace': trace_summary(trace), 'status': 'catalog-failed',
+    result = {'git_trace': trace_summary(trace), 'manual_git_trace': manual, 'status': 'catalog-failed',
               'config_path_chars': len(cli_env['CLAUDE_CONFIG_DIR'])}
     if added is None:
         return result
@@ -247,8 +270,9 @@ def install_public(codex, claude, work, workspace, git, env, revision):
         raise RuntimeError('The explicit Git clone did not produce the expected Trace2 control.')
     # Reverse trial order across the two native architectures.
     order = (False, True) if platform.machine().lower() == 'arm64' else (True, False)
-    trials = {('compact' if compact else 'original'): claude_https_trial(claude, git, work, workspace, env, revision,
-                                                                        compact=compact) for compact in order}
+    trials = {('file' if file_config else 'environment'): claude_https_trial(claude, git, work, workspace, env, revision,
+                                                                            file_config=file_config)
+              for file_config in order}
     assert command('Verified catalog commit', [git, 'rev-parse', 'HEAD'], checkout, env).strip().decode('ascii') == revision
     assert command('Git launcher mode', [git, 'ls-tree', 'HEAD', '--', 'plugins/claudexx/bin/codexp'],
                    checkout, env).startswith(b'100755 blob ')
