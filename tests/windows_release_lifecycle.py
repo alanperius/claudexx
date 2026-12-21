@@ -86,8 +86,9 @@ def change_checkout(name, catalog, git, env, packages):
 
 
 def run(argv, env, cwd, label):
-    # CLI output remains in this private fixture and is never echoed on errors.
-    with tempfile.TemporaryFile(dir=cwd) as output, tempfile.TemporaryFile(dir=cwd) as diagnostic:
+    # Windows capture files can be visible by name while Git scans the checkout.
+    temporary = Path(env["TEMP"])
+    with tempfile.TemporaryFile(dir=temporary) as output, tempfile.TemporaryFile(dir=temporary) as diagnostic:
         result = subprocess.run(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
                                 stdout=output, stderr=diagnostic, timeout=30)
         require(result.returncode == 0, f"{label}-exit")
