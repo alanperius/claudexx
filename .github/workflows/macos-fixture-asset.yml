@@ -25,7 +25,7 @@ jobs:
           test "$RUNNER_ENVIRONMENT" = github-hosted
           test "$RUNNER_ARCH" = ARM64
           test "$GITHUB_SHA" = "$(git rev-parse HEAD)"
-          test "$(git show -s --format=%P HEAD)" = 01ff9d1095d8a84acca463505d1dd94ebc58bdfe
+          test "$(git show -s --format=%P HEAD)" = 5a1cf174928a32a73398fabd8d3825762886dbaa
           test "$(uname -m)" = arm64
           test "$(sw_vers -productVersion | cut -d. -f1)" = 26
           work="$(mktemp -d "$RUNNER_TEMP/fixture.XXXXXXXX")"
