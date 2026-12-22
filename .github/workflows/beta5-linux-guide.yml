@@ -29,7 +29,7 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
 
       - name: Prepare pinned CLI binaries and an Ubuntu fixture image
@@ -64,7 +64,9 @@ jobs:
             3da69048e4540d84af32131829ff948f1e022c1c6bdb8d6102117aac784f6859 "$fixture/wheels/wcwidth.whl"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           product=d736b078a59f6b85a1c1081145d8f28ee535b400
-          test "$(git show -s --format=%P HEAD)" = "$product"
+          parent=7b1534581d2d97636df5929dbae30f6e3c4b0042
+          test "$(git show -s --format=%P HEAD)" = "$parent"
+          test "$(git show -s --format=%P "$parent")" = "$product"
           mkdir -m 700 "$fixture/empty"
           (
             cd "$fixture"
@@ -193,7 +195,7 @@ jobs:
               "Ordinary Codex resume confirmed the managed origin for every paired request.",
               "Verified both installed caches after transfers.",
           ]
-          keys = {"listing", "matched", "stdout_pipe", "exit_zero", "escape", "version_present", "stderr_empty", "line_count", "shape"}
+          keys = {"full_layout", "listing", "matched", "stdout_pipe", "exit_zero", "escape", "version_present", "stderr_empty", "line_count", "shape"}
           allowed = {"title", "title-bare", "id", "selected", "version", "user", "enabled", "plain", "check",
                      "marketplace", "manifest", "root", "columns", "local-row", "relative-row", "other"}
           with Path("/fixture/paired.log").open("rb") as stream:
@@ -208,6 +210,8 @@ jobs:
                   data = json.loads(line)
                   assert set(data) == keys and data["listing"] in {"codex", "claude"}
                   assert all(type(data[k]) is bool for k in keys - {"line_count", "listing", "shape"})
+                  if data["listing"] == "codex":
+                      assert data["matched"] == data["full_layout"]
                   assert isinstance(data["shape"], list) and len(data["shape"]) <= 16 and set(data["shape"]) <= allowed
                   assert type(data["line_count"]) is int and 0 <= data["line_count"] <= 65536
                   print(json.dumps(data, sort_keys=True), flush=True)

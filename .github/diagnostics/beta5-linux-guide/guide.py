@@ -152,6 +152,30 @@ def human_rows(data, vendor):
     raise ValueError("Unexpected CLI.")
 
 
+def claude_version(data):
+    """Check only the version of the first selected plugin, independent of later fields."""
+    if len(data) > 65536:
+        return False
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    name = "claudexx@claudexx-marketplace"
+    if text.count(name) != 1:
+        return False
+    lines = text.split("\n")
+    for line in lines:
+        if not line.isprintable() or len(line) - len(line.lstrip(" ")) > 16:
+            return False
+    rows = [line.lstrip(" ") for line in lines]
+    filled = (i for i, row in enumerate(rows) if row)
+    title, item = next(filled, None), next(filled, None)
+    if (item is None or rows[title] != "Installed plugins:" or rows[item] != "❯ " + name
+            or item + 1 >= len(rows) or rows[item + 1] != "Version: " + VERSION):
+        return False
+    return sum(row.startswith("Version:") for row in rows) == 1
+
+
 def row_kinds(data):
     """Keep unknown lines private. Categories never determine success."""
     fixed = {
@@ -258,8 +282,10 @@ class Guide:
                                   capture_output=True, timeout=20)
             data = proc.stdout
             require(len(data) <= 65536, "Listing exceeded diagnostic limit.")
-            matched = proc.returncode == 0 and human_rows(data, vendor)
-            print(json.dumps({"listing": vendor, "matched": matched, "stdout_pipe": True,
+            full_layout = proc.returncode == 0 and human_rows(data, vendor)
+            matched = (proc.returncode == 0 and claude_version(data)) if vendor == "claude" else full_layout
+            print(json.dumps({"listing": vendor, "matched": matched, "full_layout": full_layout,
+                              "stdout_pipe": True,
                               "exit_zero": proc.returncode == 0, "escape": b"\x1b" in data,
                               "version_present": VERSION.encode() in data, "stderr_empty": not proc.stderr,
                               "shape": row_kinds(data), "line_count": len(data.splitlines())}), flush=True)
