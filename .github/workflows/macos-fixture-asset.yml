@@ -10,7 +10,7 @@ permissions:
 jobs:
   verify:
     if: github.repository == 'alanperius/claudexx' && github.event.repository.id == 1496798655 && github.event.repository.private == false
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -23,10 +23,10 @@ jobs:
           set -euo pipefail
           umask 077
           test "$RUNNER_ENVIRONMENT" = github-hosted
-          test "$RUNNER_ARCH" = ARM64
+          test "$RUNNER_ARCH" = X64
           test "$GITHUB_SHA" = "$(git rev-parse HEAD)"
-          test "$(git show -s --format=%P HEAD)" = a0f8b58b20d4b38b53df79137e6b8976eba463e1
-          test "$(uname -m)" = arm64
+          test "$(git show -s --format=%P HEAD)" = 14b9e06dfde431c1aad0713a07a46461cebc3cb0
+          test "$(uname -m)" = x86_64
           test "$(sw_vers -productVersion | cut -d. -f1)" = 26
           work="$(mktemp -d "$RUNNER_TEMP/fixture.XXXXXXXX")"
           trap 'rmdir "$work" || exit 1; echo "fixture removed"' EXIT
