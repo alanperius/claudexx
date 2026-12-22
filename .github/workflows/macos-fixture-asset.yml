@@ -17,7 +17,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
-      - name: Check the published archive without launching the app
+      - name: Inspect the archive and check isolated x64 help output
         shell: bash
         run: |
           set -euo pipefail
@@ -25,10 +25,10 @@ jobs:
           test "$RUNNER_ENVIRONMENT" = github-hosted
           test "$RUNNER_ARCH" = X64
           test "$GITHUB_SHA" = "$(git rev-parse HEAD)"
-          test "$(git show -s --format=%P HEAD)" = ca41d15d1deb37ed2596d78b314f25c1d15536cf
+          test "$(git show -s --format=%P HEAD)" = 1898e18e87fa66dc6b3148e5b776984738560980
           test "$(uname -m)" = x86_64
           test "$(sw_vers -productVersion | cut -d. -f1)" = 26
-          work="$(mktemp -d "$RUNNER_TEMP/fixture.XXXXXXXX")"
+          work="$(mktemp -d "/private/tmp/fixture.XXXXXXXX")"
           trap 'rmdir "$work" || exit 1; echo "fixture removed"' EXIT
           env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin TMPDIR="$work" HOME="$work" LC_ALL=C \
             /usr/bin/python3 -IB .github/scripts/macos_fixture_asset.py

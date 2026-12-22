@@ -253,7 +253,187 @@ def inspect_tickets(app):
     sources = [line for line in lines if line.lstrip().startswith(b"source=")]
     accepted = code == "exit-0" and sources == [b"source=Notarized Developer ID"]
     print("ticket assessment", code, "notarized" if accepted else "inconclusive", flush=True)
-    check(stapled and all(online) and accepted)
+    check(all(online) and accepted)
+    return stapled
+
+
+# The only app invocation in the interface check is 'run --help' with no VM name.
+POLICY = """(version 1)
+(allow default)
+(deny network*)
+(deny file-read* (subpath "/Users") (subpath "/private/var/root") (literal (param "CANARY")))
+(deny file-write*)
+(allow file-write* (subpath (param "PROFILE")))
+(deny process-fork)
+(deny process-exec)
+(allow process-exec (literal (param "TARGET")))
+(deny mach-lookup (global-name "com.apple.pasteboard.1"))
+"""
+
+PREFLIGHT = """
+import ctypes, errno, os, socket, sys
+assert sys.flags.isolated and sys.flags.dont_write_bytecode and sys.flags.optimize == 0
+assert list(map(int, sys.argv[4:])) == list(sys.version_info[:3])
+buf = ctypes.create_string_buffer(4096)
+size = ctypes.c_uint32(len(buf))
+get_image = ctypes.CDLL(None)._NSGetExecutablePath
+get_image.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32)]
+get_image.restype = ctypes.c_int
+assert get_image(buf, ctypes.byref(size)) == 0 and os.path.isabs(buf.value)
+assert os.path.realpath(os.fsdecode(buf.value)) == sys.argv[3]
+assert os.geteuid() == os.getuid() != 0
+assert not set(os.environ).intersection({'TRACEPARENT','SSH_AUTH_SOCK','GITHUB_TOKEN','GH_TOKEN'})
+for op in ('rb','ab'):
+    try:
+        with open(sys.argv[1], op):
+            pass
+    except PermissionError:
+        continue
+    raise AssertionError
+with socket.socket() as test:
+    test.settimeout(1)
+    assert test.connect_ex(('127.0.0.1',int(sys.argv[2]))) in (errno.EPERM, errno.EACCES)
+try:
+    child = os.posix_spawn('/usr/bin/true', ['/usr/bin/true'], {})
+except PermissionError:
+    pass
+else:
+    os.waitpid(child, 0)
+    raise AssertionError
+print("limited")
+"""
+
+
+def limited(args, env, cwd):
+    import selectors
+    import time
+    deadline = time.monotonic() + 15
+    child = subprocess.Popen(args, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, close_fds=True)
+    try:
+        out, err = bytearray(), bytearray()
+        with selectors.DefaultSelector() as streams:
+            for stream, buf in ((child.stdout, out), (child.stderr, err)):
+                streams.register(stream, selectors.EVENT_READ, buf)
+            while streams.get_map():
+                left = deadline - time.monotonic()
+                check(left > 0)
+                ready = streams.select(left)
+                check(ready)
+                for key, _ in ready:
+                    block = os.read(key.fd, 8192)
+                    if block:
+                        key.data.extend(block)
+                        check(len(out) + len(err) <= 65536)
+                    else:
+                        streams.unregister(key.fileobj)
+        rc = child.wait(timeout=max(0, deadline - time.monotonic()))
+        print("interface child reaped", "exit-zero" if rc == 0 else "failed", flush=True)
+        check(rc == 0 and not err)
+        return bytes(out)
+    finally:
+        try:
+            if child.poll() is None:
+                child.kill()
+                child.wait(timeout=5)
+        finally:
+            child.stdout.close()
+            child.stderr.close()
+
+
+def package_snapshot(work):
+    expected = {work / p for p in CONTENTS}
+    folders = {d for p in expected for d in p.parents if work in d.parents}
+    result = {}
+    for folder in folders | {work}:
+        st = folder.lstat()
+        check(stat.S_ISDIR(st.st_mode) and st.st_uid == os.getuid())
+        check(set(folder.iterdir()) == {p for p in expected | folders if p.parent == folder})
+        result[folder] = (st.st_dev, st.st_ino, st.st_mode)
+    for path in expected:
+        st = path.lstat()
+        check(stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and st.st_uid == os.getuid()
+              and 0 < st.st_size <= MAX_RAW and path.resolve(strict=True) == path)
+        result[path] = (st.st_dev, st.st_ino, st.st_mode, st.st_mtime_ns, hashlib.sha256(path.read_bytes()).digest())
+    return result
+
+
+def help_options(data):
+    lines = data.decode("utf-8").splitlines()
+    check(lines.count("OPTIONS:") == 1 and sum(line.startswith("USAGE: tart run ") for line in lines) == 1)
+    options = lines[lines.index("OPTIONS:") + 1:]
+    for name in ("no-graphics", "no-audio", "no-clipboard", "no-keyboard",
+                 "no-pointer", "no-usb-accessories", "disk", "net-fd"):
+        matches = [line for line in options if re.match(r"^  --" + name + r"(?:\s|$)", line)]
+        check(len(matches) == 1)
+        if name in ("disk", "net-fd"):
+            check(matches[0].startswith("  --" + name + " <"))
+        else:
+            check(matches[0] == "  --" + name or matches[0].startswith("  --" + name + "  "))
+
+
+def python_image():
+    import ctypes
+    buf = ctypes.create_string_buffer(4096)
+    size = ctypes.c_uint32(len(buf))
+    get_image = ctypes.CDLL(None)._NSGetExecutablePath
+    get_image.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32)]
+    get_image.restype = ctypes.c_int
+    check(get_image(buf, ctypes.byref(size)) == 0)
+    path = Path(os.fsdecode(buf.value))
+    check(path.is_absolute())
+    return path.resolve(strict=True)
+
+
+def preflight_target(launcher, image):
+    version = f"{sys.version_info.major}.{sys.version_info.minor}"
+    if image != launcher:
+        check(launcher.parts[-5:] in (
+            (fw, "Versions", version, "bin", "python" + version)
+            for fw in ("Python.framework", "Python3.framework")))
+        check(image == launcher.parents[1] / "Resources/Python.app/Contents/MacOS/Python")
+    check(image.is_absolute() and image.resolve(strict=True) == image)
+    st = image.lstat()
+    check(stat.S_ISREG(st.st_mode) and not st.st_mode & 0o022 and os.access(image, os.X_OK))
+    return image
+
+
+def check_help(work, before):
+    check(package_snapshot(work) == before)
+    print("stage interface preflight", flush=True)
+    with tempfile.TemporaryDirectory(dir=work.parent) as tmp:
+        base = Path(tmp)
+        profile = base / "profile"
+        profile.mkdir(mode=0o700)
+        env = {"HOME": str(profile), "CFFIXED_USER_HOME": str(profile), "LC_ALL": "C",
+               "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "TMPDIR": str(profile / "tmp"),
+               "TART_HOME": str(profile / "tart")}
+        for name in ("tart", "tmp"):
+            (profile / name).mkdir(mode=0o700)
+        canary = base / "outside"
+        canary.write_bytes(b"control")
+        check(canary.read_bytes() == b"control")
+        def command(target):
+            return ["/usr/bin/sandbox-exec", "-D", "CANARY=" + str(canary),
+                    "-D", "PROFILE=" + str(profile), "-D", "TARGET=" + str(target), "-p", POLICY, target]
+        python = preflight_target(Path(sys.executable).resolve(strict=True), python_image())
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen(1)
+            args = command(python) + ["-IB", "-c", PREFLIGHT, canary, str(listener.getsockname()[1]),
+                                      str(python), *map(str, sys.version_info[:3])]
+            check(limited(args, env, profile) == b"limited\n")
+        check(canary.read_bytes() == b"control" and not list((profile / "tart").iterdir()))
+        check(package_snapshot(work) == before)
+        print("stage interface help", flush=True)
+        try:
+            blob = limited(command(work / BINARY) + ["run", "--help"], env, profile)
+            help_options(blob)
+            check(not (profile / "tart/vms").exists())
+            print("interface eight option declarations verified", flush=True)
+        finally:
+            check(canary.read_bytes() == b"control" and package_snapshot(work) == before)
+            print("interface files unchanged", flush=True)
 
 
 def verify(work):
@@ -275,11 +455,14 @@ def verify(work):
     archs, _ = tool(["/usr/bin/lipo", "-archs", work / BINARY])
     check(sorted(archs.split()) == [b"arm64", b"x86_64"])
     print("bundle and architectures verified", flush=True)
+    before = package_snapshot(work)
     for arch in ("arm64", "x86_64"):
         signature(app, arch)
         print(arch, "signature runtime and entitlements verified", flush=True)
     print("stage stapled ticket", flush=True)
-    inspect_tickets(app)
+    stapled = inspect_tickets(app)
+    check_help(work, before)
+    check(stapled)
     print("ticket verified", flush=True)
 
 
