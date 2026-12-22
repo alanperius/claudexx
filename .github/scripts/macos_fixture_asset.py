@@ -9,6 +9,8 @@ import os
 from pathlib import Path
 import plistlib
 import re
+import socket
+import ssl
 import stat
 import subprocess
 import sys
@@ -50,6 +52,33 @@ def check(ok):
         raise ValueError("unverified")
 
 
+class CheckFailure(Exception):
+    pass
+
+
+def reason(error):
+    if isinstance(error, CheckFailure):
+        return error.args[0]
+    for cls, name in ((ssl.SSLCertVerificationError, "tls-certificate"), (ssl.SSLError, "tls"),
+                      (socket.timeout, "timeout"), (TimeoutError, "timeout"), (socket.gaierror, "dns"),
+                      (ConnectionError, "connection"), (http.client.HTTPException, "http-protocol"),
+                      (UnicodeDecodeError, "decode"), (json.JSONDecodeError, "json"),
+                      (subprocess.TimeoutExpired, "tool-timeout"), (OSError, "os")):
+        if isinstance(error, cls):
+            return name
+    return "unclassified"
+
+
+def diagnostic(error):
+    label = reason(error)
+    closed = {"tls-certificate", "tls", "timeout", "dns", "connection", "http-protocol",
+              "decode", "json", "tool-timeout", "os", "unclassified", "http-other",
+              "http-403", "http-429", "http-404", "http-5xx", "http-403-empty-quota",
+              "http-429-empty-quota", "content-encoding", "response-limit", "metadata-shape",
+              "metadata-mismatch"}
+    return label if label in closed else "unclassified"
+
+
 def fetch(host, path, limit, redirect=False):
     conn = http.client.HTTPSConnection(host, timeout=30)
     try:
@@ -61,9 +90,18 @@ def fetch(host, path, limit, redirect=False):
                   and dest.path.startswith("/github-production-release-asset/454359710/")
                   and not dest.fragment and dest.query)
             return fetch(dest.netloc, dest.path + "?" + dest.query, limit)
-        check(response.status == 200 and not response.getheader("Content-Encoding"))
+        if response.status != 200:
+            if response.status in (403, 429):
+                exhausted = host == "api.github.com" and response.getheader("X-RateLimit-Remaining") == "0"
+                raise CheckFailure("http-" + str(response.status) + ("-empty-quota" if exhausted else ""))
+            if response.status == 404:
+                raise CheckFailure("http-404")
+            raise CheckFailure("http-5xx" if 500 <= response.status <= 599 else "http-other")
+        if response.getheader("Content-Encoding"):
+            raise CheckFailure("content-encoding")
         data = response.read(limit + 1)
-        check(len(data) <= limit)
+        if len(data) > limit:
+            raise CheckFailure("response-limit")
         return data
     finally:
         conn.close()
@@ -141,12 +179,21 @@ def signature(app, arch):
 
 def verify(work):
     print("stage metadata", flush=True)
+    print("stage release API", flush=True)
     release = json.loads(fetch("api.github.com", API + "/releases/tags/" + VERSION, 65536))
+    print("stage tag API", flush=True)
     tag = json.loads(fetch("api.github.com", API + "/git/ref/tags/" + VERSION, 16384))
-    metadata(release, tag)
+    print("stage metadata comparison", flush=True)
+    try:
+        metadata(release, tag)
+    except (TypeError, KeyError) as error:
+        raise CheckFailure("metadata-shape") from error
+    except ValueError as error:
+        raise CheckFailure("metadata-mismatch") from error
     print("stage download", flush=True)
     sums = download(CHECKSUM)
     check(sums == (ASSETS[ARCHIVE][2] + "  " + ARCHIVE + "\n").encode())
+    print("checksum verified", flush=True)
     data = download(ARCHIVE)
     print("digests verified", flush=True)
     app = unpack(data, work)
@@ -175,6 +222,6 @@ if __name__ == "__main__":
             os.environ["HOME"] = tmp
             os.environ["TMPDIR"] = tmp
             verify(Path(tmp))
-    except Exception:
-        print("asset check incomplete", flush=True)
+    except Exception as error:
+        print("asset check incomplete", diagnostic(error), flush=True)
         sys.exit(1)
