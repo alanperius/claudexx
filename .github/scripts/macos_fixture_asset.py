@@ -131,8 +131,11 @@ def unpack(data, root):
         raw = decoded.read(MAX_RAW + 1)
     check(len(raw) <= MAX_RAW)
     seen = set()
+    pax = xattrs = False
     with tarfile.open(fileobj=io.BytesIO(raw), mode="r:") as archive:
         for member in archive:
+            pax |= bool(member.pax_headers)
+            xattrs |= any(k.startswith(("SCHILY.xattr.", "LIBARCHIVE.xattr.")) for k in member.pax_headers)
             name = member.name
             check(name in CONTENTS and name not in seen and member.type in (tarfile.REGTYPE, tarfile.AREGTYPE)
                   and member.sparse is None and 0 < member.size <= MAX_RAW and not member.linkname
@@ -151,6 +154,7 @@ def unpack(data, root):
                 dest.chmod(0o700)
             check(dest.resolve(strict=True) == dest and dest.stat().st_nlink == 1)
     check(seen == CONTENTS)
+    print("archive member pax", pax, "recognized xattr keys", xattrs, flush=True)
     return root / "tart.app"
 
 
@@ -205,6 +209,53 @@ def verify_ref(work):
     check(result.returncode == 0 and not result.stderr and result.stdout == (REV + "\t" + ref + "\n").encode())
 
 
+def assessment(args):
+    check(args[0] in ("/usr/bin/xcrun", "/usr/bin/codesign", "/usr/sbin/spctl"))
+    try:
+        result = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, timeout=50)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return diagnostic(exc), []
+    rc = result.returncode
+    code = "exit-" + str(rc) if 0 <= rc <= 255 else "abnormal"
+    if len(result.stdout) + len(result.stderr) > 65536:
+        return code + "-oversize", []
+    return code, result.stdout.splitlines() + result.stderr.splitlines()
+
+
+def validate_copy(app):
+    # The extraction above writes regular file bytes without restoring xattrs.
+    code, lines = assessment(["/usr/bin/xcrun", "stapler", "validate", app])
+    path = os.fsencode(app)
+    missing = path + b" does not have a ticket stapled to it."
+    label = "inconclusive"
+    if code == "exit-0":
+        label = "verified"
+    elif code in ("exit-65", "exit-66") and lines.count(missing) == 1:
+        accepted = {missing, b"Processing: " + path,
+                    b"The validate action failed! Error " + code[5:].encode() + b"."}
+        if len(set(lines)) == len(lines) and set(lines) <= accepted:
+            label = "missing-on-copy"
+    print("ticket reconstructed-copy", code, label, flush=True)
+    return code == "exit-0"
+
+
+def inspect_tickets(app):
+    stapled = validate_copy(app)
+    # These are separate online and local policy observations. Never staple or run the app.
+    online = []
+    for arch in ("arm64", "x86_64"):
+        code, _ = assessment(["/usr/bin/codesign", "-a", arch, "--verify", "--strict",
+                              "--check-notarization", "-R", REQUIREMENT, app])
+        print(arch, "online notarization check", code, flush=True)
+        online.append(code == "exit-0")
+    code, lines = assessment(["/usr/sbin/spctl", "--assess", "--type", "execute", "--verbose=4",
+                              "--ignore-cache", "--no-cache", app])
+    sources = [line for line in lines if line.lstrip().startswith(b"source=")]
+    accepted = code == "exit-0" and sources == [b"source=Notarized Developer ID"]
+    print("ticket assessment", code, "notarized" if accepted else "inconclusive", flush=True)
+    check(stapled and all(online) and accepted)
+
+
 def verify(work):
     print("stage pinned public release snapshot", flush=True)
     snapshot(Path(__file__).resolve().with_suffix(".json"))
@@ -228,7 +279,7 @@ def verify(work):
         signature(app, arch)
         print(arch, "signature runtime and entitlements verified", flush=True)
     print("stage stapled ticket", flush=True)
-    tool(["/usr/bin/xcrun", "stapler", "validate", app])
+    inspect_tickets(app)
     print("ticket verified", flush=True)
 
 
