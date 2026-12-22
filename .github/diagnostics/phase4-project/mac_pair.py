@@ -31,6 +31,19 @@ ORIGIN = uuid4().hex
 original_environment = pair.native_environment
 original_start = pair.start_clis
 original_claude_init = pair.ClaudeTerminal.__init__
+stage = "setup"
+
+
+def mark(value):
+    global stage
+    stage = value
+
+
+def report(kind):
+    try:
+        print(f"Diagnostic {kind} {stage}", flush=True)
+    except Exception:
+        pass
 
 
 def require(condition, code):
@@ -53,33 +66,100 @@ def empty_pool():
     return token
 
 
+def fingerprint(st, lock):
+    require((stat.S_ISREG(st.st_mode) and st.st_size == 0) if lock else stat.S_ISSOCK(st.st_mode),
+            "entry-type")
+    require(st.st_uid == os.getuid() and stat.S_IMODE(st.st_mode) == 0o600
+            and st.st_nlink == 1, "entry-metadata")
+    return st.st_dev, st.st_ino
+
+
 def endpoint(home, proc, expected=None):
+    mark("resolve")
     target = daemon_socket(home)
     if target is None:
         return None
+    mark("target")
     require(target.parent == POOL and proc.poll() is None, "foreign-socket")
+    mark("pool")
     parent = private(POOL)
-    st = target.lstat()
-    require(st.st_nlink == 1 and list(POOL.iterdir()) == [target], "socket-pool")
-    identity = (parent, target, st.st_dev, st.st_ino)
+    # Codex 0.178.0 keeps the startup lock file after unlocking it.
+    # See bind_private_daemon_socket in app-server-transport/transport/unix_socket.rs.
+    lock = target.with_suffix(".lock")
+    mark("inventory")
+    require(set(POOL.iterdir()) == {target, lock}, "socket-pool")
+    mark("socket")
+    socket_id = fingerprint(target.lstat(), False)
+    mark("lock")
+    lock_id = fingerprint(lock.lstat(), True)
+    identity = (parent, target, socket_id, lock_id)
+    mark("recheck")
+    require(private(POOL) == parent and socket_id != lock_id, "pool-identity")
     require(expected is None or identity == expected, "changed-socket")
     return identity
 
 
 def verify_listener(home, proc, known):
+    mark("connect")
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as stream:
         stream.settimeout(3)
         stream.connect(str(known[1]))
+        mark("peer-uid")
         uid, gid = ctypes.c_uint(), ctypes.c_uint()
         get = ctypes.CDLL(None).getpeereid
         get.argtypes = [ctypes.c_int, ctypes.POINTER(ctypes.c_uint), ctypes.POINTER(ctypes.c_uint)]
         get.restype = ctypes.c_int
         require(get(stream.fileno(), ctypes.byref(uid), ctypes.byref(gid)) == 0
-                and uid.value == os.getuid() and stream.getsockopt(0, 2) == proc.pid
-                and endpoint(home, proc, known) == known, "foreground-pid")
+                and uid.value == os.getuid(), "foreground-uid")
+        mark("peer-pid")
+        require(stream.getsockopt(0, 2) == proc.pid, "foreground-pid")
+        require(endpoint(home, proc, known) == known, "foreground-recheck")
+
+
+def clear_residuals(saved):
+    parent, target, socket_id, lock_id = saved
+    require(target.parent == POOL and private(POOL) == parent, "cleanup-parent")
+    directory = os.open(POOL, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY)
+    try:
+        entry = target.name
+        lock = target.with_suffix(".lock").name
+        ids = {entry: socket_id, lock: lock_id}
+
+        def verify(remaining):
+            st = os.fstat(directory)
+            require((st.st_dev, st.st_ino) == parent == private(POOL), "cleanup-directory")
+            require(set(os.listdir(directory)) == remaining <= ids.keys(), "cleanup-inventory")
+            for name in remaining:
+                info = os.stat(name, dir_fd=directory, follow_symlinks=False)
+                require(fingerprint(info, name == lock) == ids[name], "cleanup-identity")
+
+        pending = set(os.listdir(directory))
+        verify(pending)
+        handle = None
+        try:
+            if lock in pending:
+                mark("residual-lock")
+                handle = os.open(lock, os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+                require(fingerprint(os.fstat(handle), True) == lock_id, "residual-lock")
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            mark("residual-verify")
+            verify(pending)
+            for name in (entry, lock):
+                if name in pending:
+                    mark("residual-socket" if name == entry else "residual-unlock")
+                    verify(pending)
+                    os.unlink(name, dir_fd=directory)
+                    pending.remove(name)
+            verify(set())
+        finally:
+            if handle is not None:
+                os.close(handle)
+    finally:
+        os.close(directory)
 
 
 def cleanup(proc, saved, previous):
+    mark("reap")
     if proc.poll() is None:
         proc.terminate()
         try:
@@ -88,21 +168,33 @@ def cleanup(proc, saved, previous):
             proc.kill()
             proc.wait(timeout=5)
     require(proc.poll() is not None, "foreground-reap")
-    if saved is not None and os.path.lexists(saved[1]):
-        parent, target, device, inode = saved
-        st = target.lstat()
-        require(private(POOL) == parent and target.parent == POOL and st.st_nlink == 1
-                and stat.S_ISSOCK(st.st_mode) and stat.S_IMODE(st.st_mode) == 0o600
-                and st.st_uid == os.getuid() and (st.st_dev, st.st_ino) == (device, inode),
-                "cleanup-identity")
-        target.unlink()
+    print("Owned foreground child reaped.", flush=True)
+    mark("residual-pool")
+    if saved is not None and os.path.lexists(POOL):
+        clear_residuals(saved)
+    mark("pool-final")
     after = empty_pool()
     if previous is not None:
         require(previous == after, "pool-replaced")
     elif after is not None:
         require(saved is not None and saved[0] == after, "new-pool")
+        require(private(POOL) == after, "pool-changed")
         POOL.rmdir()
+        require(not os.path.lexists(POOL), "pool-removal")
     print("Owned foreground process reaped and socket pool checked.", flush=True)
+
+
+def finish(owned, saved, previous, primary):
+    if owned is None:
+        mark("no-child")
+        report("cleanup")
+        return
+    try:
+        cleanup(owned, saved, previous)
+    except BaseException:
+        report("cleanup")
+        if primary is None:
+            raise
 
 
 class MarkedProvider(pair.FixtureProvider):
@@ -198,23 +290,33 @@ def observed_start(claude, binary, root, providers, rounds):
         home = Path(env["CODEX_HOME"])
         attest_installed_caches(root, env)
         link = home / "app-server-control/app-server-control.sock"
-        require(not os.path.lexists(link) and VARIABLE not in env, "unexpected-rendezvous")
+        mark("existing-link")
+        require(not os.path.lexists(link), "unexpected-rendezvous")
+        mark("existing-variable")
+        require(VARIABLE not in env, "unexpected-variable")
+        mark("config")
         with (home / "config.toml").open("a", encoding="utf-8") as file:
             file.write(f'\n[model_providers.fixture.env_http_headers]\n"{HEADER}" = "{VARIABLE}"\n')
+        mark("launch")
         owned = subprocess.Popen([binary, "app-server", "--listen", "unix://"], cwd=workspace,
                                  env={**env, VARIABLE: ORIGIN}, stdin=subprocess.DEVNULL,
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        print("Foreground launch returned a child handle.", flush=True)
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
+            mark("poll")
             require(owned.poll() is None, "foreground-exit")
             snapshot = endpoint(home, owned)
             if snapshot is not None:
                 require(previous is None or previous == snapshot[0], "previous-pool")
+                print("Verified exact private socket and startup lock inventory.", flush=True)
                 verify_listener(home, owned, snapshot)
                 saved = snapshot
                 print("Verified foreground listener identity.", flush=True)
+                mark("paired")
                 return original_claude_init(terminal, executable, source, workspace, env)
             time.sleep(.05)
+        mark("timeout")
         raise TimeoutError("rendezvous")
 
     try:
@@ -222,12 +324,15 @@ def observed_start(claude, binary, root, providers, rounds):
             original_start(claude, binary, root, providers, rounds)
         require(owned is not None and saved is not None
                 and endpoint(root / "codex-state", owned, saved) == saved, "live-origin")
+        mark("origin")
         require(len(provider.route_markers) == len(provider.received) > 0
                 and set(provider.route_markers) == {ORIGIN}, "request-origin")
         print("All paired Codex requests carried the foreground origin.", flush=True)
+    except BaseException:
+        report("failure")
+        raise
     finally:
-        if owned is not None:
-            cleanup(owned, saved, previous)
+        finish(owned, saved, previous, sys.exc_info()[1])
 
 
 require(os.getuid() == os.geteuid() != 0 and sys.platform == "darwin" and platform.machine() == "arm64"

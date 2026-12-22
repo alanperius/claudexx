@@ -20,7 +20,7 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          fetch-depth: 3
+          fetch-depth: 4
           persist-credentials: false
       - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
         with:
@@ -76,7 +76,9 @@ jobs:
           product=ff5df6c5748266c7c7890cbfadcc29595c1db3f6
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           parent=ed8b4dda183c6ee4be0d63435b7e9db6f8ca088c
-          test "$(git show -s --format=%P HEAD)" = "$parent"
+          revision=b3d8f1558aa7fe60b92975ad03f6eb9acf4e56c4
+          test "$(git show -s --format=%P HEAD)" = "$revision"
+          test "$(git show -s --format=%P "$revision")" = "$parent"
           test "$(git show -s --format=%P "$parent")" = "$product"
           test "$(git rev-parse "$product^{tree}")" = ade0e5839695b92ab02737cb1c7c2d1bcf30baa9
           git archive "$product" | tar -xf - -C "$lab/product"
@@ -168,17 +170,33 @@ jobs:
           labels = (
               "Paired fixture App Server socket path fits Darwin.",
               "Both native CLI caches match the pinned 32-member Phase 4 package.",
+              "Foreground launch returned a child handle.",
+              "Verified exact private socket and startup lock inventory.",
               "Verified foreground listener identity.",
               "2 native Push/Pull round trips passed with loopback providers",
               "Verified local Git ref and persisted routing metadata. Recognized marker absent in native Codex and Claude loopback evidence; revision, workspace and status preserved.",
               "All paired Codex requests carried the foreground origin.",
+              "Owned foreground child reaped.",
               "Owned foreground process reaped and socket pool checked.",
           )
+          failures = {
+              f"Diagnostic {kind} {stage}".encode("ascii")
+              for kind, stages in (
+                  ("failure", "setup existing-link existing-variable config launch poll timeout "
+                   "resolve target pool inventory socket lock recheck connect peer-uid peer-pid paired origin"),
+                  ("cleanup", "no-child reap residual-pool residual-lock residual-verify "
+                   "residual-socket residual-unlock pool-final"),
+              )
+              for stage in stages.split()
+          }
           with Path(sys.argv[1]).open("rb") as stream:
               data = stream.read(16385)
           assert len(data) <= 16384
           seen = []
           for line in data.splitlines():
+              if line in failures:
+                  seen.append(None)
+                  print(line.decode("ascii"), flush=True)
               for item in labels:
                   if line == item.encode("ascii"):
                       seen.append(item)
