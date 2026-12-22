@@ -1,5 +1,11 @@
 # Troubleshooting
 
+## Codex misses a detail from Claude
+
+Check that you opened the exact `codex resume` command from the original Claude tab. Several conversations can share a folder. If you have continued working in Claude since the transfer, run `/to-codex` in that same tab to send new material.
+
+A transfer selects excerpts within a size limit. You can ask “What did we decide about the database in the Claude excerpts already in this chat?” If the answer still lacks a detail, review the original conversation. To search the filtered local archive, allow a history lookup for that topic. Keep passwords and other private values out of search terms. A missing answer alone does not tell you whether the excerpt was sent.
+
 ## Codex asks which working directory to use
 
 When the terminal directory differs from the directory recorded in the session, Codex may ask which directory to use. Choose **Use session directory** or press Esc to use the recorded directory on Codex 0.177.4. The short `codex resume <UUID>` command leaves that choice with Codex. Users who want to make a standing choice can set the native `resume_cwd` preference. [Codex configuration sample](https://learn.chatgpt.com/docs/config-file/config-sample)

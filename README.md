@@ -28,11 +28,11 @@ The public marketplaces work over HTTPS without a GitHub account or SSH key. Sig
 
 ## Quick start
 
-Open fresh tabs after installation. In Codex, run `/hooks` and review the Claudexx hook through the native trust screen before using Push. In a fresh Claude tab, use the same profile alias or set the same `CLAUDE_CONFIG_DIR` before starting `claude`. Send a first message and wait for it to finish.
+Open fresh tabs after installation. In Codex, run `/hooks` and review the Claudexx hook through the native trust screen before using Push. In a fresh Claude tab, use the same profile alias or set the same `CLAUDE_CONFIG_DIR` before starting `claude`. Try a sample message like “Let’s call this project Maple and use SQLite.” Wait for Claude to finish.
 
 1. In that Claude conversation, run `/to-codex`. To save a resume command, use `/to-codex --claude-alias claude` if `claude` opens that same profile. Otherwise substitute your profile alias.
 2. Paste the displayed `codex resume <CODEX_UUID>` command in another terminal tab. If prompted, select **Use session directory**.
-3. In Codex, ask to add Prisma to the plan and wait for the turn to finish. Choose how to return the update.
+3. In Codex, ask “What project name and database did we agree on in Claude?” Check the answer against the original conversation before continuing. If a detail is missing, [check the linked session and excerpts](docs/troubleshooting.md#codex-misses-a-detail-from-claude). Wait for the turn to finish before sending an update back.
 
 | Scenario | Codex | Claude |
 | --- | --- | --- |

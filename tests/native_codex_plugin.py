@@ -23,6 +23,7 @@ import uuid
 
 from native_codex import FixtureProvider, ThreadingHTTPServer, native_environment
 from codexp_cli import bridge, codexp, history, platform_paths
+from codexp_cli.provenance import CLAUDE_EVIDENCE
 from test_overnight import row, line
 
 
@@ -75,6 +76,29 @@ class Terminal:
 
     def prompt(self, text):
         self.send(b"\x1b[200~" + text.encode() + b"\x1b[201~\r")
+
+
+def check_context(body, source, versions, marker, question):
+    """Distinguish retained guidance from the assistant's single quoted excerpt."""
+    items = body["input"]
+    messages = []
+    for index, item in enumerate(items):
+        if item.get("type") == "message":
+            content = item["content"]
+            text = content if isinstance(content, str) else "".join(part.get("text", "") for part in content)
+            messages.append((index, item["role"], text))
+    prompt, = [index for index, role, text in messages if role == "user" and text == question]
+    excerpt, = [index for index, role, text in messages
+                if role == "assistant" and text.startswith(CLAUDE_EVIDENCE) and text.count(marker) == 1]
+    assert excerpt < prompt
+    for version in versions:
+        heading = f"Instruções de continuidade codexp v{version} para a sessão Claude Code {source}."
+        reference, = [index for index, role, text in messages
+                      if role == "developer" and text.count(heading) == 1 and text.count("$to-claude") == 1]
+        assert reference < prompt
+        if version == codexp.INSTRUCTIONS_VERSION:
+            assert "codexp:claude-evidence" in json.dumps(items[reference])
+    assert json.dumps(body).count("$to-claude") == len(versions)
 
 
 def digest(path):
@@ -163,6 +187,7 @@ def round_trip(root, env, cwd, binary, provider, baseline, *, baseline_requires_
                            command_args="--claude-alias fixture-claude")[-1]
     thread = original["thread_id"]
     assert thread != source and not provider.received
+    versions = {codexp.INSTRUCTIONS_VERSION}
     if baseline:
         before = json.loads(binding.read_bytes())
         archive_hash = digest(archive)
@@ -174,7 +199,8 @@ def round_trip(root, env, cwd, binary, provider, baseline, *, baseline_requires_
             assert refreshed["instructions_version"] == codexp.INSTRUCTIONS_VERSION
             assert refreshed["delivered"] == before["delivered"]
         else:
-            assert before["instructions_version"] == codexp.INSTRUCTIONS_VERSION
+            assert before["instructions_version"] in (3, codexp.INSTRUCTIONS_VERSION)
+            versions.add(before["instructions_version"])
             assert before["origin_profile"] == str(profile)
         upgraded = claude_hook("_mod-command", command_args="--no-copy")[-1]
         after = json.loads(binding.read_bytes())
@@ -194,10 +220,12 @@ def round_trip(root, env, cwd, binary, provider, baseline, *, baseline_requires_
         tui.send(b"\x1b[B\r")
         tui.wait(b"state=idle:app=codex")
         screen_offset = len(tui.output)
-        project_question = "What is the project code? Code only. No tools."
+        project_question = "What project code did we agree on in Claude?"
         tui.prompt(project_question)
         tui.wait(b"state=done:app=codex", after=screen_offset)
-        first_request = json.dumps(provider.received[-1])
+        first_request, = provider.received
+        check_context(first_request, source, versions, origin_marker, project_question)
+        first_request = json.dumps(first_request)
         assert origin_marker not in project_question and first_request.count(origin_marker) == 1
         assert delta_marker not in first_request and marker not in first_request
         screen_offset = len(tui.output)
@@ -207,10 +235,7 @@ def round_trip(root, env, cwd, binary, provider, baseline, *, baseline_requires_
         matching = [json.dumps(body) for body in provider.received
                     if marker in json.dumps(body) and origin_marker in json.dumps(body)]
         assert len(matching) == 1 and "--claude-alias" not in matching[0], after_codex
-        if baseline:
-            assert matching[0].count("$to-claude") == 1
-            assert matching[0].count("Instru\\u00e7\\u00f5es de continuidade codexp v3") == 1
-
+        check_context(json.loads(matching[0]), source, versions, origin_marker, project_question)
 
         screen_offset = len(tui.output)
         tui.prompt("$to-claude")
