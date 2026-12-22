@@ -14,13 +14,13 @@ concurrency:
 jobs:
   foreground:
     if: github.repository == 'alanperius/claudexx' && github.event_name == 'push'
-    name: macOS 26 Apple Silicon foreground evidence
-    runs-on: macos-26
+    name: macOS 27 Apple Silicon foreground evidence
+    runs-on: xcode-27
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
       - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
         with:
@@ -49,8 +49,8 @@ jobs:
           darwin_version=$(/usr/bin/uname -r)
           image_os=${ImageOS:-unreported}
           image_version=${ImageVersion:-unreported}
-          if ! [[ "$product_version" =~ ^26(\.[0-9]+){1,2}$ && "$build_version" =~ ^[0-9A-Za-z]{1,24}$ &&
-                  "$darwin_version" =~ ^25\.[0-9]+\.[0-9]+$ && "$image_os" =~ ^[0-9A-Za-z._-]{1,48}$ &&
+          if ! [[ "$product_version" =~ ^27(\.[0-9]+){1,2}$ && "$build_version" =~ ^[0-9A-Za-z]{1,24}$ &&
+                  "$darwin_version" =~ ^27\.[0-9]+\.[0-9]+$ && "$image_os" =~ ^[0-9A-Za-z._-]{1,48}$ &&
                   "$image_version" =~ ^[0-9A-Za-z._-]{1,48}$ ]]; then
             printf 'Unexpected hosted macOS version or image metadata.\n' >&2
             exit 1
@@ -75,10 +75,12 @@ jobs:
           mkdir "$lab/native" "$lab/home" "$lab/claude" "$lab/wheels" "$lab/product"
           product=ff5df6c5748266c7c7890cbfadcc29595c1db3f6
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git show -s --format=%P HEAD)" = "$product"
+          parent=ed8b4dda183c6ee4be0d63435b7e9db6f8ca088c
+          test "$(git show -s --format=%P HEAD)" = "$parent"
+          test "$(git show -s --format=%P "$parent")" = "$product"
           test "$(git rev-parse "$product^{tree}")" = ade0e5839695b92ab02737cb1c7c2d1bcf30baa9
           git archive "$product" | tar -xf - -C "$lab/product"
-          printf 'Checked out the pinned Phase 4 product from the diagnostic parent.\n'
+          printf 'Checked out the pinned Phase 4 product from the pinned ancestor.\n'
           fetch_verified() {
             local url="$1" digest="$2" destination="$3"
             curl --disable --fail --silent --show-error --location --proto =https --proto-redir =https --max-time 120 \

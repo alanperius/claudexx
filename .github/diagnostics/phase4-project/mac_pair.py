@@ -231,7 +231,7 @@ def observed_start(claude, binary, root, providers, rounds):
 
 
 require(os.getuid() == os.geteuid() != 0 and sys.platform == "darwin" and platform.machine() == "arm64"
-        and platform.mac_ver()[0].split(".")[0] == "26" and not sys.flags.optimize
+        and platform.mac_ver()[0].split(".")[0] == "27" and not sys.flags.optimize
         and os.environ.get("CLAUDEXX_HOSTED_PRIVACY") == "1"
         and LAB.parent == Path("/private/tmp") and LAB.name.startswith("cx-redact.")
         and Path.home() == LAB / "home" and tempfile.gettempdir() == "/private/tmp", "host")
