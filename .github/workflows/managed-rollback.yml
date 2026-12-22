@@ -56,7 +56,9 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           product=ff5df6c5748266c7c7890cbfadcc29595c1db3f6
           baseline=370ded00c69735802074090a846a1a800219c2e9
-          test "$(git show -s --format=%P HEAD)" = "$product"
+          parent=a27e58aec46d2394942422bd5289ec4d8edbc844
+          test "$(git show -s --format=%P HEAD)" = "$parent"
+          test "$(git show -s --format=%P "$parent")" = "$product"
           test "$(git rev-parse "$product^{tree}")" = ade0e5839695b92ab02737cb1c7c2d1bcf30baa9
           test "$(git rev-parse "$baseline^{tree}")" = cd284a237fdacee9b870c9030bbf0a8f45eec689
           git merge-base --is-ancestor "$baseline" "$product"
@@ -148,7 +150,9 @@ jobs:
               "managed-started", "active-1", "active-2", "phase4-upgrade-preserved",
               "first-two-requests", "incremental-turn-complete", "managed-terminal-complete",
               "active-3", "beta4-ack-and-push", "active-4", "same-thread-and-rollout-reinstalled",
-              "four-managed-requests-and-stop", "rollback-complete",
+              "first-four-managed-requests", "reopened-ready", "reopened-managed-turn", "reopened-shortcut",
+              "reopened-new-record-only", "reopened-ack-and-no-replay",
+              "five-managed-requests-and-stop", "rollback-complete",
           ]
           with Path("/fixture/events").open("rb") as stream:
               data = stream.read(4097)

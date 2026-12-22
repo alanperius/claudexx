@@ -18,7 +18,7 @@ from native_codex_plugin import Terminal, digest
 from test_overnight import row, line
 
 
-def exercise(root, env, cwd, binary, provider, endpoint):
+def exercise(root, env, cwd, binary, provider, endpoint, daemon):
     repository = Path("/repo")
     baseline = Path("/beta4/plugins/claudexx/bin/codexp")
     source_package = root / "Claudexx marketplace fixture"
@@ -291,6 +291,94 @@ def exercise(root, env, cwd, binary, provider, endpoint):
     assert routes[3].actions == ["push"]
     print("same-thread-and-rollout-reinstalled", flush=True)
 
+    observer.verify_origins(provider, daemon, env[observer.VARIABLE])
+    print("first-four-managed-requests", flush=True)
+
+    # Reopen the same installation. Compare it with the identity pinned before this terminal.
+    original_route = routes[-1]
+    routes.append(cache_route.Route(home, 3, observer.attest))
+    assert routes[-1].fingerprint == original_route.fingerprint
+    listing()
+    previous_turns = {record["turn"] for key in (original_receipt, pending)
+                      for record in bridge.archived_packet(binding.parent, source, key)["records"]}
+    assert previous_turns
+    prompt = "Reinstalled probe " + uuid.uuid4().hex[:12]
+    context = (origin_marker, delta_marker, marker)
+    copy_path.write_text("pending-copy", encoding="ascii")
+    with Terminal(binary, thread, cwd, env) as reopened:
+        # No trust changes on this second tab. A new review prompt leaves the result incomplete.
+        reopened.wait(b"state=idle:app=codex")
+        assert b"id=startup/hooks" not in reopened.output and b"hook is new or changed" not in reopened.output
+        assert observer.check_thread(binary, cwd, env, endpoint, thread) == identity
+        assert len(provider.received) == 4 and copy_path.read_bytes() == b"pending-copy"
+        print("reopened-ready", flush=True)
+        offset = len(reopened.output)
+        reopened.prompt(prompt)
+        reopened.wait(b"state=done:app=codex", after=offset)
+        observer.verify_resumed_request(provider, daemon, prompt, context)
+        assert json.loads(binding.read_bytes())["return_checkpoint"] == final["return_checkpoint"]
+        assert copy_path.read_bytes() == b"pending-copy"
+        print("reopened-managed-turn", flush=True)
+        offset = len(reopened.output)
+        reopened.prompt("$to-claude")
+        reopened.wait(b"$claudexx:to-claude", after=offset)
+        offset = len(reopened.output)
+        reopened.send(b"\r")
+        reopened.wait(command.encode(), after=offset)
+        reopened.wait(b"state=done:app=codex", after=offset)
+        assert b"Hook stopped" in reopened.output[offset:]
+        assert copy_path.read_text() == command
+        observer.verify_resumed_request(provider, daemon, prompt, context)
+        print("reopened-shortcut", flush=True)
+    try:
+        os.waitpid(reopened.pid, os.WNOHANG)
+    except ChildProcessError:
+        pass
+    else:
+        raise AssertionError("Reopened terminal exit unverified.")
+    assert observer.check_thread(binary, cwd, env, endpoint, thread) == identity
+    original_route.check(home, routes[-1].executable)
+    state = json.loads(binding.read_bytes())
+    new = state["return_pending"]["receipt"]
+    assert new not in (original_receipt, pending) and state["thread_id"] == thread
+    assert new == state["next_prompt_receipt"] == state["resume_receipt"]
+    assert state["return_checkpoint"] == final["return_checkpoint"]
+    packet = bridge.archived_packet(binding.parent, source, new)
+    assert packet == bridge.packet(binding.parent, source, new)
+    observer.verify_delta(packet, source, thread, new, prompt, previous_turns)
+    assert observer.history_snapshot(binding, source, thread, original_receipt, pending) == checksums
+    print("reopened-new-record-only", flush=True)
+
+    request_id = str(uuid.uuid4())
+    offered, = claude_hook("_plugin-return-hook", hook_event_name="UserPromptSubmit",
+                           prompt_id=request_id, prompt=bridge.prompt(source, new))
+    preview = offered["hookSpecificOutput"]["additionalContext"]
+    assert preview.count(prompt) == 1 and all(item not in preview for item in context)
+    assert "Normal isolated request after the corrupt binding." not in preview
+    response, = re.findall(r"\[codexp:return-review\] [0-9a-f-]{36} [0-9a-f]{32}", preview)
+    assert response.startswith(bridge.review_marker(new) + " ")
+    attempted = json.loads(binding.read_bytes())
+    assert attempted["return_checkpoint"] == final["return_checkpoint"]
+    attempt = attempted["return_attempt"]
+    assert attempt["receipt"] == new and attempt["after"] == pending
+    assert attempt["prompt"] == request_id and attempt["checksum"] == packet["checksum"]
+    claude_hook("_plugin-return-stop", hook_event_name="Stop",
+                prompt_id=request_id, last_assistant_message=response)
+    confirmed = json.loads(binding.read_bytes())
+    assert confirmed["return_checkpoint"]["last_receipt"] == new
+    assert confirmed["return_checkpoint"]["anchor"] == state["return_pending"]["anchor"]
+    assert not confirmed.get("return_pending") and not confirmed.get("return_attempt")
+    assert not claude_hook("_plugin-return-hook", hook_event_name="UserPromptSubmit", prompt="Anything else?")
+    assert json.loads(binding.read_bytes()) == confirmed
+    assert observer.history_snapshot(binding, source, thread, original_receipt, pending) == checksums
+    assert bridge.archived_packet(binding.parent, source, new) == packet
+    assert digest(archive) == archive_hash and confirmed["thread_id"] == thread
+    assert observer.check_thread(binary, cwd, env, endpoint, thread) == identity
+    observer.verify_resumed_request(provider, daemon, prompt, context)
+    listing()
+    assert routes[-1].actions == ["receipt-hook", "stop-hook", "receipt-hook"] and routes[-1].listings == 2
+    print("reopened-ack-and-no-replay", flush=True)
+
 
 def run(binary, provider):
     managed, client = uuid.uuid4().hex, uuid.uuid4().hex
@@ -331,10 +419,10 @@ def run(binary, provider):
         with observer.managed_server(binary, cwd, {**env, observer.VARIABLE: managed}, home) as endpoint:
             assert env[observer.VARIABLE] == client and managed not in env.values()
             print("managed-started", flush=True)
-            exercise(root, env, cwd, binary, provider, endpoint)
+            exercise(root, env, cwd, binary, provider, endpoint, managed)
         assert observer.transport.daemon_socket(home) is None
-        observer.verify_origins(provider, managed, client)
-        print("four-managed-requests-and-stop", flush=True)
+        assert len(provider.received) == 5 and provider.route_markers == [managed] * 5
+        print("five-managed-requests-and-stop", flush=True)
     assert not os.path.lexists(root)
 
 

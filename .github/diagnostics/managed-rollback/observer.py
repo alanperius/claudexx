@@ -219,3 +219,18 @@ def history_snapshot(binding, source, thread, first, last):
         assert value["thread"] == thread and value == bridge.packet(binding.parent, source, receipt)
         result.append(value["checksum"])
     return result
+
+
+def verify_resumed_request(provider, daemon, prompt, context):
+    assert len(provider.received) == len(provider.route_markers) == 5
+    assert daemon and all(value == daemon for value in provider.route_markers)
+    last = json.dumps(provider.received[-1])
+    assert last.count(prompt) == 1 and prompt not in json.dumps(provider.received[:-1])
+    assert all(last.count(item) == 1 for item in context)
+
+
+def verify_delta(value, source, thread, receipt, prompt, old_turns):
+    assert (value["source"], value["thread"], value["receipt"]) == (source, thread, receipt)
+    record, = value["records"]
+    assert record["kind"] == "userMessage" and record["text"] == prompt
+    assert record["turn"] and record["turn"] not in old_turns
