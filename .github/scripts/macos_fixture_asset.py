@@ -22,7 +22,7 @@ from urllib.parse import urlsplit
 REV = "666e1bdd27a0201e7a0b1fc5c9457d4ed68a20d3"
 VERSION = "2.43.0"
 RELEASE = 475990132
-API = "/repositories/454359710"
+SNAPSHOT = "b94f5639b227c46b288efcfa2e9e8f783869c54c105ef355b8ae7411ac0a8853"
 ARCHIVE = "tart.tar.gz"
 CHECKSUM = "tart_2.43.0_checksums.txt"
 ASSETS = {
@@ -73,9 +73,8 @@ def diagnostic(error):
     label = reason(error)
     closed = {"tls-certificate", "tls", "timeout", "dns", "connection", "http-protocol",
               "decode", "json", "tool-timeout", "os", "unclassified", "http-other",
-              "http-403", "http-429", "http-404", "http-5xx", "http-403-empty-quota",
-              "http-429-empty-quota", "content-encoding", "response-limit", "metadata-shape",
-              "metadata-mismatch"}
+              "http-403", "http-429", "http-404", "http-5xx",
+              "content-encoding", "response-limit"}
     return label if label in closed else "unclassified"
 
 
@@ -92,8 +91,7 @@ def fetch(host, path, limit, redirect=False):
             return fetch(dest.netloc, dest.path + "?" + dest.query, limit)
         if response.status != 200:
             if response.status in (403, 429):
-                exhausted = host == "api.github.com" and response.getheader("X-RateLimit-Remaining") == "0"
-                raise CheckFailure("http-" + str(response.status) + ("-empty-quota" if exhausted else ""))
+                raise CheckFailure("http-" + str(response.status))
             if response.status == 404:
                 raise CheckFailure("http-404")
             raise CheckFailure("http-5xx" if 500 <= response.status <= 599 else "http-other")
@@ -177,19 +175,41 @@ def signature(app, arch):
     check(isinstance(rights, dict) and set(rights) == ENTITLEMENTS and all(value is True for value in rights.values()))
 
 
+def unique(items):
+    result = {}
+    for key, value in items:
+        check(key not in result)
+        result[key] = value
+    return result
+
+
+def snapshot(path):
+    check(path.resolve(strict=True) == path and path.is_file())
+    with path.open("rb") as stream:
+        raw = stream.read(4097)
+    check(len(raw) <= 4096 and hashlib.sha256(raw).hexdigest() == SNAPSHOT)
+    info = json.loads(raw, object_pairs_hook=unique)
+    check(info["repository_id"] == 454359710 and set(info) == {"repository_id", "release", "tag"})
+    check(raw == (json.dumps(info, indent=2, sort_keys=True) + "\n").encode())
+    metadata(info["release"], info["tag"])
+
+
+def verify_ref(work):
+    env = {"HOME": str(work), "TMPDIR": str(work), "PATH": "/usr/bin:/bin", "LC_ALL": "C",
+           "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_ALLOW_PROTOCOL": "https",
+           "GIT_CEILING_DIRECTORIES": str(work.parent), "GIT_TERMINAL_PROMPT": "0"}
+    ref = "refs/tags/2.43.0"
+    args = ["/usr/bin/git", "-c", "credential.helper=", "-c", "http.followRedirects=false",
+            "ls-remote", "--refs", "--exit-code", "https://github.com/openai/tart.git", ref]
+    result = subprocess.run(args, cwd=work, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
+    check(result.returncode == 0 and not result.stderr and result.stdout == (REV + "\t" + ref + "\n").encode())
+
+
 def verify(work):
-    print("stage metadata", flush=True)
-    print("stage release API", flush=True)
-    release = json.loads(fetch("api.github.com", API + "/releases/tags/" + VERSION, 65536))
-    print("stage tag API", flush=True)
-    tag = json.loads(fetch("api.github.com", API + "/git/ref/tags/" + VERSION, 16384))
-    print("stage metadata comparison", flush=True)
-    try:
-        metadata(release, tag)
-    except (TypeError, KeyError) as error:
-        raise CheckFailure("metadata-shape") from error
-    except ValueError as error:
-        raise CheckFailure("metadata-mismatch") from error
+    print("stage pinned public release snapshot", flush=True)
+    snapshot(Path(__file__).resolve().with_suffix(".json"))
+    print("stage live Git tag", flush=True)
+    verify_ref(work)
     print("stage download", flush=True)
     sums = download(CHECKSUM)
     check(sums == (ASSETS[ARCHIVE][2] + "  " + ARCHIVE + "\n").encode())

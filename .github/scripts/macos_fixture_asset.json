@@ -1,0 +1,35 @@
+{
+  "release": {
+    "assets": [
+      {
+        "browser_download_url": "https://github.com/openai/tart/releases/download/2.43.0/tart.tar.gz",
+        "digest": "sha256:5816bc7d7c292bea1255a0f6a394d3765b07fe776ed899cf8e8de4459a2c1411",
+        "id": 857867308,
+        "name": "tart.tar.gz",
+        "size": 23602304,
+        "state": "uploaded"
+      },
+      {
+        "browser_download_url": "https://github.com/openai/tart/releases/download/2.43.0/tart_2.43.0_checksums.txt",
+        "digest": "sha256:1efd1aead769427a2ef2c8949c18ce13469d5000176b56c7631e9ebcac10f45e",
+        "id": 857867318,
+        "name": "tart_2.43.0_checksums.txt",
+        "size": 78,
+        "state": "uploaded"
+      }
+    ],
+    "draft": false,
+    "html_url": "https://github.com/openai/tart/releases/tag/2.43.0",
+    "id": 475990132,
+    "prerelease": false,
+    "tag_name": "2.43.0"
+  },
+  "repository_id": 454359710,
+  "tag": {
+    "object": {
+      "sha": "666e1bdd27a0201e7a0b1fc5c9457d4ed68a20d3",
+      "type": "commit"
+    },
+    "ref": "refs/tags/2.43.0"
+  }
+}
