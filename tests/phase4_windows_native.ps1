@@ -13,6 +13,8 @@ if ($env:GITHUB_ACTIONS -cne 'true' -or
 $product = 'a2634794f3e361bfc0973a432f179893b825a814'
 $productTree = 'ff95fcbcc5bb35365590b283944d9b185a2260b8'
 $parent = & git show -s --format=%P HEAD
+if ($LASTEXITCODE -ne 0 -or $parent -cne '4f052a2a1ddba6fe083c188f9f3843d04170e561') { throw 'Unexpected first diagnostic.' }
+$parent = & git show -s --format=%P $parent
 if ($LASTEXITCODE -ne 0 -or $parent -cne $product) { throw 'Unexpected diagnostic parent.' }
 $baseCommit = & git show -s --format=%P $product
 if ($LASTEXITCODE -ne 0 -or $baseCommit -cne 'f73d490271fa5deb14b08b9bb70353b8031b1364') { throw 'Unexpected product parent.' }
@@ -92,6 +94,34 @@ function Replace-FixtureValue([string] $relative, [string] $old, [string] $new) 
   }
   [IO.File]::WriteAllText($file, $source.Replace($old, $new))
 }
+function Protect-Observation([string] $relative, [int] $count, [string] $before, [string] $after, [string] $header) {
+  $file = Join-Path $env:GITHUB_WORKSPACE $relative
+  if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -cne $before) {
+    throw 'Unexpected observer source.'
+  }
+  $s = [IO.File]::ReadAllText($file)
+  $needle = 'json.loads(binding.read_bytes())'
+  if ([regex]::Matches($s, [regex]::Escape($needle)).Count -ne $count) { throw 'Unexpected binding reads.' }
+  $s = $s.Replace($needle, 'observe_binding(binding)')
+  $s = $header.Replace("`r`n", "`n") + "`n`n" + $s
+  [IO.File]::WriteAllText($file, $s, [Text.UTF8Encoding]::new($false))
+  if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -cne $after) {
+    throw 'Unexpected observer output.'
+  }
+}
+Protect-Observation 'tests/native_console_fixture.py' 8 'e8252bebfa2cffedfaf63f6e28054eb2af73584c071d783ee8e9ce3d564900f3' '17939973c08e6afd53097d0afb01173459c4b3415b1f45c7dd565676133b3e9d' @'
+# Read under the same advisory lock as the publisher. Reading a Windows
+# file without FILE_SHARE_DELETE can itself block atomic replacement.
+def observe_binding(binding):
+    from codexp_cli.windows_files import locked_file
+    lock = binding.parent / "lock"
+    assert lock.is_file() and not lock.is_symlink()
+    with locked_file(lock, shared=True, wait=4):
+        return json.loads(binding.read_bytes())
+'@
+Protect-Observation 'tests/windows_native_roundtrip.py' 7 '1996ec059cf9ecf310c7f8b564890d1d7228a237c3b64f93319db0b115e769d1' '46f9ac82d436b793c02dd8fee260aff220ec8eb1b50932e6856780b3dfc36e97' @'
+from native_console_fixture import observe_binding
+'@
 Replace-FixtureValue 'tests/windows_temporary_account.py' "refs/heads/$fixtureBranch" 'refs/heads/ci/hotfix-two-tabs-native'
 Replace-FixtureValue 'tests/windows_native_preflight.py' 'codex_version, claude_version = "0.177.4", "2.1.347"' `
   'codex_version, claude_version = "0.178.0", "2.1.347"'
