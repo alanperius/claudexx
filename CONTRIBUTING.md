@@ -30,6 +30,38 @@ describes the scope of PR, push, and manual runs.
 The [privacy guide](docs/privacy.md) describes the product's handling of local
 data. Review provenance and attribution for materials you contribute.
 
+## Two-tab acceptance on Apple Silicon
+
+Starting with 1.0.1, two tabs are a release requirement. A new user opens
+Claude Code in the intended profile and runs `/to-codex`. In a second tab,
+they paste the copied command at the shell prompt and press Enter. The default
+line is `codex resume <UUID>`. The plugin supplies the UUID, selected alias
+and any necessary arguments. The ordinary flow must work from a clean
+installation without a running service, a third tab, a manual server command,
+command edits or extra infrastructure settings.
+
+Before merging, check the **Apple Silicon two tabs** run for the proposed
+change. Before publishing, verify a passing run for the exact release commit.
+Use the [native acceptance procedure](docs/development-validation.md#two-tab-release-check).
+A skipped job, a runner that never started, or a passing embedded recovery
+case alone leaves ordinary startup unverified.
+
+An independent QA reviewer must follow the [English](README.md) and
+[Portuguese](README.pt-BR.md) first-use steps and the [installation guide](docs/install.md)
+for each release and for changes to installation or the transfer workflow.
+Record the commit, test run, reviewer, discrepancies and resolution. Include
+the profile, the shell prompt, clipboard failure, hook review, reopening,
+Push and Pull. Preserve the native sandbox and permissions throughout.
+
+Treat any new mandatory manual process, extra terminal, command edit or
+configuration as a possible UX regression. Investigate it with a clean
+native control and obtain independent evidence. A limitation seen only in
+CI or an extra test sandbox cannot become a general setup requirement.
+Document restricted environments separately. **Obtain explicit maintainer
+approval before publishing any change that adds such a requirement.**
+Record that decision in the release review. Passing CI alone cannot
+authorize an exception.
+
 ## Verify a release ZIP
 
 Use a clean checkout of the commit approved for the release. Set `approved_commit`

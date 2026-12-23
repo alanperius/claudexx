@@ -643,3 +643,32 @@ Run `PYTHONPATH=plugins/claudexx:. python3 -B tests/bench_sqlite.py 1 10 100 500
 The 1 GB append went from 3.57 s to 0.39 s, an 89% reduction. Reconstruction dropped from 3.04 s to 4 ms by retaining the already classified prefix when a new compaction extends the verified lineage. A fresh conversion of the same synthetic compacted history produced identical lanes and fingerprints. Full-import filtering remained the main cost. Selection and ranked retrieval still scan eligible evidence. The parser streams JSONL records and flushes bounded write batches. A single unusually long JSONL line must still fit in memory.
 
 The earlier in-memory double measured about 7.34 s and 14.69 s for 500 MB and 1 GB, with peaks of 742 MB and 1.41 GB. SQLite measured about 229 MB and 228 MB. The memory difference primarily reflects where normalized bodies are held. These synthetic numbers do not estimate the memory or token use of a hosted model.
+
+## Two-tab release check
+
+The **Apple Silicon two tabs** workflow runs on pull requests and pushes to
+`main`. To repeat the check on a chosen ref, select that workflow under
+Actions, choose **Run workflow**, and verify the checked-out SHA. Use a
+standard disposable GitHub-hosted arm64 runner. The harness interrupts its
+own verified fixture daemon and must stay off personal Macs.
+
+1. Check the SHA and package digest in the log. The job builds the ZIP
+   from the checkout, verifies the distribution against Git and compares
+   both installed caches with that ZIP. The clients use fresh homes, a
+   private AppKit pasteboard and synthetic loopback providers.
+2. Require the ordinary cold start. The test reads the actual clipboard
+   bytes, starts the CLI with those arguments, checks the daemon identity
+   and verifies the linked UUID and original permissions. It checks ten
+   bidirectional cycles, ten concurrent subscriptions and both clients'
+   settings. Reopening must recover the conversation after interruption.
+3. Require the separate restricted-terminal recovery check. Confirm both
+   profile checks, process cleanup and fixture removal. A failure before
+   the clients start is inconclusive about product behavior. Preserve
+   that result and investigate before retrying.
+4. Follow the [independent review checklist](../CONTRIBUTING.md#two-tab-acceptance-on-apple-silicon)
+   and record the evidence for the proposed release.
+
+The private clipboard exercises the copied line without touching a user's
+clipboard. The two terminal clients run under pseudoterminals. The checks
+cover delivery and request contents using local providers. They make no
+claim about a hosted model's answers.
