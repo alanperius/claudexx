@@ -276,31 +276,72 @@ class Managed:
 
 class FailClosed:
     def __exit__(self, kind, value, tb):
-        if kind is None:
-            return super().__exit__(kind, value, tb)
-        # A prompt may be open. Do not send any keys in this case.
-        # Only the direct, unreaped child of our own pty.fork is eligible.
         who = "codex" if isinstance(self, CopiedTerminal) else "claude"
+        fd = self.fd
+        closed = False
+        reaped = False
+
+        def check():
+            nonlocal reaped
+            if not reaped:
+                reaped = os.waitpid(self.pid, os.WNOHANG)[0] == self.pid
+            return reaped
+
+        def group():
+            assert self.pid > 1 and self.pid not in (os.getpid(), os.getpgrp(), os.getsid(0))
+            assert self.pid == os.getpgid(self.pid) == os.getsid(self.pid)
+
+        def close():
+            nonlocal closed
+            closed = True
+            os.close(fd)
+
+        failed = None
         try:
-            os.close(self.fd)
-        except Exception:
-            print("cleanup-descriptor-" + who, flush=True)
-        try:
+            if kind is None and not check():
+                group()
+                self.send(b"/exit\r")
+                end = time.monotonic() + 4
+                while not check() and time.monotonic() < end:
+                    self.drain()
+            close()
             for sig in (signal.SIGTERM, signal.SIGKILL):
-                if os.waitpid(self.pid, os.WNOHANG)[0] == self.pid:
-                    return False
+                if check():
+                    break
                 try:
-                    os.kill(self.pid, sig)
+                    group()
+                    if not check():
+                        group()
+                        os.killpg(self.pid, sig)
                 except ProcessLookupError:
                     pass
-                end = time.monotonic() + 4
-                while time.monotonic() < end:
-                    if os.waitpid(self.pid, os.WNOHANG)[0] == self.pid:
-                        return False
+                end = time.monotonic() + 6
+                while not check() and time.monotonic() < end:
                     time.sleep(.05)
-            print("cleanup-reap-timeout-" + who, flush=True)
-        except Exception:
-            print("cleanup-reap-error-" + who, flush=True)
+            if not check():
+                raise TimeoutError
+            end = time.monotonic() + 8
+            while True:
+                try:
+                    os.killpg(self.pid, 0)
+                except ProcessLookupError:
+                    break
+                if time.monotonic() >= end:
+                    raise TimeoutError
+                time.sleep(.1)
+            print("reaped", who, flush=True)
+        except Exception as error:
+            failed = error
+            print(("cleanup-group-" if reaped else "cleanup-reap-error-") + who, flush=True)
+        finally:
+            if not closed:
+                try:
+                    close()
+                except Exception as error:
+                    failed = failed or error
+                    print("cleanup-descriptor-" + who, flush=True)
+        if failed is not None and kind is None:
+            raise failed
         return False
 
 
@@ -436,7 +477,10 @@ def send_turn(tui, provider, expected):
     offset = len(tui.output)
     tui.send(b"\r")
     tui.wait(b"state=done:app=codex", after=offset)
-    body, = [json.dumps(b) for b in provider.received[start:] if prompt in json.dumps(b)]
+    found = [json.dumps(b) for b in provider.received[start:] if prompt in json.dumps(b)]
+    if len(found) != 1:
+        print("continuity multiple" if found else "continuity missing", flush=True)
+    body, = found
     assert body.count(prompt) == 1
     assert all(body.count(marker) == 1 for marker in expected)
     print("continuity posted", flush=True)
@@ -497,7 +541,7 @@ def simultaneous(env, root, profile, cwd, main, initial):
     return ids
 
 
-def exercise_rounds(claude, codex_tui, anthropic, openai, binding, board, sid, thread, rounds):
+def exercise_rounds(claude, codex_tui, anthropic, openai, binding, board, sid, thread, rounds, sentinel, current_copy):
     earlier_markers = []
     receipts = set()
     forward = None
@@ -559,11 +603,9 @@ def exercise_rounds(claude, codex_tui, anthropic, openai, binding, board, sid, t
         claude.wait_screen(lambda view: f"Mock independent reply {number}." in view and claude.ready(view),
                            "independent Claude decision")
         delivered = json.loads(binding.read_bytes())["delivered"]
+        prior_copy = sentinel()
         claude.submit("/to-codex")
-        claude.wait_screen(lambda view: "Transfer: Incremental" in view
-                           and json.loads(binding.read_bytes())["delivered"] != delivered, "incremental transfer")
-        read(binding, thread)
-        assert board() == f"codex resume {thread}".encode()
+        current_copy(claude, delivered, prior_copy)
     assert len(receipts) == rounds == 10
     return forward
 
@@ -615,8 +657,46 @@ def flow(root, anthropic, openai, embedded):
     def board():
         return call([*SB, root / "pbpaste", "-Prefer", "txt"], env, cwd)
     def sentinel():
-        call([*SB, root / "pbcopy"], env, cwd, b"sentinel")
-        assert board() == b"sentinel"
+        value = ("sentinel-" + uuid4().hex).encode()
+        call([*SB, root / "pbcopy"], env, cwd, value)
+        assert board() == value
+        return value
+
+    def current_copy(c, before, sentinel_value):
+        def complete(view):
+            # This confirms visible guidance only. The sentinel and delivery
+            # change establish a fresh copy even if a prior block is visible.
+            notice = view.rsplit("Clipboard:", 1)
+            return (len(notice) == 2 and notice[1].lstrip().startswith("Copied")
+                    and "Transfer: Incremental" in notice[1] and c.ready(view)
+                    and json.loads(binding.read_bytes()).get("delivered") != before)
+        c.wait_screen(complete, "incremental copy", timeout=30, stable=.20)
+        end = time.monotonic() + 5
+        reader = None
+        while (remaining := end - time.monotonic()) > 0:
+            reader = subprocess.run([*SB, root / "pbpaste", "-Prefer", "txt"], env=env,
+                                    cwd=cwd, capture_output=True, timeout=min(remaining, 3))
+            if time.monotonic() >= end:
+                raise TimeoutError
+            if reader.returncode == 0:
+                if reader.stdout == command:
+                    assert read(binding, tid)["delivered"] != before
+                    if time.monotonic() >= end:
+                        raise TimeoutError
+                    print("clipboard refreshed", flush=True)
+                    return
+                if reader.stdout != sentinel_value:
+                    print("clipboard different", flush=True)
+                    raise AssertionError
+            elif reader.returncode != 6 or reader.stdout:
+                print("clipboard reader-error", flush=True)
+                raise AssertionError
+            time.sleep(min(.1, max(0, end - time.monotonic())))
+        if reader is None:
+            raise TimeoutError
+        print("clipboard no-text" if reader.returncode == 6 else "clipboard stale", flush=True)
+        raise TimeoutError
+
     def launch():
         manager.absent()
         copied = board()
@@ -657,7 +737,7 @@ def flow(root, anthropic, openai, embedded):
                     manager.identity(fresh=True)
                     step("automatic-start")
                     step("paired")
-                    last = exercise_rounds(c, tui, anthropic, openai, binding, board, sid, tid, 10)
+                    last = exercise_rounds(c, tui, anthropic, openai, binding, board, sid, tid, 10, sentinel, current_copy)
                     assert board() == command
                     manager.identity()
                     step("ten-pairs")
@@ -667,11 +747,9 @@ def flow(root, anthropic, openai, embedded):
                 last = "Claude-new-1-" + uuid4().hex[:24]
                 c.submit("New decision: " + last)
                 c.wait_screen(lambda v: "Mock independent reply" in v and c.ready(v), "new decision")
-                sentinel()
+                prior_copy = sentinel()
                 c.submit(action)
-                c.wait_screen(lambda v: "Transfer: Incremental" in v and c.ready(v), "delta")
-                state = read(binding, tid)
-                assert board() == command and state["delivered"] != prior
+                current_copy(c, prior, prior_copy)
                 with launch() as tui:
                     tui.ready(False)
                     send_turn(tui, openai, [first, last])

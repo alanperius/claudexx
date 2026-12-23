@@ -20,7 +20,7 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          fetch-depth: 6
+          fetch-depth: 7
           persist-credentials: false
       - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
         with:
@@ -89,10 +89,11 @@ jobs:
           mkdir "$lab/native" "$lab/home" "$lab/claude" "$lab/wheels" "$lab/product"
           product=a2634794f3e361bfc0973a432f179893b825a814
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git show -s --format=%P HEAD)" = 18fe5ba60a40b4e52f4362176c14b3c5c47dcac3
-          test "$(git show -s --format=%P HEAD~1)" = f2867073b955eb4d49cf883e39cedd4cd89f95e7
-          test "$(git show -s --format=%P HEAD~2)" = bf3986556e2b2f50e89c98b78e5d651a688cedec
-          test "$(git show -s --format=%P HEAD~3)" = "$product"
+          test "$(git show -s --format=%P HEAD)" = 041b12c324591f1e9c642c21afc2ce53919321b6
+          test "$(git show -s --format=%P HEAD~1)" = 18fe5ba60a40b4e52f4362176c14b3c5c47dcac3
+          test "$(git show -s --format=%P HEAD~2)" = f2867073b955eb4d49cf883e39cedd4cd89f95e7
+          test "$(git show -s --format=%P HEAD~3)" = bf3986556e2b2f50e89c98b78e5d651a688cedec
+          test "$(git show -s --format=%P HEAD~4)" = "$product"
           test "$(git show -s --format=%P "$product")" = f73d490271fa5deb14b08b9bb70353b8031b1364
           test "$(git rev-parse "$product^{tree}")" = ff95fcbcc5bb35365590b283944d9b185a2260b8
           git archive "$product" | tar -xf - -C "$lab/product"
@@ -174,7 +175,7 @@ jobs:
           fixture tools/build_plugin.py "$lab/package.zip"
           printf '%s  %s\n' 123fcf3a6e3e158391e9edc823672d3149b1f885b2fa5ebe80d1bd7b6976a851 "$lab/package.zip" | shasum -a 256 -c
           observers="$GITHUB_WORKSPACE/.github/diagnostics/two-tabs"
-          test "$(shasum -a 256 "$observers/tabs.py" | cut -d' ' -f1)" = e249fecef837322436c464a4bf0e721017ef1d6151bcfa76b3106be25008d781
+          test "$(shasum -a 256 "$observers/tabs.py" | cut -d' ' -f1)" = e1938dde61b7b12e9ad67608fe0c60e26209a86fe2884b87088936e1725e18a7
           test "$(shasum -a 256 "$observers/board.m" | cut -d' ' -f1)" = e48f8622799bac618e61eccc70831e5319a3a67de57400251cd38f661f41e94e
           /usr/bin/clang -fobjc-arc -framework AppKit "$observers/board.m" -o "$lab/board"
           rc=0
@@ -196,15 +197,19 @@ jobs:
           data = Path(sys.argv[1]).read_bytes()
           assert len(data) < 8192
           observed, caches, pushes, failures = [], 0, [], []
-          continuity = []
+          continuity, fresh, reaped = [], [], []
           for line in data.splitlines():
               if line == b"Both native CLI caches match the pinned 32-member candidate package.":
                   caches += 1
-              elif re.fullmatch(rb"cleanup-(?:incomplete|daemon|board|(?:descriptor|reap-timeout|reap-error)-(?:claude|codex))", line) or re.fullmatch(rb"failure-line (?:tabs|native_agent_pair|native_codex_plugin)\.py [0-9]{1,4}", line):
+              elif re.fullmatch(rb"cleanup-(?:incomplete|daemon|board|(?:group|descriptor|reap-timeout|reap-error)-(?:claude|codex))", line) or re.fullmatch(rb"failure-line (?:tabs|native_agent_pair|native_codex_plugin)\.py [0-9]{1,4}", line):
                   failures.append(line)
                   print(line.decode())
                   continue
-              elif re.fullmatch(rb"continuity (?:editor|posted|dialog|cursor|no-echo)", line):
+              elif re.fullmatch(rb"reaped (?:claude|codex)", line):
+                  reaped.append(line.split()[1])
+              elif re.fullmatch(rb"clipboard (?:refreshed|different|reader-error|no-text|stale)", line):
+                  fresh.append((observed[-1], line.split()[1]))
+              elif re.fullmatch(rb"continuity (?:missing|multiple|editor|posted|dialog|cursor|no-echo)", line):
                   continuity.append((observed[-1], line.split()[1]))
               elif re.fullmatch(rb"push (?:draft|cursor|dialog|echo-only|no-echo|composer|enter|raw-ok|rendered-ok|receipt|pending|unchanged|extra-request|message|completed|blocked|refused|empty|link|timed|private|alias|execution|edit|approval|ready)", line):
                   pushes.append(line.split()[1])
@@ -216,6 +221,8 @@ jobs:
           assert sys.argv[2] == "0" and observed == expected and caches == 2 and not failures
           assert continuity == [(stage, key) for stage in ("replacement-verified", "embedded-first", "embedded-increment")
                                 for key in (b"editor", b"posted")]
+          assert reaped == [b"codex", b"claude"] * 2 + [b"codex", b"codex", b"claude"]
+          assert fresh == [(stage, b"refreshed") for stage in [*(f"pair-{i}" for i in range(1,11)), "embedded-increment"]]
           assert len(pushes) == 15
           for i in range(0, 15, 3):
               assert pushes[i:i+2] == [b"composer", b"enter"] and pushes[i+2] in {b"raw-ok", b"rendered-ok"}
