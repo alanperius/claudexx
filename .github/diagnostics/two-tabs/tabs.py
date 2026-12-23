@@ -280,6 +280,11 @@ class FailClosed:
             return super().__exit__(kind, value, tb)
         # A prompt may be open. Do not send any keys in this case.
         # Only the direct, unreaped child of our own pty.fork is eligible.
+        who = "codex" if isinstance(self, CopiedTerminal) else "claude"
+        try:
+            os.close(self.fd)
+        except Exception:
+            print("cleanup-descriptor-" + who, flush=True)
         try:
             for sig in (signal.SIGTERM, signal.SIGKILL):
                 if os.waitpid(self.pid, os.WNOHANG)[0] == self.pid:
@@ -288,19 +293,14 @@ class FailClosed:
                     os.kill(self.pid, sig)
                 except ProcessLookupError:
                     pass
-                end = time.monotonic() + 3
+                end = time.monotonic() + 4
                 while time.monotonic() < end:
                     if os.waitpid(self.pid, os.WNOHANG)[0] == self.pid:
                         return False
                     time.sleep(.05)
-            print("cleanup-reap-timeout", flush=True)
+            print("cleanup-reap-timeout-" + who, flush=True)
         except Exception:
-            print("cleanup-reap-error", flush=True)
-        finally:
-            try:
-                os.close(self.fd)
-            except Exception:
-                print("cleanup-descriptor", flush=True)
+            print("cleanup-reap-error-" + who, flush=True)
         return False
 
 
@@ -408,14 +408,38 @@ class CopiedTerminal(FailClosed, pair.Terminal):
 
 
 def send_turn(tui, provider, expected):
-    prompt = "Synthetic continuity check " + uuid4().hex
+    prompt = "Continuity-" + uuid4().hex
     start, offset = len(provider.received), len(tui.output)
     tui.send(b"\x1b[200~" + prompt.encode() + b"\x1b[201~")
-    tui.wait(prompt.encode(), after=offset)
+    end = time.monotonic() + 18
+    stable = 0
+    while time.monotonic() < end:
+        tui.drain()
+        rows = tui.display.display
+        y, x = tui.display.cursor.y, tui.display.cursor.x
+        row = rows[y]
+        fresh = prompt.encode() in tui.output[offset:]
+        aligned = row[:x].lstrip(" ") == "› " + prompt and not row[x:].strip(" ")
+        if any(word in " ".join(rows).lower() for word in
+               ("enter to select", "esc to cancel", "permission required", "confirm selection",
+                "1 hook is new or changed", "use session directory")):
+            print("continuity dialog", flush=True)
+            raise AssertionError
+        stable = stable + 1 if fresh and aligned else 0
+        if stable == 2:
+            break
+    if stable != 2:
+        print("continuity cursor" if fresh else "continuity no-echo", flush=True)
+        raise AssertionError
+    assert len(provider.received) == start
+    print("continuity editor", flush=True)
+    offset = len(tui.output)
     tui.send(b"\r")
     tui.wait(b"state=done:app=codex", after=offset)
     body, = [json.dumps(b) for b in provider.received[start:] if prompt in json.dumps(b)]
+    assert body.count(prompt) == 1
     assert all(body.count(marker) == 1 for marker in expected)
+    print("continuity posted", flush=True)
     return prompt
 
 
