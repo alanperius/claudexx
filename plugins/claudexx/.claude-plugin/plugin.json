@@ -1,6 +1,6 @@
 {
   "name": "claudexx",
-  "version": "0.3.0-beta.6",
+  "version": "1.0.0-rc.1",
   "description": "Transfer an explicitly chosen session between Claude Code and Codex.",
   "author": {
     "name": "Alan Perius"
