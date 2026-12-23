@@ -17,8 +17,10 @@ jobs:
   resume:
     if: github.repository == 'alanperius/claudexx'
     name: Native two-tab transfer and recovery
-    runs-on: macos-26
-    timeout-minutes: 12
+    # Cover the newer Apple Silicon image in PRs and retain macOS 26 on main.
+    # Both labels are standard hosted runners for this public repository.
+    runs-on: ${{ github.event_name == 'pull_request' && 'xcode-27' || 'macos-26' }}
+    timeout-minutes: 22
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -27,6 +29,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Verify both tabs in a disposable hosted VM
+        timeout-minutes: 12
         shell: bash
         env:
           CLAUDEXX_RUNNER_ENVIRONMENT: ${{ runner.environment }}
@@ -49,8 +52,13 @@ jobs:
           darwin_version=$(/usr/bin/uname -r)
           image_os=${ImageOS:-unreported}
           image_version=${ImageVersion:-unreported}
-          if ! [[ "$product_version" =~ ^26(\.[0-9]+){1,2}$ && "$build_version" =~ ^[0-9A-Za-z]{1,24}$ &&
-                  "$darwin_version" =~ ^25\.[0-9]+\.[0-9]+$ && "$image_os" =~ ^[0-9A-Za-z._-]{1,48}$ &&
+          case "$GITHUB_EVENT_NAME" in
+            pull_request) mac_major=27; darwin_major=27 ;;
+            push|workflow_dispatch) mac_major=26; darwin_major=25 ;;
+            *) exit 1 ;;
+          esac
+          if ! [[ "$product_version" =~ ^${mac_major}(\.[0-9]+){1,2}$ && "$build_version" =~ ^[0-9A-Za-z]{1,24}$ &&
+                  "$darwin_version" =~ ^${darwin_major}\.[0-9]+\.[0-9]+$ && "$image_os" =~ ^[0-9A-Za-z._-]{1,48}$ &&
                   "$image_version" =~ ^[0-9A-Za-z._-]{1,48}$ ]]; then
             printf 'Unexpected hosted macOS version or image metadata.\n' >&2
             exit 1
@@ -238,3 +246,28 @@ jobs:
           for i in range(0, 15, 3):
               assert pushes[i:i+2] == [b"composer", b"enter"] and pushes[i+2] in {b"raw-ok", b"rendered-ok"}
           VERIFY
+
+      - name: Set up Node.js
+        if: github.event_name == 'pull_request'
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: '22'
+          package-manager-cache: false
+
+      - name: Run the POSIX suite on Apple Silicon
+        if: github.event_name == 'pull_request'
+        timeout-minutes: 8
+        env:
+          PYTHONPATH: plugins/claudexx:.
+        shell: bash
+        run: |
+          umask 077
+          fixture_root="$(mktemp -d "${RUNNER_TEMP}/claudexx.XXXXXXXX")"
+          mkdir "$fixture_root/home" "$fixture_root/tmp"
+          env -i PATH="$PATH" HOME="$fixture_root/home" TMPDIR="$fixture_root/tmp" \
+            PYTHONPATH="$PYTHONPATH" bash --noprofile --norc -e <<'TESTS'
+          python3 -B tests/run_regression.py
+          node --experimental-default-type=module --test tests/test_mod.mjs
+          python3 -B tests/test_pty_flow.py
+          python3 -B tools/check_distribution.py --committed
+          TESTS
