@@ -1,0 +1,195 @@
+name: Candidate — WSL2 managed recovery diagnostic
+
+# Diagnostic branch only. The product export is pinned separately from the workflow.
+on:
+  push:
+    branches: [ci/rc1-native]
+    paths: [.github/workflows/wsl-return-recovery.yml, tests/wsl2_native_fixture.sh, tests/wsl2_native_observer.py, tests/wsl2_drvfs_probe.py, tests/wsl2_managed_daemon_probe.py, tests/probe_native_managed_resume.py, tests/wsl2_receipt_fix.patch, tests/wsl2_fresh_receipt_check.py]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wsl-integrated-qualification-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  boot:
+    if: github.repository == 'alanperius/claudexx' && github.event_name == 'push'
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Qualify the native WSL2 pairing with a fresh receipt in every round
+        shell: pwsh
+        env:
+          CLAUDEXX_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          if ($env:GITHUB_ACTIONS -cne 'true' -or
+              $env:GITHUB_REPOSITORY -cne 'alanperius/claudexx' -or
+              $env:GITHUB_REPOSITORY_ID -ne '1496798655' -or
+              $env:GITHUB_EVENT_NAME -cne 'push' -or
+              $env:GITHUB_REF -cne 'refs/heads/ci/rc1-native' -or
+              $env:CLAUDEXX_RUNNER_ENVIRONMENT -cne 'github-hosted' -or
+              $env:RUNNER_OS -cne 'Windows' -or $env:RUNNER_ARCH -cne 'X64') {
+            throw 'The probe requires the designated GitHub-hosted Windows runner.'
+          }
+          $PSNativeCommandUseErrorActionPreference = $false
+          $env:WSLENV = ''
+          $wsl = Join-Path $env:SystemRoot 'System32\wsl.exe'
+          if (!(Test-Path -LiteralPath $wsl -PathType Leaf)) {
+            throw 'The Windows image does not contain wsl.exe.'
+          }
+          $name = 'ClaudexxFixture' + [guid]::NewGuid().ToString('N')
+          $registry = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss'
+          if (Test-Path -LiteralPath $registry) {
+            foreach ($key in Get-ChildItem -LiteralPath $registry) {
+              $metadata = Get-ItemProperty -LiteralPath $key.PSPath
+              if ($metadata.DistributionName -ieq $name) {
+                throw 'The generated distribution name is already in use.'
+              }
+            }
+          }
+          $fixture = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) $name
+          New-Item -ItemType Directory -Path $fixture | Out-Null
+          $image = Join-Path $fixture 'ubuntu-base.tar.gz'
+          $location = Join-Path $fixture 'root'
+          $attempted = $false
+          $registered = $false
+          $cleanupFailed = $false
+          try {
+            Invoke-WebRequest -TimeoutSec 120 -Uri 'https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/ubuntu-base-24.04.5-base-amd64.tar.gz' -OutFile $image
+            $expected = 'e77b6f10c2590cef872b33ee9f635a0e3fd1f57fb074c0e52b5c7f56147a0c86'
+            if ((Get-FileHash -LiteralPath $image -Algorithm SHA256).Hash -ine $expected) {
+              throw 'The Canonical Ubuntu Base checksum did not match.'
+            }
+            $attempted = $true
+            & $wsl --import $name $location $image --version 2 *> $null
+            if ($LASTEXITCODE -ne 0) {
+              throw "The preinstalled WSL runtime rejected the version 2 import (exit $LASTEXITCODE)."
+            }
+            $registered = $true
+            $inventory = ((& $wsl --list --verbose 2>$null) -join "`n") -replace '\x00', ''
+            if ($LASTEXITCODE -ne 0 -or
+                $inventory -notmatch "(?m)^[ \t]*(?:\*[ \t]*)?${name}[ \t]+[^\r\n]+[ \t]+2[ \t]*\r?$") {
+              throw 'The imported distribution was not listed with version 2.'
+            }
+            $check = 'export PATH=/usr/bin:/bin; test "$(uname -m)" = x86_64; grep -qi microsoft-standard-wsl2 /proc/sys/kernel/osrelease; . /etc/os-release; test "$ID" = ubuntu; test "$VERSION_ID" = 24.04'
+            & $wsl --distribution $name --user root --cd / --exec /bin/sh -eu -c $check *> $null
+            if ($LASTEXITCODE -ne 0) {
+              throw 'The guest did not verify Ubuntu 24.04 x86_64 and a WSL2 kernel.'
+            }
+            Write-Output 'Ubuntu 24.04 x86_64 booted with a WSL2 kernel and registered version 2.'
+
+            $payload = Join-Path $fixture 'payload'
+            New-Item -ItemType Directory -Path $payload | Out-Null
+            $manifest = [Collections.Generic.List[string]]::new()
+            function Confirm-Artifact([string] $file, [string] $digest) {
+              if ((Get-FileHash -LiteralPath (Join-Path $payload $file) -Algorithm SHA256).Hash -ine $digest) {
+                throw "A pinned fixture asset failed its checksum: $file"
+              }
+              $manifest.Add("$digest  $file")
+            }
+            function Get-VerifiedArtifact([string] $uri, [string] $file, [string] $digest) {
+              Invoke-WebRequest -TimeoutSec 120 -Uri $uri -OutFile (Join-Path $payload $file)
+              Confirm-Artifact $file $digest
+            }
+            $product = '23e37e348b51a8a8ee8acc4b20232d4f38ea9850'
+            $beta6 = '01ff9d1095d8a84acca463505d1dd94ebc58bdfe'
+            $parent = & git show -s --format=%P HEAD
+            if ($LASTEXITCODE -ne 0 -or $parent -cne $product) { throw 'Unexpected diagnostic parent.' }
+            $publicProduct = & git rev-parse --verify refs/remotes/origin/release/1.0.0-rc.1
+            if ($LASTEXITCODE -ne 0 -or $publicProduct -cne $product) { throw 'The PR head changed.' }
+            $productParent = & git show -s --format=%P $product
+            if ($LASTEXITCODE -ne 0 -or $productParent -cne '015c14c3aba3c3962d9d22fc466e8d3290e4f3a7') { throw 'Unexpected product parent.' }
+            $productBase = & git rev-parse "${product}~2"
+            if ($LASTEXITCODE -ne 0 -or $productBase -cne $beta6) { throw 'Unexpected beta.6 base.' }
+            $tree = & git rev-parse "${product}^{tree}"
+            if ($LASTEXITCODE -ne 0 -or $tree -cne '6ac6ac2df902ca48adc5bdbbe2108cc19b90cf95') {
+              throw 'The requested product tree does not match the pinned candidate composition.'
+            }
+            # Preserve the product as Git objects across the Windows-to-Linux
+            # boundary so the guest can create the archive with Linux file modes.
+            $fixtureRef = "refs/heads/$name"
+            & git update-ref $fixtureRef $product ('0' * 40)
+            if ($LASTEXITCODE -ne 0) { throw 'The temporary Git fixture ref could not be created.' }
+            try {
+              & git bundle create (Join-Path $payload 'product.bundle') $fixtureRef
+              if ($LASTEXITCODE -ne 0) { throw 'The pinned Git bundle could not be created.' }
+            } finally {
+              & git update-ref -d $fixtureRef $product
+              if ($LASTEXITCODE -ne 0) {
+                Write-Warning 'The fixture ref is left for hosted runner teardown.'
+              }
+            }
+            $bundleHash = (Get-FileHash -LiteralPath (Join-Path $payload 'product.bundle') -Algorithm SHA256).Hash.ToLowerInvariant()
+            $manifest.Add("$bundleHash  product.bundle")
+            Get-VerifiedArtifact 'https://github.com/openai/codex/releases/download/rust-v0.178.0/codex-package-x86_64-unknown-linux-musl.tar.gz' 'codex.tar.gz' '493626d618ba486c9322d273f475d28ab55d45301c4827f148b702a39377a84d'
+            Get-VerifiedArtifact 'https://downloads.claude.ai/claude-code-releases/2.1.347/linux-x64/claude' 'claude.bin' '4e4eea994ca6eb684ac161b897e1871aa286d900b57cd7a0a813c96cdc394fb9'
+            Get-VerifiedArtifact 'https://files.pythonhosted.org/packages/59/d0/bb522283b90853afbf506cd5b71c650cf708829914efd0003d615cf426cd/pyte-0.8.2-py3-none-any.whl' 'pyte.whl' '85db42a35798a5aafa96ac4d8da78b090b2c933248819157fc0e6f78876a0135'
+            Get-VerifiedArtifact 'https://files.pythonhosted.org/packages/fd/84/fd2ba7aafacbad3c4201d395674fc6348826569da3c0937e75505ead3528/wcwidth-0.2.13-py2.py3-none-any.whl' 'wcwidth.whl' '3da69048e4540d84af32131829ff948f1e022c1c6bdb8d6102117aac784f6859'
+            function Copy-TrackedHelper([string] $source, [string] $name) {
+              $helper = Join-Path $payload $name
+              $helperText = [IO.File]::ReadAllText((Join-Path $env:GITHUB_WORKSPACE $source))
+              [IO.File]::WriteAllText($helper, $helperText.Replace("`r`n", "`n"))
+              $expectedHelper = & git rev-parse "HEAD:$source"
+              if ($LASTEXITCODE -ne 0) { throw 'A WSL2 fixture helper is not tracked.' }
+              $actualHelper = & git hash-object --no-filters $helper
+              if ($LASTEXITCODE -ne 0 -or $actualHelper -cne $expectedHelper) {
+                throw 'A copied WSL2 fixture helper does not match Git.'
+              }
+              $helperHash = (Get-FileHash -LiteralPath $helper -Algorithm SHA256).Hash.ToLowerInvariant()
+              $manifest.Add("$helperHash  $name")
+            }
+            Copy-TrackedHelper 'tests/wsl2_native_fixture.sh' 'fixture.sh'
+            Copy-TrackedHelper 'tests/wsl2_native_observer.py' 'observer.py'
+            Copy-TrackedHelper 'tests/wsl2_drvfs_probe.py' 'wsl2_drvfs_probe.py'
+            Copy-TrackedHelper 'tests/wsl2_managed_daemon_probe.py' 'managed.py'
+            Copy-TrackedHelper 'tests/probe_native_managed_resume.py' 'managed_resume.py'
+            Copy-TrackedHelper 'tests/wsl2_receipt_fix.patch' 'receipt-fix.patch'
+            Copy-TrackedHelper 'tests/wsl2_fresh_receipt_check.py' 'fresh-receipt.py'
+            $mountFixture = Join-Path $fixture 'mounted-probe'
+            New-Item -ItemType Directory -Path $mountFixture | Out-Null
+            $mountState = Join-Path $mountFixture 'synthetic-state'
+            New-Item -ItemType Directory -Path $mountState | Out-Null
+            New-Item -ItemType Directory -Path (Join-Path $mountFixture 'workspace with spaces') | Out-Null
+            [IO.File]::WriteAllText((Join-Path $mountFixture 'fixture-marker'), "claudexx-wsl-disposable`n")
+            $access = [System.Security.AccessControl.AccessControlSections]::Access
+            $initialAcl = (Get-Acl -LiteralPath $mountState).GetSecurityDescriptorSddlForm($access)
+            [IO.File]::WriteAllText((Join-Path $payload 'SHA256SUMS'), ($manifest -join "`n") + "`n")
+            $guestPath = ((& $wsl --distribution $name --user root --cd / --exec /usr/bin/wslpath -a -u $payload 2>$null) -join "`n").Trim()
+            if ($LASTEXITCODE -ne 0 -or $guestPath -notmatch "^/mnt/[a-z]/[^\r\n]+/${name}/payload$") {
+              throw 'The guest did not locate the dedicated fixture payload.'
+            }
+            & $wsl --distribution $name --user root --cd / --exec /usr/bin/env -i HOME=/root PATH=/usr/sbin:/usr/bin:/bin /bin/sh -eu "$guestPath/fixture.sh" $guestPath $fixtureRef
+            if ($LASTEXITCODE -ne 0) {
+              throw "The isolated WSL2 tests failed (exit $LASTEXITCODE)."
+            }
+            if ($initialAcl -cne (Get-Acl -LiteralPath $mountState).GetSecurityDescriptorSddlForm($access)) {
+              throw 'The dedicated Windows fixture DACL changed.'
+            }
+            Write-Output 'The DrvFS workspace run kept the Windows fixture DACL unchanged.'
+          } finally {
+            if ($registered) {
+              & $wsl --unregister $name *> $null
+              $cleanupFailed = $LASTEXITCODE -ne 0
+              if ($cleanupFailed) {
+                Write-Warning 'The disposable distribution could not be unregistered. Its files are left for runner teardown.'
+              }
+            }
+            if ((!$attempted -or $registered) -and !$cleanupFailed) {
+              try {
+                Remove-Item -LiteralPath $fixture -Recurse -Force -ErrorAction Stop
+              } catch {
+                $cleanupFailed = $true
+                Write-Warning 'The temporary files are left for runner teardown.'
+              }
+            }
+          }
+          if ($cleanupFailed) {
+            throw 'The WSL2 fixture did not clean up successfully.'
+          }

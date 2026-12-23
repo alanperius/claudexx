@@ -1,0 +1,223 @@
+name: Candidate — Linux ARM64 managed recovery diagnostic
+
+on:
+  push:
+    branches: [ci/rc1-native]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phase4-linux-arm64-recovery-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native:
+    if: github.repository == 'alanperius/claudexx' && github.event_name == 'push'
+    name: Ubuntu 22.04 ARM64 paired transfer and terminal recovery
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 10
+    env:
+      NATIVE_ARCH: arm64
+      MACHINE: aarch64
+      RUNNER_ARCH_PIN: ARM64
+      UBUNTU_RELEASE: '22.04'
+      CODEX_SHA: bff839b7a3e92e73b3258f3edf5c518ce2c14d25541430f1e74f8bbb2fcaeb5c
+      CLAUDE_ARCH: arm64
+      CLAUDE_SHA: de4bc35db98b4fe09ebfb22ef405aa2f713b6fb51789540b82af90d765c34874
+      UBUNTU_BASE: docker.io/library/ubuntu@sha256:477286735e8d748f06cd3ed2891148bf5cdd1cd1651f1ec6931b79b5d308c056
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Prepare pinned CLI binaries and an Ubuntu fixture image
+        shell: bash
+        env:
+          FIXTURE_RUNNER: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY_ID" = 1496798655
+          test "$GITHUB_REF" = refs/heads/ci/rc1-native
+          test "$FIXTURE_RUNNER" = github-hosted
+          test "$RUNNER_ARCH" = "$RUNNER_ARCH_PIN"
+          test "$(uname -m)" = "$MACHINE"
+          . /etc/os-release
+          test "$ID" = ubuntu
+          test "$VERSION_ID" = "$UBUNTU_RELEASE"
+          printf 'Verified native GitHub %s host running Ubuntu %s.\n' "$RUNNER_ARCH" "$VERSION_ID"
+          fixture="$RUNNER_TEMP/claudexx-terminal-429"
+          install -d "$fixture/native-codex" "$fixture/native-claude" "$fixture/wheels" "$fixture/product" "$fixture/build"
+          fetch() {
+            local url="$1" digest="$2" destination="$3"
+            curl --disable --fail --silent --show-error --location --proto =https --proto-redir =https --retry 2 --max-time 120 \
+              "$url" --output "$destination"
+            printf '%s  %s\n' "$digest" "$destination" | sha256sum --check
+          }
+          fetch "https://github.com/openai/codex/releases/download/rust-v0.178.0/codex-package-${MACHINE}-unknown-linux-musl.tar.gz" \
+            "$CODEX_SHA" "$fixture/codex.tar.gz"
+          tar --extract --gzip --file "$fixture/codex.tar.gz" --directory "$fixture/native-codex"
+          fetch "https://downloads.claude.ai/claude-code-releases/2.1.347/linux-${CLAUDE_ARCH}/claude" \
+            "$CLAUDE_SHA" "$fixture/native-claude/claude"
+          chmod 755 "$fixture/native-claude/claude"
+          fetch https://files.pythonhosted.org/packages/59/d0/bb522283b90853afbf506cd5b71c650cf708829914efd0003d615cf426cd/pyte-0.8.2-py3-none-any.whl \
+            85db42a35798a5aafa96ac4d8da78b090b2c933248819157fc0e6f78876a0135 "$fixture/wheels/pyte.whl"
+          fetch https://files.pythonhosted.org/packages/fd/84/fd2ba7aafacbad3c4201d395674fc6348826569da3c0937e75505ead3528/wcwidth-0.2.13-py2.py3-none-any.whl \
+            3da69048e4540d84af32131829ff948f1e022c1c6bdb8d6102117aac784f6859 "$fixture/wheels/wcwidth.whl"
+          product=23e37e348b51a8a8ee8acc4b20232d4f38ea9850
+          test "$(git rev-parse "$product^{tree}")" = 6ac6ac2df902ca48adc5bdbbe2108cc19b90cf95
+          test "$(git show -s --format=%P HEAD)" = "$product"
+          test "$(git show -s --format=%P "$product")" = 015c14c3aba3c3962d9d22fc466e8d3290e4f3a7
+          test "$(git rev-parse "$product~2")" = 01ff9d1095d8a84acca463505d1dd94ebc58bdfe
+          git archive "$product" | tar -xf - -C "$fixture/product"
+          cat > "$fixture/build/Dockerfile" <<'DOCKERFILE'
+          ARG BASE
+          FROM ${BASE}
+          RUN apt-get -qq update \
+              && DEBIAN_FRONTEND=noninteractive apt-get -qq install --no-install-recommends git python3 \
+              && rm -rf /var/lib/apt/lists/*
+          RUN if fixture_user=$(id -un 1000 2>/dev/null); then \
+                  usermod --home /fixture/account-home "$fixture_user"; \
+              else \
+                  useradd --uid 1000 --no-create-home --home-dir /fixture/account-home \
+                      --shell /usr/sbin/nologin claudexx-test; \
+              fi
+          DOCKERFILE
+          docker build --platform "linux/$NATIVE_ARCH" --build-arg "BASE=$UBUNTU_BASE" \
+            --tag claudexx-terminal-429-fixture "$fixture/build"
+          test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' claudexx-terminal-429-fixture)" = "linux/$NATIVE_ARCH"
+
+      - name: Verify exact candidate paired transfers and terminal recovery offline
+        shell: bash
+        run: |
+          set -euo pipefail
+          fixture="$RUNNER_TEMP/claudexx-terminal-429"
+          result="$fixture/native-validation.log"
+          docker run --rm --interactive --platform "linux/$NATIVE_ARCH" --network none --read-only --cap-drop ALL \
+            --security-opt no-new-privileges --user 1000:1000 \
+            --tmpfs /tmp:rw,exec,mode=1777 --tmpfs /fixture:rw,exec,mode=1777 \
+            --mount "type=bind,source=$fixture/product,target=/repo,readonly" \
+            --mount "type=bind,source=$fixture/native-codex,target=/native-codex,readonly" \
+            --mount "type=bind,source=$fixture/native-claude,target=/native-claude,readonly" \
+            --mount "type=bind,source=$fixture/wheels,target=/wheels,readonly" \
+            --mount "type=bind,source=$GITHUB_WORKSPACE/.github/diagnostics/phase4-linux-recovery,target=/diag,readonly" \
+            --workdir /repo \
+            claudexx-terminal-429-fixture \
+            env -i PATH=/native-codex/bin:/usr/bin:/bin sh -eu -s -- "$UBUNTU_RELEASE" "$MACHINE" <<'FIXTURE' | tee "$result"
+          fixture_home=$(mktemp -d /fixture/home.XXXXXXXX)
+          test "$(id -u):$(id -g)" = 1000:1000
+          mkdir -m 700 /fixture/account-home
+          env -i PATH=/usr/bin:/bin python3 -B -c 'from pathlib import Path; assert Path.home() == Path("/fixture/account-home")'
+          export HOME="$fixture_home" TMPDIR=/fixture
+          export PYTHONPATH=/diag:plugins/claudexx:tests:.:/wheels/pyte.whl:/wheels/wcwidth.whl
+          . /etc/os-release
+          test "$ID" = ubuntu
+          test "$VERSION_ID" = "$1"
+          python3 -B - "$2" <<'ARCH'
+          from pathlib import Path
+          import platform
+          import sys
+          expected = sys.argv[1]
+          assert platform.machine() == expected
+          machine = {"x86_64": 0x3e, "aarch64": 0xb7}[expected]
+          binaries = (
+              "/native-codex/bin/codex",
+              "/native-codex/bin/codex-exec-server",
+              "/native-codex/bin/codex-code-mode-host",
+              "/native-codex/codex-path/rg",
+              "/native-claude/claude",
+          )
+          for binary in binaries:
+              with Path(binary).open("rb") as stream:
+                  header = stream.read(20)
+              assert header[:6] == b"\x7fELF\x02\x01"
+              assert int.from_bytes(header[18:20], "little") == machine
+          print("The official binaries match the native architecture " + expected + ".")
+          ARCH
+          printf 'Verified Ubuntu userland %s with %s.\n' "$VERSION_ID" "$(python3 -V)"
+          python3 -B - <<'PREFLIGHT'
+          import os
+          from pathlib import Path
+          from linux_pair import verify_network
+
+          assert os.getuid() == os.getgid() == 1000 and set(os.getgroups()) <= {1000}
+          status = dict(line.split(":", 1) for line in Path("/proc/self/status").read_text().splitlines())
+          assert status["NoNewPrivs"].strip() == "1" and int(status["CapEff"], 16) == 0
+          for path in ("/repo", "/native-codex", "/native-claude", "/wheels", "/diag"):
+              assert os.statvfs(path).f_flag & os.ST_RDONLY
+          verify_network()
+          PREFLIGHT
+          test "$(codex --version)" = "codex-cli 0.178.0"
+          test "$(/native-claude/claude --version)" = "2.1.347 (Claude Code)"
+          python3 -B tools/build_plugin.py /fixture/candidate.zip
+          printf '%s  %s\n' 4ba3d901d359f655eb020091d6718c277596c22c92afaf5a359d5e60f6cf2678 /fixture/candidate.zip | sha256sum --check
+          paired_home=$(mktemp -d /fixture/home-paired.XXXXXXXX)
+          paired=0
+          HOME="$paired_home" \
+            python3 -B /diag/linux_pair.py /native-claude/claude 10 > /fixture/paired.log 2>&1 || paired=$?
+          python3 -IB - "$paired" <<'PAIRED'
+          import json
+          from pathlib import Path
+          import sys
+
+          lines = Path("/fixture/paired.log").read_text(errors="replace").splitlines()
+          checks = {
+              "exit": int(sys.argv[1]),
+              "ten_pairs": "10 native Push/Pull round trips passed with loopback providers" in lines,
+              "managed_origin": "Ordinary Codex resume confirmed the managed origin for every paired request." in lines,
+              "attested_caches": lines.count('{"installed_candidate_caches":2,"package_members":32}') == 1,
+              "loopback_preflight": '{"network_preflight":"loopback-only"}' in lines,
+          }
+          print(json.dumps({"case": "phase4-linux-paired", **checks}, sort_keys=True))
+          assert checks["exit"] == 0 and all(value for name, value in checks.items() if name != "exit")
+          PAIRED
+          recovery_home=$(mktemp -d /fixture/home-recovery.XXXXXXXX)
+          status=0
+          HOME="$recovery_home" \
+            python3 -B /diag/observe_rate_limit.py /diag/linux_pair.py /native-claude/claude > /fixture/trace.log 2>&1 || status=$?
+          python3 -B - "$status" <<'REPORT'
+          import json
+          from pathlib import Path
+          import sys
+
+          records = []
+          for line in Path("/fixture/trace.log").read_text(errors="replace").splitlines():
+              if line.startswith("{"):
+                  try:
+                      records.append(json.loads(line))
+                  except ValueError:
+                      continue
+          status = int(sys.argv[1])
+          cases = [item for item in records if item.get("case") == "beta6-native-local-429"]
+          if status or len(cases) != 1:
+              progress = {
+                  "status": status, "closed_loop": len(cases),
+                  "network_preflight": any(item.get("network_preflight") == "loopback-only" for item in records),
+                  "route_preflight": any(item.get("route_preflight") == "passed" for item in records),
+                  "correlated_rejection": any(item.get("correlated_stopfailure") is True for item in records),
+                  "hooks_observed": sum("hook_observation" in item for item in records),
+                  "checkpoint_confirmed": any(item.get("manual_checkpoint_confirmed") is True for item in records),
+                  "fixture_last_exception": any("AssertionError" in line for line in Path("/fixture/trace.log").read_text(errors="replace").splitlines()),
+              }
+              print(json.dumps(progress, sort_keys=True))
+              raise SystemExit(1)
+          outcome = cases[0]
+          expected = {
+              "same_uuid_reopened": True, "preserved_pending": True, "same_receipt_retried": True,
+              "unchanged_checkpoint_until_ack": True, "explicit_ack": True,
+              "ordinary_hook_context_attachments": 0, "marker_per_retry_hook_output": 1,
+              "push_and_retry_provider_calls": 0, "marker_per_fault_payload": 1, "correlated_stopfailure": True,
+          }
+          assert all(outcome.get(key) == value for key, value in expected.items())
+          assert any(item.get("network_preflight") == "loopback-only" for item in records)
+          assert any(item.get("route_preflight") == "passed" for item in records)
+          assert sum(item.get("installed_candidate_caches") == 2 and item.get("package_members") == 32
+                     for item in records) == 1
+          assert "Ordinary Codex resume confirmed the managed origin for every paired request." in \
+              Path("/fixture/trace.log").read_text(errors="replace").splitlines()
+          print(json.dumps(expected | {"case": "phase4-linux-recovery", "status": status}, sort_keys=True))
+          REPORT
+          FIXTURE
+          test "$(grep -Fc '"case": "phase4-linux-paired"' "$result")" -eq 1
+          test "$(grep -Fc '"case": "phase4-linux-recovery"' "$result")" -eq 1
