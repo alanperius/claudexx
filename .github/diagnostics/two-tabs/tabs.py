@@ -274,7 +274,41 @@ class Managed:
             self.absent()
 
 
-class CopiedTerminal(pair.Terminal):
+class FailClosed:
+    def __exit__(self, kind, value, tb):
+        if kind is None:
+            return super().__exit__(kind, value, tb)
+        # A prompt may be open. Do not send any keys in this case.
+        # Only the direct, unreaped child of our own pty.fork is eligible.
+        try:
+            for sig in (signal.SIGTERM, signal.SIGKILL):
+                if os.waitpid(self.pid, os.WNOHANG)[0] == self.pid:
+                    return False
+                try:
+                    os.kill(self.pid, sig)
+                except ProcessLookupError:
+                    pass
+                end = time.monotonic() + 3
+                while time.monotonic() < end:
+                    if os.waitpid(self.pid, os.WNOHANG)[0] == self.pid:
+                        return False
+                    time.sleep(.05)
+            print("cleanup-incomplete", flush=True)
+        except Exception:
+            print("cleanup-incomplete", flush=True)
+        finally:
+            try:
+                os.close(self.fd)
+            except Exception:
+                print("cleanup-incomplete", flush=True)
+        return False
+
+
+class SafeClaude(FailClosed, pair.ClaudeTerminal):
+    pass
+
+
+class CopiedTerminal(FailClosed, pair.Terminal):
     def __init__(self, command, cwd, env, embedded):
         # The command goes to the CLI unchanged. No launcher, additional
         # flags, pre-start, configured remote or shell evaluation.
@@ -289,6 +323,73 @@ class CopiedTerminal(pair.Terminal):
                 os.execve(SB[0], [*SB, str(CODEX), *args[1:]], env)
             os.execve(CODEX, args, env)
         self.output = bytearray()
+        self.display = pair.pyte.Screen(142, 42)
+        self.decoder = pair.pyte.ByteStream(self.display)
+
+    def drain(self):
+        start = len(self.output)
+        super().drain()
+        self.decoder.feed(bytes(self.output[start:]))
+
+    def push(self, binding, previous, providers, counts):
+        token = "$claudexx:to-claude"
+        prompt = b"Claude already open?"
+        start = len(self.output)
+        submitted = None
+        self.send(b"\x1b[200~" + token.encode() + b"\x1b[201~")
+        until = time.monotonic() + 8
+        ready = 0
+        while time.monotonic() < until:
+            self.drain()
+            screen = self.display.display
+            line = screen[self.display.cursor.y].strip(" ")
+            dialog = any(word in " ".join(screen).lower() for word in
+                         ("enter to select", "esc to cancel", "permission required", "confirm selection"))
+            if dialog:
+                print("push dialog")
+                raise AssertionError
+            ready = ready + 1 if line == "› " + token else 0
+            if ready == 2:
+                break
+        if ready != 2:
+            print("push echo-only" if token.encode() in self.output[start:] else "push no-echo")
+            raise AssertionError
+        assert tuple(map(len, providers)) == counts
+        print("push composer")
+        submitted = len(self.output)
+        self.send(b"\r")
+        print("push enter")
+        until = time.monotonic() + 20
+        while time.monotonic() < until:
+            self.drain()
+            screen = "\n".join(self.display.display)
+            raw = self.output[submitted:]
+            data = json.loads(binding.read_bytes())
+            receipt = (data.get("return_pending") or {}).get("receipt")
+            fresh = bool(receipt and receipt != previous and receipt == data.get("next_prompt_receipt")
+                         and receipt == data.get("resume_receipt"))
+            quiet = tuple(map(len, providers)) == counts
+            seen = prompt in raw or prompt.decode() in screen
+            if not quiet:
+                break
+            if fresh and seen and raw:
+                assert b"Codexp return receipt" not in raw and "Codexp return receipt" not in screen
+                print("push raw-ok" if prompt in raw else "push rendered-ok")
+                return
+        print("push receipt" if fresh else "push pending")
+        print("push unchanged" if quiet else "push extra-request")
+        if seen:
+            print("push message")
+        for code, text in (("completed", "state=done:app=codex"), ("blocked", "Hook stopped"),
+                           ("refused", "Claudexx —"), ("empty", "No new Codex evidence"),
+                           ("link", "No unique Claude link"), ("timed", "Preparation timed out"),
+                           ("private", "private return state"), ("alias", "No resume alias"),
+                           ("execution", "hook failed"), ("edit", "› " + token),
+                           ("approval", "approval"), ("ready", "Ready for your next message")):
+            if text.encode() in raw or text in screen:
+                print("push", code)
+        raise AssertionError
+
 
     def ready(self, first):
         if first:
@@ -393,13 +494,7 @@ def exercise_rounds(claude, codex_tui, anthropic, openai, binding, board, sid, t
         before_transfer = json.loads(binding.read_bytes())
         previous_receipt = (before_transfer.get("return_pending") or {}).get("receipt")
         if number % 2:
-            offset = len(codex_tui.output)
-            codex_tui.prompt("$to-claude")
-            codex_tui.wait(b"$claudexx:to-claude", after=offset)
-            codex_tui.send(b"\r")
-            codex_tui.wait(b"Claude already open?", after=offset)
-            result = codex_tui.output[offset:]
-            assert b"Codexp return receipt" not in result
+            codex_tui.push(binding, previous_receipt, (openai.received, anthropic.captured), counts)
             assert board() == f"codex resume {thread}".encode()
         else:
             claude.submit("/to-claude")
@@ -496,7 +591,7 @@ def flow(root, anthropic, openai, embedded):
         assert copied == command
         return CopiedTerminal(copied, cwd, env, embedded)
     def new_claude():
-        return pair.ClaudeTerminal(str(root / "claude"), source, cwd, env)
+        return SafeClaude(str(root / "claude"), source, cwd, env)
     action = "/to-codex" + (" --no-daemon" if embedded else "")
     prefix = "codex" + (" --no-daemon" if embedded else "") + " resume "
     try:
