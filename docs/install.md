@@ -21,13 +21,16 @@ same manual resume flow when no clipboard is available.
 
 ### Two tabs on Apple Silicon
 
-Use your usual Claude Code profile and the same Codex account and home in
-both tabs. An existing alias is fine. If it sets `CODEX_HOME`, use that
-same home for the transfer. Keep the default if you have never set it.
+Open Claude Code with the separate profile you used for installation.
+Your usual profile alias works if it selects that same `CLAUDE_CONFIG_DIR`.
+Use the same Codex account and home in both tabs. If your Codex alias sets
+`CODEX_HOME`, use that home for the transfer. Otherwise keep the default.
 
 1. In Claude Code, finish a message and run `/to-codex`.
-2. Paste the entire copied line into the other tab and press Enter. The
-   default is `codex resume <UUID>`. The ID is already in the command.
+2. Check for `Clipboard: Copied`. For any other status, copy the command
+   from Claude first. Paste it at the shell prompt in the other tab and
+   press Enter. This starts Codex. The default is `codex resume <UUID>`
+   with the actual ID already filled in.
 
 You can close the Codex tab and paste the same line later. With both
 tabs open, finish the Codex turn before sending another update from Claude.
@@ -128,7 +131,8 @@ works as the marketplace source. Omit `--ref` for a local path.
 1. Open a fresh Claude tab in the selected profile, send an ordinary message
    and wait for the turn to finish. Run `/to-codex`. If the name is taken, use
    `/claudexx:to-codex` with the Claudexx Mod loaded.
-2. Paste the generated line in a second terminal. If you already chose a
+2. Check the clipboard status. Copy the line yourself if needed, then paste
+   it at the shell prompt in a second tab. If you already chose a
    [foreground setup on Windows](troubleshooting.md#windows-native-codex-cannot-attach-to-its-local-daemon),
    follow that setup's connection instructions.
    Choose **Use session directory** if prompted. Before using Push, run

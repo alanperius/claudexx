@@ -15,8 +15,9 @@ record the earlier test setup.
 For a [foreground connection on Windows](troubleshooting.md#windows-native-codex-cannot-attach-to-its-local-daemon),
 use the Windows instructions. In [WSL2](install.md#native-windows-and-wsl2),
 install both Linux clients inside the guest and keep private state on guest
-ext4. Additional checks cover Linux ARM64, Windows ARM64 and WSL2. Intel
-Mac regression tests do not establish the full paired workflow.
+ext4. Additional checks cover Linux ARM64, Windows ARM64 and WSL2. The [1.0.1 Mac checks](development-validation.md#version-101-two-tab-checks)
+covered the two-tab workflow with the official clients on both Apple
+Silicon and Intel, including a cold start and recovery after interruption.
 
 ## Published beta.6 results
 

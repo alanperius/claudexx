@@ -28,12 +28,12 @@ The public marketplaces work over HTTPS without a GitHub account or SSH key. Sig
 
 ## Quick start
 
-**Use two tabs on Apple Silicon.** Open Claude Code in one, then paste the command it gives you in the other. Codex handles startup. Use the same account and Codex home in both tabs. [Mac setup and recovery](docs/install.md#two-tabs-on-apple-silicon) · [Windows alternative](docs/troubleshooting.md#windows-native-codex-cannot-attach-to-its-local-daemon)
+**Use two tabs on Apple Silicon.** Open Claude Code with your separate profile in the first tab. Leave the second tab at the shell prompt. The command from Claude starts Codex for you. Use the same account and Codex home in both tabs. [Mac setup and recovery](docs/install.md#two-tabs-on-apple-silicon) · [Windows alternative](docs/troubleshooting.md#windows-native-codex-cannot-attach-to-its-local-daemon)
 
 In a fresh Claude tab, use the same profile alias or set the same `CLAUDE_CONFIG_DIR` before starting `claude`. Try a sample message like “Let’s call this project Maple and use SQLite.” Wait for Claude to finish.
 
 1. In that Claude conversation, run `/to-codex`. To save a resume command, use `/to-codex --claude-alias claude` if `claude` opens that same profile. Otherwise substitute your profile alias.
-2. Paste the copied line in the second tab and press Enter. It looks like `codex resume <CODEX_UUID>`, with the actual ID already filled in. If the clipboard is unavailable, copy the line from Claude. Choose **Use session directory** if prompted. Before using Push, run `/hooks` and review the Claudexx hook through the native trust screen.
+2. Check for `Clipboard: Copied`. If you see another status, copy the command from Claude first. Paste it at the shell prompt in the second tab and press Enter. The default is `codex resume <CODEX_UUID>` with your ID already filled in. Choose **Use session directory** if prompted. Before using Push, run `/hooks` and review the Claudexx hook through the native trust screen.
 3. In Codex, ask “What project name and database did we agree on in Claude?” Check the answer against the original conversation before continuing. If a detail is missing, [check the linked session and excerpts](docs/troubleshooting.md#codex-misses-a-detail-from-claude). Wait for the turn to finish before sending an update back.
 
 | Scenario | Codex | Claude |

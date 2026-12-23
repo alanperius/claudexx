@@ -1472,6 +1472,65 @@ class DevelopTest(unittest.TestCase):
                 websocket.assert_not_called()
                 process.assert_not_called()
 
+    def test_endpoint_after_incremental_save_suppresses_copy_and_preserves_delivery(self):
+        old = row(self.sid, "a", "user", "Previous decision")
+        new = row(self.sid, "b", "user", "Keep this new decision once", "a")
+        prior_db, prior = converted(self.sid, [old])
+        db, report = converted(self.sid, [old, new])
+        checkpoint = {"last_receipt": str(uuid.uuid4())}
+        self.state.update(native_reference=True, instructions_version=c.INSTRUCTIONS_VERSION,
+                          native_permissions=":workspace", revision=prior["sha256"], last_seq=1,
+                          archive_classification=prior["classification"], injected=[1],
+                          delivered={"1": h.markers(prior_db, [1])[1]}, return_checkpoint=checkpoint)
+        h.atomic_json(self.state_path, self.state)
+        (self.directory / "history.sqlite3").touch()
+        server = Native(self.tid)
+        launcher = self.root / "bin" / "codexp"
+        payload = {"session_id": self.sid, "transcript_path": str(self.source)}
+
+        expected = {str(seq): digest for seq, digest in h.markers(db, [1, 2]).items()}
+
+        def check_delivery():
+            saved = c.load_binding(self.state_path, self.sid, self.tid)
+            self.assertEqual(saved["revision"], report["sha256"])
+            self.assertEqual(saved["return_checkpoint"], checkpoint)
+            self.assertNotIn("pending_injection", saved)
+            self.assertEqual(saved["injected"], [1, 2])
+            self.assertEqual(saved["last_seq"], 2)
+            self.assertEqual(saved["delivered"], expected)
+
+        def run(options):
+            output = io.StringIO()
+            data = json.dumps(dict(payload, command_args=options))
+            with patch.object(c.sys, "stdin", io.StringIO(data)), contextlib.redirect_stdout(output):
+                status = c.mod_command(self.profile, launcher)
+            return status, json.loads(output.getvalue().splitlines()[-1])
+
+        with (patch.object(c.sys, "platform", "darwin"), patch.object(c, "configure"),
+              patch.object(c, "plugin_profile", return_value=self.profile),
+              patch.object(c, "codex_executable", return_value="codex"),
+              patch.object(c, "codex_home", return_value=self.root),
+              patch.object(c, "linked_codex_home", return_value=self.root),
+              patch.object(c.runtime, "lookup_launcher", return_value=launcher),
+              patch.object(c, "model_config", return_value={"model_context_window": 300_000}),
+              patch.object(h, "ingest", return_value=report),
+              patch.object(h, "read_archive", return_value=contextlib.nullcontext(db)),
+              patch.object(c, "worktrees", return_value=(self.root, [])),
+              patch.object(c, "AppServer", return_value=contextlib.nullcontext(server)),
+              patch.object(c.transport, "daemon_socket", side_effect=[None, object()]),
+              patch.object(c, "copy_launch_command", return_value=True) as clipboard):
+            status, failed = run("--no-daemon")
+            self.assertEqual(status, 1)
+            self.assertIn("endpoint", failed["error"])
+            clipboard.assert_not_called()
+            check_delivery()
+            status, resumed = run("")
+            self.assertEqual((status, resumed["thread_id"], resumed["transfer"]), (0, self.tid, "reuse"))
+            check_delivery()
+            clipboard.assert_called_once_with(f"codex resume {self.tid}", verify=True)
+            self.assertEqual(server.calls.count("thread/inject_items"), 1)
+            self.assertEqual(json.dumps(server.injected).count("Keep this new decision once"), 1)
+
     def test_mac_copies_the_checked_alias_and_uuid_and_reports_readback(self):
         for flag, result in (("", True), (" --no-daemon", True), ("", False), ("", OSError())):
             payload = {"session_id": self.sid, "transcript_path": str(self.source), "command_args": flag}
