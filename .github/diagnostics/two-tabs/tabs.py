@@ -29,6 +29,7 @@ import uuid
 import shutil
 from native_agent_pair import SEED, text_blocks, wait_for_armed_receipt
 from codexp_cli import bridge, codexp
+from codexp_cli.provenance import CLAUDE_EVIDENCE
 
 LAB = Path.home().parent
 POOL = Path("/private/tmp") / f"codex-daemon-{os.getuid()}"
@@ -305,6 +306,9 @@ class FailClosed:
                 while not check() and time.monotonic() < end:
                     self.drain()
             close()
+            end = time.monotonic() + 2
+            while not check() and time.monotonic() < end:
+                time.sleep(.05)
             for sig in (signal.SIGTERM, signal.SIGKILL):
                 if check():
                     break
@@ -332,6 +336,12 @@ class FailClosed:
             print("reaped", who, flush=True)
         except Exception as error:
             failed = error
+            import traceback
+            for frame in traceback.extract_tb(error.__traceback__):
+                if Path(frame.filename).name == "tabs.py":
+                    print("failure-line tabs.py", frame.lineno, flush=True)
+            print("cleanup-detail", type(error).__name__ if type(error) in
+                  (OSError, PermissionError, ChildProcessError, AssertionError, TimeoutError) else "other")
             print(("cleanup-group-" if reaped else "cleanup-reap-error-") + who, flush=True)
         finally:
             if not closed:
@@ -448,6 +458,67 @@ class CopiedTerminal(FailClosed, pair.Terminal):
         self.wait(b"state=idle:app=codex", timeout=35)
 
 
+TITLE = (
+    "Generate a concise, single-line task title of at most 36 characters and under five words where possible. "
+    "Start with an imperative verb. Capitalize only the first word unless the user's language, proper nouns, "
+    "acronyms, or code terms require otherwise. Preserve ticket references exactly. Write in the user's language. "
+    "Do not use quotes, markdown, or trailing punctuation. Do not answer the request.\n\nUser prompt:\n"
+)
+TITLE_SCHEMA = {"type": "object", "properties": {"title": {"type": "string", "minLength": 1, "maxLength": 36}},
+                "required": ["title"], "additionalProperties": False}
+
+
+def classify(rows, prompt, evidence, allow_title):
+    main, titles = [], []
+    for body in rows:
+        messages = []
+        for index, item in enumerate(body["input"]):
+            if item.get("type") == "message":
+                content = item["content"]
+                text = content if isinstance(content, str) else "".join(part.get("text", "") for part in content)
+                messages.append((index, item["role"], text))
+        users = [(i, s) for i, r, s in messages if r == "user"]
+        output = body.get("text", {}).get("format", {})
+        if any(s == TITLE + prompt for _, s in users):
+            assert allow_title and output.get("type") == "json_schema" and output.get("schema") == TITLE_SCHEMA
+            assert users[-1][1] == TITLE + prompt and json.dumps(body).count(prompt) == 1
+            titles.append(body)
+            continue
+        assert users[-1][1] == prompt and json.dumps(body).count(prompt) == 1
+        assert output.get("type") != "json_schema"
+        i, = [i for i, r, s in messages if r == "assistant" and s.startswith(CLAUDE_EVIDENCE)
+              and s.count(evidence) == 1]
+        assert i < users[-1][0] and json.dumps(body).count(evidence) == 1
+        main.append(body)
+    assert len(titles) <= 1 and len(main) == 1
+    return main[0], bool(titles)
+
+
+def primary(tui, provider, start, prompt, evidence):
+    assert start == provider.classified
+    end = time.monotonic() + (3 if start == 0 else .30)
+    while time.monotonic() < end:
+        tui.drain()
+    rows = provider.received[start:]
+    try:
+        body, title = classify(rows, prompt, evidence, start == 0)
+    except Exception:
+        print("requests extra" if len(rows) > 1 else "requests invalid", flush=True)
+        for row in rows[:3]:
+            print("requests title-format" if "json_schema" in json.dumps(row.get("text")) else "requests plain-format")
+        raise
+    provider.classified += len(rows)
+    assert len(provider.received) == provider.classified
+    print("requests with-title" if title else "requests primary", flush=True)
+    return body
+
+
+class ClaudeObservation(pair.ClaudeProvider):
+    def do_POST(self):
+        self.server.all_posts.append(True)
+        return super().do_POST()
+
+
 def send_turn(tui, provider, expected):
     prompt = "Continuity-" + uuid4().hex
     start, offset = len(provider.received), len(tui.output)
@@ -477,10 +548,7 @@ def send_turn(tui, provider, expected):
     offset = len(tui.output)
     tui.send(b"\r")
     tui.wait(b"state=done:app=codex", after=offset)
-    found = [json.dumps(b) for b in provider.received[start:] if prompt in json.dumps(b)]
-    if len(found) != 1:
-        print("continuity multiple" if found else "continuity missing", flush=True)
-    body, = found
+    body = json.dumps(primary(tui, provider, start, prompt, expected[-1]))
     assert body.count(prompt) == 1
     assert all(body.count(marker) == 1 for marker in expected)
     print("continuity posted", flush=True)
@@ -562,15 +630,16 @@ def exercise_rounds(claude, codex_tui, anthropic, openai, binding, board, sid, t
                 break
         assert matching, "Codex did not send the submitted fixture update"
         codex_tui.wait(b"state=done:app=codex", after=offset)
-        request, = matching
+        request = primary(codex_tui, openai, before, f"Synthetic update: {marker}", forward or SEED)
         forwarded = json.dumps(request)
         assert forwarded.count(forward or SEED) == 1
 
-        counts = len(openai.received), len(anthropic.captured)
+        counts = len(openai.received), len(anthropic.captured), len(anthropic.all_posts)
+        assert counts[0] == openai.classified
         before_transfer = json.loads(binding.read_bytes())
         previous_receipt = (before_transfer.get("return_pending") or {}).get("receipt")
         if number % 2:
-            codex_tui.push(binding, before_transfer, previous_receipt, (openai.received, anthropic.captured), counts)
+            codex_tui.push(binding, before_transfer, previous_receipt, (openai.received, anthropic.captured, anthropic.all_posts), counts)
             assert board() == f"codex resume {thread}".encode()
         else:
             claude.submit("/to-claude")
@@ -578,7 +647,7 @@ def exercise_rounds(claude, codex_tui, anthropic, openai, binding, board, sid, t
         # These screen checks validate presentation. Only the binding proves freshness.
         terminal = codex_tui if number % 2 else claude
         receipt = wait_for_armed_receipt(binding, previous_receipt, thread, terminal.drain)
-        assert counts == (len(openai.received), len(anthropic.captured))
+        assert counts == (len(openai.received), len(anthropic.captured), len(anthropic.all_posts))
 
         question = f"Native Claude fixture question {number}. What changed?"
         claude.submit(question)
@@ -822,9 +891,10 @@ def main():
     for name in ("ordinary", "recovery"):
         root = LAB / name
         root.mkdir(mode=0o700)
-        with (pair.ThreadingHTTPServer(("127.0.0.1", 0), pair.ClaudeProvider) as anthropic,
+        with (pair.ThreadingHTTPServer(("127.0.0.1", 0), ClaudeObservation) as anthropic,
               pair.ThreadingHTTPServer(("127.0.0.1", 0), pair.FixtureProvider) as openai):
-            anthropic.captured, openai.received = [], []
+            anthropic.captured, anthropic.all_posts = [], []
+            openai.received, openai.classified = [], 0
             for server in (anthropic, openai):
                 threading.Thread(target=server.serve_forever, daemon=True).start()
             try:
@@ -832,6 +902,7 @@ def main():
             finally:
                 anthropic.shutdown()
                 openai.shutdown()
+        assert len(openai.received) == openai.classified
         empty_pool()
         step(name + "-complete")
 
