@@ -28,11 +28,15 @@ Os marketplaces públicos funcionam por HTTPS sem conta no GitHub nem chave SSH.
 
 ## Primeira transferência
 
-Abra novas abas após instalar. No Codex, execute `/hooks` e revise o hook do Claudexx pela tela de confiança do aplicativo antes de usar Push. Na nova aba do Claude, use o mesmo alias ou defina o mesmo `CLAUDE_CONFIG_DIR` antes de abrir o `claude`. Envie uma primeira mensagem e aguarde o fim do turno.
+**No Mac com Apple Silicon, use três abas de terminal.** Antes da transferência, execute `codex app-server --listen unix://` na primeira e mantenha essa aba aberta. Use a mesma conta e o mesmo `CODEX_HOME` nas três abas. Se já houver um servidor em execução, consulte o [guia do Mac](docs/install.md#foreground-app-server-on-apple-silicon) antes de continuar.
+
+Nos outros sistemas, abra as abas do Claude e do Codex. A configuração com [servidor em primeiro plano no Windows](docs/troubleshooting.md#windows-native-codex-cannot-attach-to-its-local-daemon) também exige uma aba para o servidor.
+
+Na aba do Claude, use o mesmo alias ou defina o mesmo `CLAUDE_CONFIG_DIR` antes de abrir o `claude`. Envie uma mensagem como “Vamos chamar este projeto de Bordo e usar SQLite”. Aguarde o fim do turno.
 
 1. Nessa conversa do Claude, execute `/to-codex`. Para salvar o comando de retomada, use `/to-codex --claude-alias claude` se `claude` abrir esse mesmo perfil. Caso contrário, substitua `claude` pelo alias do perfil.
-2. Em outra aba do terminal, cole o comando `codex resume <CODEX_UUID>` exibido. Se o Codex perguntar, escolha **Use session directory**.
-3. No Codex, peça para acrescentar Prisma ao plano e aguarde o fim do turno. Escolha como voltar ao Claude.
+2. Abra o Codex em outra aba. No Mac com Apple Silicon ou no Windows com servidor em primeiro plano, execute `codex --remote unix:// resume <CODEX_UUID>`. Substitua `<CODEX_UUID>` pelo UUID do passo 1. Com o servidor gerenciado, use o comando `codex resume <CODEX_UUID>` que apareceu no Claude. Se o Codex perguntar, escolha **Use session directory**. Antes de usar Push, abra `/hooks` e revise o hook do Claudexx na tela de confiança do Codex.
+3. Pergunte ao Codex “Qual foi o nome do projeto e qual banco de dados escolhemos no Claude?”. Compare a resposta com a conversa original. Se faltar algum detalhe, [confira o vínculo e os trechos](docs/troubleshooting.md#codex-misses-a-detail-from-claude). Aguarde o fim do turno antes de voltar ao Claude.
 
 | Cenário | Codex | Claude |
 | --- | --- | --- |
@@ -51,7 +55,7 @@ Para enviar novas decisões ao Codex, execute `/to-codex` no Claude e volte à m
 ### Se uma aba estiver fechada
 
 - **Claude fechado.** Na sessão já vinculada do Codex, aguarde o fim do turno e envie `$claudexx:to-claude` sozinho para preparar o retorno. Em outra aba do terminal, execute o comando exibido, por exemplo, `claude --resume <CLAUDE_UUID>`, com o perfil vinculado e o plugin ativo. Se não houver alias salvo, abra a conversa vinculada pelo seletor do Claude Code. A retomada já prepara a atualização para sua próxima mensagem.
-- **Codex fechado.** Execute o comando `codex resume <CODEX_UUID>` exibido pelo `/to-codex`.
+- **Codex fechado.** Repita o comando do passo 2 com o mesmo UUID e a mesma conexão.
 
 Os plugins copiam o comando de retomada quando a área de transferência está disponível. O [GIF de retomada (25 s)](docs/assets/claudexx-demo-codex-to-claude.gif) mostra um perfil que já tem `claude` salvo como comando de retomada.
 

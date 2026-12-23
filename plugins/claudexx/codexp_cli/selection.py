@@ -1,6 +1,7 @@
 """Initial, verbatim context selection from verified conversation rows."""
 
 from collections import Counter
+from functools import lru_cache
 import hashlib
 import time
 
@@ -32,6 +33,8 @@ def ranking(role, preview):
 
 
 def plan(db, after, seen, fingerprints, bands):
+    # Reuse scores for repeated previews within this selection only.
+    rank_preview = lru_cache(maxsize=64)(ranking)
     eligible = []
     user = []
     assistant = []
@@ -39,7 +42,7 @@ def plan(db, after, seen, fingerprints, bands):
         seq, role, fingerprint = row["seq"], row["role"], row["digest"]
         if seq in seen or fingerprint in fingerprints or role not in BASE:
             continue
-        score = ranking(role, row["preview"])
+        score = rank_preview(role, row["preview"])
         eligible.append((seq, role, score))
         if role == "user":
             user.append(seq)

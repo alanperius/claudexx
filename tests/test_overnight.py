@@ -18,7 +18,7 @@ import uuid
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from codexp_cli import codexp as c
 from codexp_cli import history as h
-from codexp_cli import retrieval
+from codexp_cli import retrieval, selection
 from memory_archive import MemoryArchive
 from codexp_cli.progress import Progress
 from database_guard import fail_database
@@ -276,6 +276,20 @@ class Fixture(unittest.TestCase):
         for start in range(1,401,100):
             self.assertTrue(any(start<=seq<start+100 for seq in chosen))
         self.assertIn("Pedido original",output)
+
+    def test_repeated_preview_scores_are_local_to_each_plan_and_role(self):
+        text = "Decisão fictícia. Preserve o café azul e reteste a integração."
+        rows = [row(self.sid, "first", "user", text)]
+        for index in range(24):
+            role = "assistant" if index % 2 == 0 else "user"
+            rows.append(row(self.sid, f"repeat-{index}", role, text, rows[-1]["uuid"]))
+        db, _ = converted(self.sid, rows)
+        with patch.object(selection, "ranking", wraps=selection.ranking) as rank:
+            first = selection.plan(db, 0, set(), (), 6)
+            self.assertEqual(rank.call_count, 2)
+            self.assertEqual({call.args[0] for call in rank.call_args_list}, {"user", "assistant"})
+            self.assertEqual(selection.plan(db, 0, set(), (), 6), first)
+            self.assertEqual(rank.call_count, 4)
 
     def test_legacy_same_digest_does_not_open_database_or_parse_again(self):
         with self.source.open("rb") as file:

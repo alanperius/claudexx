@@ -28,9 +28,9 @@ With the marketplace, configure the existing aliases through the plugin options 
 
 `sessions` and `status` use the selected isolated profile. Set `--profile-dir <physical-path>` if the CLI has no existing profile configuration. Both accept `--json`. `status` without an ID lists links and preserved archives. Source growth is a metadata signal and is verified at the next transfer. Opening location, last confirmed Codex working directory, and confirmed sync are reported separately. An archived source remains selectable even if preparation stopped before creating the first link. Titles and timestamps are shown when recorded by an agent or the bridge.
 
-## Two terminal tabs
+## Link the Claude and Codex tabs
 
-Create the first link with `/to-codex` in the original Claude tab and open the linked Codex session with the printed resume command. After the Codex turn finishes, use one of these paths with the beta.4 plugins.
+On [Apple Silicon](install.md#foreground-app-server-on-apple-silicon), start the server in a dedicated tab first. In the Claude tab, run `/to-codex`. For a foreground connection use `codex --remote unix:// resume <UUID>` with the displayed Codex UUID. For a managed connection use the command printed by Claude. Once the Codex turn finishes, choose how to send the update back.
 
 | Scenario | Codex | Claude |
 | --- | --- | --- |
@@ -38,7 +38,7 @@ Create the first link with `/to-codex` in the original Claude tab and open the l
 | Both tabs open, Pull | No command | Run `/to-claude` in the original tab and send your next message. |
 | Claude closed | `$claudexx:to-claude` | Run the printed resume command, or open the linked conversation with Claude’s session picker. Then send your next message. |
 
-To send changes to Codex again, use `/to-codex` and switch back to the same Codex tab if it still uses the same local server. Use the printed resume command if it is closed.
+To send changes to Codex again, use `/to-codex` and switch back to the same Codex tab if it still uses the same local server. If it is closed, resume with the same UUID and connection as above.
 
 The forward transfer reports excerpt counts. The return reports whether the next Claude message can use the pending update. When a previous delivery is uncertain, it is flagged separately. An open Codex tab connected to the same local server reads added evidence on the next turn. Its earlier displayed transcript may remain unchanged.
 
@@ -54,7 +54,7 @@ starts the wrapper and prints the return instructions in tab B at exit.
 
 Codex has no built-in `/to-claude` command. Its official `!` shell shortcut and skills are separate surfaces. The shortcut obeys the current sandbox and approval settings. It cannot release the codexp lock held by the TUI or delegate native writer ownership on its own.
 
-A Codex TUI started through the legacy wrapper can hold the binding until exit. If the hook reports a busy binding in that case, finish the Codex turn and use `/exit`. The two-tab 0.3 flow uses the short native resume command and reads finalized turns while the tab stays open. Use the existing Claude alias from your shell when executing a resume command.
+A Codex TUI started through the legacy wrapper can hold the binding until exit. If the hook reports a busy binding in that case, finish the Codex turn and use `/exit`. The linked 0.3 workflow reads finalized turns while the Codex tab stays open. Use the resume command for your connection described above. Use the existing Claude alias from your shell when executing a resume command.
 
 An official App Server `thread/unsubscribe` affects the connection that calls it. Unloading requires the last subscriber to leave and the idle grace period to pass, so a separate shell cannot use it to release a live TUI's writer. [Codex developer commands](https://learn.chatgpt.com/docs/developer-commands) · [Codex App Server](https://learn.chatgpt.com/docs/app-server)
 

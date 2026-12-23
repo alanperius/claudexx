@@ -22,6 +22,12 @@ list for its managed files. The host applications manage their own transcript
 permissions. Claudexx does not encrypt this data
 itself. The default has no automatic expiry.
 
+Local bindings can retain original workspace paths and branch names.
+Older receipts can also contain these values. The bridge filters recognized
+credential patterns when it prepares a new receipt's project summary or
+shows an older summary in a return preview. Reading a receipt leaves the
+stored copy unchanged. Treat the state directory and its backups as private.
+
 On WSL2, keep the agent profiles and bridge state on the guest filesystem.
 Windows-backed mounts can show Linux permission metadata while Windows
 access controls continue to apply. Windows applications that access guest
@@ -50,6 +56,8 @@ repositories, distributions or shared terminal logs.
 Transfer preparation uses local processing and the Codex App Server.
 A selected subset of evidence and instructions persists in the native Codex
 thread. Project paths, branch, revision and change counts can accompany it.
+The bridge applies its credential filters to project summaries in both transfer
+directions. The native agents still use the real workspace path for the session.
 Return preparation reads finalized linked Codex turns and can preserve
 requests, decisions, command status, paths and bounded eligible test output.
 The initial return page is limited to 8,000 UTF-8 bytes by default. The private

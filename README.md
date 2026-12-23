@@ -28,11 +28,15 @@ The public marketplaces work over HTTPS without a GitHub account or SSH key. Sig
 
 ## Quick start
 
-Open fresh tabs after installation. In Codex, run `/hooks` and review the Claudexx hook through the native trust screen before using Push. In a fresh Claude tab, use the same profile alias or set the same `CLAUDE_CONFIG_DIR` before starting `claude`. Send a first message and wait for it to finish.
+**On an Apple Silicon Mac, use three terminal tabs.** Start `codex app-server --listen unix://` in the first tab before transferring anything. Leave it open. Use the same account and Codex home in all three tabs. If a server is already running, read the [Mac setup guide](docs/install.md#foreground-app-server-on-apple-silicon) before proceeding.
+
+On other platforms, use the usual Claude and Codex tabs. A [foreground setup on Windows](docs/troubleshooting.md#windows-native-codex-cannot-attach-to-its-local-daemon) also requires a dedicated server tab.
+
+In a fresh Claude tab, use the same profile alias or set the same `CLAUDE_CONFIG_DIR` before starting `claude`. Try a sample message like “Let’s call this project Maple and use SQLite.” Wait for Claude to finish.
 
 1. In that Claude conversation, run `/to-codex`. To save a resume command, use `/to-codex --claude-alias claude` if `claude` opens that same profile. Otherwise substitute your profile alias.
-2. Paste the displayed `codex resume <CODEX_UUID>` command in another terminal tab. If prompted, select **Use session directory**.
-3. In Codex, ask to add Prisma to the plan and wait for the turn to finish. Choose how to return the update.
+2. Open Codex in another tab. On Apple Silicon or Windows with a foreground server, run `codex --remote unix:// resume <CODEX_UUID>`, replacing the placeholder with the UUID from step 1. For a managed connection, use the printed `codex resume <CODEX_UUID>` command. Choose **Use session directory** if prompted. Before using Push, run `/hooks` and review the Claudexx hook through the native trust screen.
+3. In Codex, ask “What project name and database did we agree on in Claude?” Check the answer against the original conversation before continuing. If a detail is missing, [check the linked session and excerpts](docs/troubleshooting.md#codex-misses-a-detail-from-claude). Wait for the turn to finish before sending an update back.
 
 | Scenario | Codex | Claude |
 | --- | --- | --- |
@@ -51,7 +55,7 @@ To send new decisions to Codex, run `/to-codex` in Claude and switch back to the
 ### Resuming closed sessions
 
 - **Claude closed.** In the previously linked Codex session, wait for the turn to finish and submit `$claudexx:to-claude` by itself to prepare the return. In another terminal tab, run the displayed command, for example, `claude --resume <CLAUDE_UUID>`, using the linked profile with the plugin enabled. If there is no saved alias, open the linked conversation in Claude Code’s session picker. Resuming queues the update. Ask your question in the resumed conversation.
-- **Codex closed.** Use the `codex resume <CODEX_UUID>` command printed by `/to-codex`.
+- **Codex closed.** Repeat the resume command from step 2 for the same Codex UUID and connection.
 
 The plugins copy the resume command when the clipboard is available. The [closed-tab demo (25s)](docs/assets/claudexx-demo-codex-to-claude.gif) shows a linked profile with `claude` saved as the resume command.
 
