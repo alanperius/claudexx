@@ -29,6 +29,7 @@ import uuid
 import shutil
 from native_agent_pair import SEED, text_blocks, wait_for_armed_receipt
 from codexp_cli import bridge, codexp
+from codexp_cli.provenance import CLAUDE_EVIDENCE
 
 LAB = Path.home().parent
 POOL = Path("/private/tmp") / f"codex-daemon-{os.getuid()}"
@@ -276,31 +277,81 @@ class Managed:
 
 class FailClosed:
     def __exit__(self, kind, value, tb):
-        if kind is None:
-            return super().__exit__(kind, value, tb)
-        # A prompt may be open. Do not send any keys in this case.
-        # Only the direct, unreaped child of our own pty.fork is eligible.
         who = "codex" if isinstance(self, CopiedTerminal) else "claude"
+        fd = self.fd
+        closed = False
+        reaped = False
+
+        def check():
+            nonlocal reaped
+            if not reaped:
+                reaped = os.waitpid(self.pid, os.WNOHANG)[0] == self.pid
+            return reaped
+
+        def group():
+            assert self.pid > 1 and self.pid not in (os.getpid(), os.getpgrp(), os.getsid(0))
+            assert self.pid == os.getpgid(self.pid) == os.getsid(self.pid)
+
+        def close():
+            nonlocal closed
+            closed = True
+            os.close(fd)
+
+        failed = None
         try:
-            os.close(self.fd)
-        except Exception:
-            print("cleanup-descriptor-" + who, flush=True)
-        try:
+            if kind is None and not check():
+                group()
+                self.send(b"/exit\r")
+                end = time.monotonic() + 4
+                while not check() and time.monotonic() < end:
+                    self.drain()
+            close()
+            end = time.monotonic() + 2
+            while not check() and time.monotonic() < end:
+                time.sleep(.05)
             for sig in (signal.SIGTERM, signal.SIGKILL):
-                if os.waitpid(self.pid, os.WNOHANG)[0] == self.pid:
-                    return False
+                if check():
+                    break
                 try:
-                    os.kill(self.pid, sig)
+                    group()
+                    if not check():
+                        group()
+                        os.killpg(self.pid, sig)
                 except ProcessLookupError:
                     pass
-                end = time.monotonic() + 4
-                while time.monotonic() < end:
-                    if os.waitpid(self.pid, os.WNOHANG)[0] == self.pid:
-                        return False
+                end = time.monotonic() + 6
+                while not check() and time.monotonic() < end:
                     time.sleep(.05)
-            print("cleanup-reap-timeout-" + who, flush=True)
-        except Exception:
-            print("cleanup-reap-error-" + who, flush=True)
+            if not check():
+                raise TimeoutError
+            end = time.monotonic() + 8
+            while True:
+                try:
+                    os.killpg(self.pid, 0)
+                except ProcessLookupError:
+                    break
+                if time.monotonic() >= end:
+                    raise TimeoutError
+                time.sleep(.1)
+            print("reaped", who, flush=True)
+        except Exception as error:
+            failed = error
+            import traceback
+            for frame in traceback.extract_tb(error.__traceback__):
+                if Path(frame.filename).name == "tabs.py":
+                    print("failure-line tabs.py", frame.lineno, flush=True)
+            print("cleanup-detail", type(error).__name__ if type(error) in
+                  (OSError, PermissionError, ChildProcessError, AssertionError, TimeoutError) else "other")
+            print(("cleanup-group-" if reaped else "cleanup-reap-error-") + who, flush=True)
+        finally:
+            if not closed:
+                try:
+                    close()
+                except Exception as error:
+                    failed = failed or error
+                    print("cleanup-descriptor-" + who, flush=True)
+        if failed is not None and kind is None:
+            raise failed
         return False
 
 
@@ -407,6 +458,67 @@ class CopiedTerminal(FailClosed, pair.Terminal):
         self.wait(b"state=idle:app=codex", timeout=35)
 
 
+TITLE = (
+    "Generate a concise, single-line task title of at most 36 characters and under five words where possible. "
+    "Start with an imperative verb. Capitalize only the first word unless the user's language, proper nouns, "
+    "acronyms, or code terms require otherwise. Preserve ticket references exactly. Write in the user's language. "
+    "Do not use quotes, markdown, or trailing punctuation. Do not answer the request.\n\nUser prompt:\n"
+)
+TITLE_SCHEMA = {"type": "object", "properties": {"title": {"type": "string", "minLength": 1, "maxLength": 36}},
+                "required": ["title"], "additionalProperties": False}
+
+
+def classify(rows, prompt, evidence, allow_title):
+    main, titles = [], []
+    for body in rows:
+        messages = []
+        for index, item in enumerate(body["input"]):
+            if item.get("type") == "message":
+                content = item["content"]
+                text = content if isinstance(content, str) else "".join(part.get("text", "") for part in content)
+                messages.append((index, item["role"], text))
+        users = [(i, s) for i, r, s in messages if r == "user"]
+        output = body.get("text", {}).get("format", {})
+        if any(s == TITLE + prompt for _, s in users):
+            assert allow_title and output.get("type") == "json_schema" and output.get("schema") == TITLE_SCHEMA
+            assert users[-1][1] == TITLE + prompt and json.dumps(body).count(prompt) == 1
+            titles.append(body)
+            continue
+        assert users[-1][1] == prompt and json.dumps(body).count(prompt) == 1
+        assert output.get("type") != "json_schema"
+        i, = [i for i, r, s in messages if r == "assistant" and s.startswith(CLAUDE_EVIDENCE)
+              and s.count(evidence) == 1]
+        assert i < users[-1][0] and json.dumps(body).count(evidence) == 1
+        main.append(body)
+    assert len(titles) <= 1 and len(main) == 1
+    return main[0], bool(titles)
+
+
+def primary(tui, provider, start, prompt, evidence):
+    assert start == provider.classified
+    end = time.monotonic() + (3 if start == 0 else .30)
+    while time.monotonic() < end:
+        tui.drain()
+    rows = provider.received[start:]
+    try:
+        body, title = classify(rows, prompt, evidence, start == 0)
+    except Exception:
+        print("requests extra" if len(rows) > 1 else "requests invalid", flush=True)
+        for row in rows[:3]:
+            print("requests title-format" if "json_schema" in json.dumps(row.get("text")) else "requests plain-format")
+        raise
+    provider.classified += len(rows)
+    assert len(provider.received) == provider.classified
+    print("requests with-title" if title else "requests primary", flush=True)
+    return body
+
+
+class ClaudeObservation(pair.ClaudeProvider):
+    def do_POST(self):
+        self.server.all_posts.append(True)
+        return super().do_POST()
+
+
 def send_turn(tui, provider, expected):
     prompt = "Continuity-" + uuid4().hex
     start, offset = len(provider.received), len(tui.output)
@@ -436,7 +548,7 @@ def send_turn(tui, provider, expected):
     offset = len(tui.output)
     tui.send(b"\r")
     tui.wait(b"state=done:app=codex", after=offset)
-    body, = [json.dumps(b) for b in provider.received[start:] if prompt in json.dumps(b)]
+    body = json.dumps(primary(tui, provider, start, prompt, expected[-1]))
     assert body.count(prompt) == 1
     assert all(body.count(marker) == 1 for marker in expected)
     print("continuity posted", flush=True)
@@ -497,7 +609,7 @@ def simultaneous(env, root, profile, cwd, main, initial):
     return ids
 
 
-def exercise_rounds(claude, codex_tui, anthropic, openai, binding, board, sid, thread, rounds):
+def exercise_rounds(claude, codex_tui, anthropic, openai, binding, board, sid, thread, rounds, sentinel, current_copy):
     earlier_markers = []
     receipts = set()
     forward = None
@@ -518,15 +630,16 @@ def exercise_rounds(claude, codex_tui, anthropic, openai, binding, board, sid, t
                 break
         assert matching, "Codex did not send the submitted fixture update"
         codex_tui.wait(b"state=done:app=codex", after=offset)
-        request, = matching
+        request = primary(codex_tui, openai, before, f"Synthetic update: {marker}", forward or SEED)
         forwarded = json.dumps(request)
         assert forwarded.count(forward or SEED) == 1
 
-        counts = len(openai.received), len(anthropic.captured)
+        counts = len(openai.received), len(anthropic.captured), len(anthropic.all_posts)
+        assert counts[0] == openai.classified
         before_transfer = json.loads(binding.read_bytes())
         previous_receipt = (before_transfer.get("return_pending") or {}).get("receipt")
         if number % 2:
-            codex_tui.push(binding, before_transfer, previous_receipt, (openai.received, anthropic.captured), counts)
+            codex_tui.push(binding, before_transfer, previous_receipt, (openai.received, anthropic.captured, anthropic.all_posts), counts)
             assert board() == f"codex resume {thread}".encode()
         else:
             claude.submit("/to-claude")
@@ -534,7 +647,7 @@ def exercise_rounds(claude, codex_tui, anthropic, openai, binding, board, sid, t
         # These screen checks validate presentation. Only the binding proves freshness.
         terminal = codex_tui if number % 2 else claude
         receipt = wait_for_armed_receipt(binding, previous_receipt, thread, terminal.drain)
-        assert counts == (len(openai.received), len(anthropic.captured))
+        assert counts == (len(openai.received), len(anthropic.captured), len(anthropic.all_posts))
 
         question = f"Native Claude fixture question {number}. What changed?"
         claude.submit(question)
@@ -559,11 +672,9 @@ def exercise_rounds(claude, codex_tui, anthropic, openai, binding, board, sid, t
         claude.wait_screen(lambda view: f"Mock independent reply {number}." in view and claude.ready(view),
                            "independent Claude decision")
         delivered = json.loads(binding.read_bytes())["delivered"]
+        prior_copy = sentinel()
         claude.submit("/to-codex")
-        claude.wait_screen(lambda view: "Transfer: Incremental" in view
-                           and json.loads(binding.read_bytes())["delivered"] != delivered, "incremental transfer")
-        read(binding, thread)
-        assert board() == f"codex resume {thread}".encode()
+        current_copy(claude, delivered, prior_copy)
     assert len(receipts) == rounds == 10
     return forward
 
@@ -615,8 +726,46 @@ def flow(root, anthropic, openai, embedded):
     def board():
         return call([*SB, root / "pbpaste", "-Prefer", "txt"], env, cwd)
     def sentinel():
-        call([*SB, root / "pbcopy"], env, cwd, b"sentinel")
-        assert board() == b"sentinel"
+        value = ("sentinel-" + uuid4().hex).encode()
+        call([*SB, root / "pbcopy"], env, cwd, value)
+        assert board() == value
+        return value
+
+    def current_copy(c, before, sentinel_value):
+        def complete(view):
+            # This confirms visible guidance only. The sentinel and delivery
+            # change establish a fresh copy even if a prior block is visible.
+            notice = view.rsplit("Clipboard:", 1)
+            return (len(notice) == 2 and notice[1].lstrip().startswith("Copied")
+                    and "Transfer: Incremental" in notice[1] and c.ready(view)
+                    and json.loads(binding.read_bytes()).get("delivered") != before)
+        c.wait_screen(complete, "incremental copy", timeout=30, stable=.20)
+        end = time.monotonic() + 5
+        reader = None
+        while (remaining := end - time.monotonic()) > 0:
+            reader = subprocess.run([*SB, root / "pbpaste", "-Prefer", "txt"], env=env,
+                                    cwd=cwd, capture_output=True, timeout=min(remaining, 3))
+            if time.monotonic() >= end:
+                raise TimeoutError
+            if reader.returncode == 0:
+                if reader.stdout == command:
+                    assert read(binding, tid)["delivered"] != before
+                    if time.monotonic() >= end:
+                        raise TimeoutError
+                    print("clipboard refreshed", flush=True)
+                    return
+                if reader.stdout != sentinel_value:
+                    print("clipboard different", flush=True)
+                    raise AssertionError
+            elif reader.returncode != 6 or reader.stdout:
+                print("clipboard reader-error", flush=True)
+                raise AssertionError
+            time.sleep(min(.1, max(0, end - time.monotonic())))
+        if reader is None:
+            raise TimeoutError
+        print("clipboard no-text" if reader.returncode == 6 else "clipboard stale", flush=True)
+        raise TimeoutError
+
     def launch():
         manager.absent()
         copied = board()
@@ -657,7 +806,7 @@ def flow(root, anthropic, openai, embedded):
                     manager.identity(fresh=True)
                     step("automatic-start")
                     step("paired")
-                    last = exercise_rounds(c, tui, anthropic, openai, binding, board, sid, tid, 10)
+                    last = exercise_rounds(c, tui, anthropic, openai, binding, board, sid, tid, 10, sentinel, current_copy)
                     assert board() == command
                     manager.identity()
                     step("ten-pairs")
@@ -667,11 +816,9 @@ def flow(root, anthropic, openai, embedded):
                 last = "Claude-new-1-" + uuid4().hex[:24]
                 c.submit("New decision: " + last)
                 c.wait_screen(lambda v: "Mock independent reply" in v and c.ready(v), "new decision")
-                sentinel()
+                prior_copy = sentinel()
                 c.submit(action)
-                c.wait_screen(lambda v: "Transfer: Incremental" in v and c.ready(v), "delta")
-                state = read(binding, tid)
-                assert board() == command and state["delivered"] != prior
+                current_copy(c, prior, prior_copy)
                 with launch() as tui:
                     tui.ready(False)
                     send_turn(tui, openai, [first, last])
@@ -744,9 +891,10 @@ def main():
     for name in ("ordinary", "recovery"):
         root = LAB / name
         root.mkdir(mode=0o700)
-        with (pair.ThreadingHTTPServer(("127.0.0.1", 0), pair.ClaudeProvider) as anthropic,
+        with (pair.ThreadingHTTPServer(("127.0.0.1", 0), ClaudeObservation) as anthropic,
               pair.ThreadingHTTPServer(("127.0.0.1", 0), pair.FixtureProvider) as openai):
-            anthropic.captured, openai.received = [], []
+            anthropic.captured, anthropic.all_posts = [], []
+            openai.received, openai.classified = [], 0
             for server in (anthropic, openai):
                 threading.Thread(target=server.serve_forever, daemon=True).start()
             try:
@@ -754,6 +902,7 @@ def main():
             finally:
                 anthropic.shutdown()
                 openai.shutdown()
+        assert len(openai.received) == openai.classified
         empty_pool()
         step(name + "-complete")
 

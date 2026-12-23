@@ -15,12 +15,12 @@ jobs:
   resume:
     if: github.repository == 'alanperius/claudexx' && github.event_name == 'push'
     name: macOS 26 Apple Silicon cold resume
-    runs-on: macos-26
+    runs-on: macos-latest
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          fetch-depth: 6
+          fetch-depth: 7
           persist-credentials: false
       - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
         with:
@@ -89,10 +89,11 @@ jobs:
           mkdir "$lab/native" "$lab/home" "$lab/claude" "$lab/wheels" "$lab/product"
           product=a2634794f3e361bfc0973a432f179893b825a814
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git show -s --format=%P HEAD)" = 3929b34c10b59377e0d9dbb71be0d9b883100478
-          test "$(git show -s --format=%P HEAD~1)" = 0d95287326e4eac93a2d5c0a32d321c6594171ea
-          test "$(git show -s --format=%P HEAD~2)" = 63d09745f02f889751891ad77b17f7b4d6934c5f
-          test "$(git show -s --format=%P HEAD~3)" = "$product"
+          test "$(git show -s --format=%P HEAD)" = fb829cdcc4a8a27327576789684cdd503ce84ab6
+          test "$(git show -s --format=%P HEAD~1)" = 3929b34c10b59377e0d9dbb71be0d9b883100478
+          test "$(git show -s --format=%P HEAD~2)" = 0d95287326e4eac93a2d5c0a32d321c6594171ea
+          test "$(git show -s --format=%P HEAD~3)" = 63d09745f02f889751891ad77b17f7b4d6934c5f
+          test "$(git show -s --format=%P HEAD~4)" = "$product"
           test "$(git show -s --format=%P "$product")" = f73d490271fa5deb14b08b9bb70353b8031b1364
           test "$(git rev-parse "$product^{tree}")" = ff95fcbcc5bb35365590b283944d9b185a2260b8
           git archive "$product" | tar -xf - -C "$lab/product"
@@ -174,7 +175,7 @@ jobs:
           fixture tools/build_plugin.py "$lab/package.zip"
           printf '%s  %s\n' 123fcf3a6e3e158391e9edc823672d3149b1f885b2fa5ebe80d1bd7b6976a851 "$lab/package.zip" | shasum -a 256 -c
           observers="$GITHUB_WORKSPACE/.github/diagnostics/two-tabs"
-          test "$(shasum -a 256 "$observers/tabs.py" | cut -d' ' -f1)" = cf2a48511a201e51aa1301edb231b6337910b3c08672700664e0f2c95c6f7d0f
+          test "$(shasum -a 256 "$observers/tabs.py" | cut -d' ' -f1)" = a457228cb3ead6ba4f4328904973a33633d4a19908e582d743fc2678382f96ab
           test "$(shasum -a 256 "$observers/board.m" | cut -d' ' -f1)" = e48f8622799bac618e61eccc70831e5319a3a67de57400251cd38f661f41e94e
           /usr/bin/clang -fobjc-arc -framework AppKit "$observers/board.m" -o "$lab/board"
           rc=0
@@ -196,15 +197,23 @@ jobs:
           data = Path(sys.argv[1]).read_bytes()
           assert len(data) < 8192
           observed, caches, pushes, failures = [], 0, [], []
-          continuity = []
+          continuity, fresh, reaped, requests = [], [], [], []
           for line in data.splitlines():
               if line == b"Both native CLI caches match the pinned 32-member candidate package.":
                   caches += 1
-              elif re.fullmatch(rb"cleanup-(?:incomplete|daemon|board|(?:descriptor|reap-timeout|reap-error)-(?:claude|codex))", line) or re.fullmatch(rb"failure-line (?:tabs|native_agent_pair|native_codex_plugin)\.py [0-9]{1,4}", line):
+              elif re.fullmatch(rb"cleanup-(?:incomplete|daemon|board|(?:group|descriptor|reap-timeout|reap-error)-(?:claude|codex))", line) or re.fullmatch(rb"failure-line (?:tabs|native_agent_pair|native_codex_plugin)\.py [0-9]{1,4}", line):
                   failures.append(line)
                   print(line.decode())
                   continue
-              elif re.fullmatch(rb"continuity (?:editor|posted|dialog|cursor|no-echo)", line):
+              elif re.fullmatch(rb"cleanup-detail (?:OSError|PermissionError|ChildProcessError|AssertionError|TimeoutError|other)", line):
+                  failures.append(line)
+              elif re.fullmatch(rb"requests (?:primary|with-title|title-format|plain-format|extra|invalid)", line):
+                  requests.append((observed[-1], line.split()[1]))
+              elif re.fullmatch(rb"reaped (?:claude|codex)", line):
+                  reaped.append(line.split()[1])
+              elif re.fullmatch(rb"clipboard (?:refreshed|different|reader-error|no-text|stale)", line):
+                  fresh.append((observed[-1], line.split()[1]))
+              elif re.fullmatch(rb"continuity (?:missing|multiple|editor|posted|dialog|cursor|no-echo)", line):
                   continuity.append((observed[-1], line.split()[1]))
               elif re.fullmatch(rb"push (?:draft|cursor|dialog|echo-only|no-echo|composer|enter|raw-ok|rendered-ok|receipt|pending|unchanged|extra-request|message|completed|blocked|refused|empty|link|timed|private|alias|execution|edit|approval|ready)", line):
                   pushes.append(line.split()[1])
@@ -216,6 +225,12 @@ jobs:
           assert sys.argv[2] == "0" and observed == expected and caches == 2 and not failures
           assert continuity == [(stage, key) for stage in ("replacement-verified", "embedded-first", "embedded-increment")
                                 for key in (b"editor", b"posted")]
+          assert reaped == [b"codex", b"claude"] * 2 + [b"codex", b"codex", b"claude"]
+          assert fresh == [(stage, b"refreshed") for stage in [*(f"pair-{i}" for i in range(1,11)), "embedded-increment"]]
+          assert [stage for stage, _ in requests] == [*(f"pair-{i}" for i in range(1,11)),
+              "replacement-verified", "embedded-first", "embedded-increment"]
+          assert all(kind == b"primary" or (kind == b"with-title" and stage in ("pair-1","embedded-first"))
+                     for stage, kind in requests)
           assert len(pushes) == 15
           for i in range(0, 15, 3):
               assert pushes[i:i+2] == [b"composer", b"enter"] and pushes[i+2] in {b"raw-ok", b"rendered-ok"}
