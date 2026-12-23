@@ -1,0 +1,78 @@
+name: Two tabs 1.0.1 — Intel PTY timing
+on:
+  push:
+    branches: [ci/hotfix-two-tabs-timing]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: two-tabs-pty-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  compare:
+    if: github.repository == 'alanperius/claudexx' && github.event_name == 'push'
+    runs-on: macos-15-intel
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405
+        with:
+          python-version: '3.12'
+      - name: Compare transfer and cancellation on the same runner
+        shell: bash
+        env:
+          HOSTED: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$HOSTED" = github-hosted
+          test "$GITHUB_REPOSITORY_ID" = 1496798655
+          test "$GITHUB_REF" = refs/heads/ci/hotfix-two-tabs-timing
+          test "$(uname -m)" = x86_64
+          test "$(sw_vers -productVersion | cut -d. -f1)" = 15
+          product=a2634794f3e361bfc0973a432f179893b825a814
+          baseline=f73d490271fa5deb14b08b9bb70353b8031b1364
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git show -s --format=%P HEAD)" = "$product"
+          test "$(git show -s --format=%P "$product")" = "$baseline"
+          test "$(git rev-parse "$product^{tree}")" = ff95fcbcc5bb35365590b283944d9b185a2260b8
+          root=$(mktemp -d /private/tmp/cx-latency.XXXXXXXX)
+          identity=$(stat -f '%d:%i:%u:%Lp' "$root")
+          cleanup() {
+            cd /private/tmp
+            for check in 1 2; do
+              [[ "$root" = /private/tmp/cx-latency.???????? && -d "$root" && ! -L "$root" ]] || exit 1
+              test "$(stat -f '%d:%i:%u:%Lp' "$root")" = "$identity" || exit 1
+              other=$(find "$root" ! -user "$(id -un)" -print -quit) || exit 1
+              test -z "$other" || exit 1
+              status=0
+              opened=$(/usr/sbin/lsof -nP -t +D "$root" 2>&1) || status=$?
+              [[ "$status" = 1 && -z "$opened" ]] || exit 1
+            done
+            rm -rf -- "$root"
+            test ! -e "$root" && test ! -L "$root" || exit 1
+            echo "Timing fixtures removed."
+          }
+          trap cleanup EXIT
+          python=$(command -v python3)
+          full=0
+          for revision in "$product" "$baseline"; do
+            mkdir "$root/$revision"
+            git archive "$revision" | tar -xf - -C "$root/$revision"
+            cd "$root/$revision"
+            env -i HOME="$PWD" PATH=/usr/bin:/bin "$python" -IB "$GITHUB_WORKSPACE/.github/measure_pty.py"
+            for order in normal reverse; do
+              mkdir "$order" "$order/tmp"
+              echo "Trial $revision $order"
+              env -i PATH="$PATH" HOME="$PWD/$order" TMPDIR="$PWD/$order/tmp" \
+                GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_ALLOW_PROTOCOL=file \
+                "$python" -IB tests/test_pty_flow.py "$order" || full=1
+            done
+            cd "$GITHUB_WORKSPACE"
+          done
+          exit "$full"
