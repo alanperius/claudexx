@@ -2,7 +2,7 @@
 
 ## Codex misses a detail from Claude
 
-Check that you opened the exact `codex resume` command from the original Claude tab. Several conversations can share a folder. If you have continued working in Claude since the transfer, run `/to-codex` in that same tab to send new material.
+On [Apple Silicon](install.md#foreground-app-server-on-apple-silicon), keep the dedicated server terminal open. Check the Codex UUID against the one shown in the original Claude tab. If you started a foreground server, use `codex --remote unix:// resume <UUID>` with that UUID and the same `CODEX_HOME`. Several conversations can share a folder. If you have continued working in Claude since the transfer, run `/to-codex` in that same tab to send new material.
 
 A transfer selects excerpts within a size limit. You can ask “What did we decide about the database in the Claude excerpts already in this chat?” If the answer still lacks a detail, review the original conversation. To search the filtered local archive, allow a history lookup for that topic. Keep passwords and other private values out of search terms. A missing answer alone does not tell you whether the excerpt was sent.
 

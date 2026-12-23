@@ -19,6 +19,32 @@ on X11. These commands are optional. If copying cannot be verified,
 use the displayed resume command. Headless and SSH sessions work with the
 same manual resume flow when no clipboard is available.
 
+### Foreground App Server on Apple Silicon
+
+The supported Apple Silicon setup for the 1.0 roadmap uses three
+terminal tabs. Use the same macOS account and the same Codex home in
+all three. If you set `CODEX_HOME`, set it consistently before opening
+either agent. Use a home with no server already running. Leave any
+existing service and its socket in place.
+
+1. **Server tab.** Run `codex app-server --listen unix://` before the
+   first transfer. Leave this tab open while using the linked sessions.
+2. **Claude tab.** In your selected profile, finish a turn and run
+   `/to-codex`. Take the Codex UUID from the displayed command.
+3. **Codex tab.** Run `codex --remote unix:// resume <UUID>`. Replace
+   `<UUID>` with that Codex UUID. Reuse this command to reopen the tab.
+
+Claudexx prints and may copy the shorter default command. On Apple
+Silicon, include `--remote unix://` when you resume. If the connection
+fails, check that your server is running and all tabs use the same
+Codex home. Finish active turns and close connected Codex tabs before
+stopping your foreground server from its own tab.
+
+[Apple Silicon validation](development-validation.md#phase-4-stabilization)
+used Codex CLI 0.178.0 and Claude Code 2.1.347. Automatic startup is
+outside this support scope. The [managed startup issue](https://github.com/openai/codex/issues/69827)
+was observed in an isolated test environment.
+
 ### Native Windows and WSL2
 
 For native Windows testing, use the marketplaces from PowerShell as a standard
@@ -109,16 +135,16 @@ works as the marketplace source. Omit `--ref` for a local path.
 
 ### Start the first transfer
 
-1. Open a fresh Codex tab, run `/hooks` and review the Claudexx hook through
-   the native trust screen if you plan to use Push. Pull starts in Claude.
+1. On [Apple Silicon](#foreground-app-server-on-apple-silicon), start
+   the dedicated server first. Do the same if you chose a
+   [foreground server on Windows](troubleshooting.md#windows-native-codex-cannot-attach-to-its-local-daemon).
 2. Open a fresh Claude tab in the selected profile, send an ordinary message
    and wait for the turn to finish. Run `/to-codex`. If the name is taken, use
    `/claudexx:to-codex` with the Claudexx Mod loaded.
-3. Resume from another terminal. If you started a foreground App Server on
-   Windows, run `codex --remote unix:// resume <UUID>` with the UUID Claudexx
-   displays. Keep the [foreground App Server](troubleshooting.md#windows-native-codex-cannot-attach-to-its-local-daemon)
-   open. With the managed Windows daemon, or on macOS, Linux or WSL2, run
-   the displayed command. Choose **Use session directory** if Codex asks.
+3. In the Codex tab, use `codex --remote unix:// resume <UUID>` for a
+   foreground connection or the displayed command for a managed connection.
+   Choose **Use session directory** if prompted. Before using Push, run
+   `/hooks` and review the Claudexx hook through the native trust screen.
    Return using [Push, Pull or resume](../README.md#quick-start).
 
 ### Check versions, update or uninstall

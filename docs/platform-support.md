@@ -1,10 +1,16 @@
 # Platform support
 
-The table describes the beta.6 candidate and its CI scope. A package
-check validates the catalogs and ZIP on its runner. It does not run either
-agent or exercise Windows session handling.
+For the 1.0 roadmap, the Apple Silicon workflow requires a
+[dedicated foreground server](install.md#foreground-app-server-on-apple-silicon).
+Automatic startup remains under investigation. The updated package also
+passed a managed test on a physical Windows 11 x64 desktop.
 
-| Platform | Status | CI scope |
+The table describes the published beta.6. For the newer candidate, see the
+[Phase 4 validation results](development-validation.md#phase-4-stabilization).
+Package checks validate the catalogs and ZIP. Native integration runs
+exercise agent sessions separately.
+
+| Platform | Status | Validation scope |
 | --- | --- | --- |
 | macOS Apple Silicon | Tested with both official CLIs and simulated providers | POSIX regressions, package, and native paired transfers through ordinary resume on the managed daemon in hosted macOS 26 |
 | macOS 15 Intel | Tested with both official CLIs, simulated providers and clipboard shim | POSIX regressions, package, and native paired transfers through ordinary resume on the managed daemon |
@@ -13,7 +19,7 @@ agent or exercise Windows session handling.
 | Ubuntu 24.04 ARM64 | Tested with both official CLIs and simulated providers in an Ubuntu container | POSIX regressions, package, and ten native paired transfers through ordinary resume on the managed daemon |
 | Windows Server 2022 and 2025 x64 | Experimental | NTFS archive and command fixtures on both versions. Server 2025 passed ten bidirectional cycles, closed-tab resume, retry, acknowledgement and plugin reinstall with the official CLIs, a foreground App Server and simulated providers. Managed daemon startup remains unverified. |
 | Windows 11 ARM64 (hosted) | Experimental | Native ARM64 NTFS and command regressions, package, and ten paired cycles with the official ARM64 CLIs, a foreground App Server and simulated providers. Managed daemon startup remains unverified. |
-| Windows 11 x64 desktop | Not yet verified | Windows Server results do not cover the desktop environment |
+| Windows 11 x64 desktop | Experimental | A normal terminal on build 26100 ran ten native Push/Pull cycles through the managed App Server with simulated providers. The fixture also verified resume, explicit retry, reinstall and shutdown. |
 | WSL2 Ubuntu 24.04 x64 | Tested with both official Linux CLIs and simulated providers | Ten bidirectional cycles using ordinary resume on managed Codex, plus beta.4 rollback and managed daemon shutdown, passed on guest ext4. Two more cycles passed with a Windows-mounted project and private state on guest ext4. The bridge rejects Windows-backed private storage in WSL. Mixed Windows/WSL profiles remain unverified. |
 
 Pull requests run the Intel macOS and Ubuntu 24.04 x64 synthetic suites,
@@ -30,9 +36,10 @@ Linux native integration runs the official binaries with loopback providers
 in disposable Ubuntu and Debian containers on matching hosted CPU
 architectures. WSL2 results come from a separate guest boot on a Windows
 runner. The Windows native-agent evidence covers disposable standard-user
-accounts and hosted terminal fixtures. The
-[development validation log](development-validation.md) records provider and
-platform evidence for releases.
+accounts, hosted terminal fixtures and a separate run in an ordinary
+[Windows 11 x64 desktop terminal](development-validation.md#windows-11-x64-desktop).
+The [development validation log](development-validation.md) records the
+tested CLI versions and environments.
 
 
 ## Python runtime

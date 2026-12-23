@@ -22,6 +22,12 @@ list for its managed files. The host applications manage their own transcript
 permissions. Claudexx does not encrypt this data
 itself. The default has no automatic expiry.
 
+Local bindings can retain original workspace paths and branch names.
+Older receipts can also contain these values. The bridge filters recognized
+credential patterns when it prepares a new receipt's project summary or
+shows an older summary in a return preview. Reading a receipt leaves the
+stored copy unchanged. Treat the state directory and its backups as private.
+
 On WSL2, keep the agent profiles and bridge state on the guest filesystem.
 Windows-backed mounts can show Linux permission metadata while Windows
 access controls continue to apply. Windows applications that access guest

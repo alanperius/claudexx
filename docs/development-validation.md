@@ -1,6 +1,127 @@
 # Development validation
 
+## Phase 4 stabilization
+
+The [first-question update](https://github.com/alanperius/claudexx/pull/15)
+in [5327d4a](https://github.com/alanperius/claudexx/commit/5327d4aacbab58878f2051896cc3cf0943970805)
+uses the same 32 package members as `d0a9f4be`. The two builds have the same
+ZIP SHA-256, `d1e457d8ce7031c43dd43f377927ad993ef850aa55b6c8895a4d9bae7c798cc4`.
+This development build still reports beta.6. In a local catalog test,
+Claude Code retained the published package after an update to different
+files with the same version. Use a fresh test profile when comparing builds
+and check their files before drawing conclusions from the version string.
+
+The [Apple Silicon run](https://github.com/alanperius/claudexx/actions/runs/51068957037)
+on macOS 15.8.3 used Codex 0.178.0 and Claude Code 2.1.347. With a
+[foreground server](install.md#foreground-app-server-on-apple-silicon)
+and loopback providers, the CLIs completed ten Push/Pull round trips.
+The first Codex request contained updated guidance, the selected Claude
+excerpt and the new user message in that order. The ten receipts were distinct.
+The synthetic credential marker was absent from those receipts and the
+project summaries examined in the two providers' requests. The local
+binding kept the original Git reference.
+
+The [recovery and rollback run](https://github.com/alanperius/claudexx/actions/runs/51071887102)
+used the same builds on macOS 15.8.3. After the Claude terminal closed,
+a return to its session met a simulated HTTP 429. Claude Code reported
+`StopFailure`. An explicit retry reused the pending receipt. After
+acknowledgment, the next prompt received no new attachment.
+
+In the second scenario, the official CLIs installed beta.5, the updated
+package, beta.5 again and the updated package from a local catalog. Both
+active caches matched at every step. The test invoked the installed Claude
+launcher with simulated hook inputs. It acknowledged a pending return and
+ran `/to-codex` again on the same thread while beta.5 was active.
+After reinstallation, Codex reopened the thread, completed a new turn
+and offered only the new record.
+Both scenarios used a foreground server. Managed startup remains unverified
+in this environment.
+
+In a separate Mac test with fictional handoffs, the first answer from
+GPT-6 Luna at low effort contained the expected project code in each of
+two positive cases. In a third case, no code was present. The answer
+reported insufficient context. The exact-phrase check rejected that
+wording and the same answer was reviewed separately. These three samples
+do not establish how often other sessions will recover a particular detail.
+
+[Linux x64](https://github.com/alanperius/claudexx/actions/runs/51070687661)
+and [Linux ARM64](https://github.com/alanperius/claudexx/actions/runs/51060981140)
+each passed ten paired cycles. [Hosted Windows x64 and ARM64](https://github.com/alanperius/claudexx/actions/runs/51060981188)
+passed ten foreground cycles each, resume, retry and reinstall.
+[WSL2](https://github.com/alanperius/claudexx/actions/runs/51060981208)
+passed ten ext4 cycles and two with Windows-backed workspaces. The distinct
+migration test used native Codex and simulated Claude hooks.
+
+A separate local test of `5327d4aa` ran in an ordinary interactive
+terminal on a physical Windows 11 x64 desktop, build 26100. Codex 0.178.0
+and Claude Code 2.1.347 used a disposable standard account and loopback
+providers. Both active caches matched the updated package. The managed
+connection passed ten Push/Pull round trips, closed-session resume,
+explicit retry, reinstall and shutdown. The local report is private.
+
+### Earlier Phase 4 package
+
+The earlier tests of [PR #14](https://github.com/alanperius/claudexx/pull/14) used commit
+[`b87664c`](https://github.com/alanperius/claudexx/commit/b87664c918bc57269e9e090b02a288d4c1e0afab).
+The earlier PR head `ff5df6c5` has the same product tree and 32-file ZIP.
+The [PR head matrix](https://github.com/alanperius/claudexx/actions/runs/50801881036)
+passed nine jobs, with the optional benchmark skipped. The native integration
+runs used disposable profiles and loopback providers.
+
+- **Ubuntu 22.04 x64 and ARM64** each passed ten Push/Pull cycles through
+  managed Codex. A separate local terminal HTTP 429 case with the
+  `x-should-retry:false` header verified retry of the same receipt and advanced
+  the checkpoint only after acknowledgement.
+  [x64](https://github.com/alanperius/claudexx/actions/runs/50745309946) ·
+  [ARM64](https://github.com/alanperius/claudexx/actions/runs/50759157122)
+- **WSL2 Ubuntu 24.04 x64** passed ten managed cycles on guest ext4 and two
+  with a Windows-mounted Git worktree and private state on guest ext4.
+  A separate rollback to beta.4 used native Codex and simulated Claude hooks.
+  [WSL2 result](https://github.com/alanperius/claudexx/actions/runs/50751420826)
+- **Hosted Windows Server 2025 x64 and Windows 11 ARM64** each passed ten
+  native cycles with a foreground Codex App Server, along with closed-session
+  resume, retry and reinstall.
+  [Hosted Windows result](https://github.com/alanperius/claudexx/actions/runs/50746251404)
+- **Windows 11 x64 desktop, build 26100** passed a separate local test in a
+  normal terminal under a disposable standard account. Official Codex 0.178.0
+  and Claude Code 2.1.347 completed ten Push/Pull round trips through the
+  managed App Server. The test verified both plugin caches, closed-session
+  resume, explicit retry, reinstall and shutdown. The 32 files from
+  `b87664c` matched the package at `ff5df6c5` in content and mode.
+- **Apple Silicon macOS** passed a local embedded Codex resume, incremental
+  retry and beta.4 rollback with native Codex 0.178.0 and simulated Claude
+  hooks. Inside the hosted isolation fixture, managed startup stopped at
+  process identity with `EPERM` on macOS 15, 26 and 27 using Codex 0.178.0,
+  and on macOS 15 using Codex 0.179.0. Managed transfers and rollback remain
+  pending for Phase 4 under this isolation.
+  [0.178.0 on macOS 15](https://github.com/alanperius/claudexx/actions/runs/50799299406) ·
+  [macOS 26](https://github.com/alanperius/claudexx/actions/runs/50762170095) ·
+  [macOS 27](https://github.com/alanperius/claudexx/actions/runs/50773589214) ·
+  [0.179.0 on macOS 15](https://github.com/alanperius/claudexx/actions/runs/50803362358)
+
+A separate [macOS 26 probe](https://github.com/alanperius/claudexx/actions/runs/50776472731)
+could query its own child with `/bin/ps` outside the test sandbox. Under
+`sandbox-exec`, launching `ps` failed with `EPERM` while the native Darwin
+identity check passed. The Codex logs identify the process identity stage
+but do not pinpoint the failing operation within it.
+[Codex compatibility report](https://github.com/openai/codex/issues/69827)
+
 ## 0.3.0-beta.6 candidate
+
+### Windows 11 x64 desktop
+
+An ordinary interactive terminal on a physical Windows 11 x64 desktop
+(build 26100) ran Codex CLI 0.178.0 and Claude Code 2.1.347 in a disposable
+standard-user account. The test verified attachment to the protected managed
+App Server, ten native Push/Pull cycles with loopback providers, resume after
+closing a session, explicit retry, reinstall and clean shutdown. Both plugin
+caches matched the 32 expected files. The test used zero authenticated model turns.
+
+The product tested was built from commit
+[`c017254`](https://github.com/alanperius/claudexx/commit/c017254944a291038dabe6a31940f90c6dbba9a2).
+The reviewed qualification helper verified the identity of the protected
+Windows socket. The package and plugin Git subtree match the merge commit
+[`01ff9d1`](https://github.com/alanperius/claudexx/commit/01ff9d1095d8a84acca463505d1dd94ebc58bdfe).
 
 ### Windows x64 catalog update and rollback
 
@@ -16,8 +137,8 @@ directions. The retired package members stayed intact alongside one
 `.orphaned_at` marker. Codex reinstalled the plugin from the same catalog in
 both directions. `codex plugin marketplace upgrade` returned a nonzero exit
 code for the local catalog. Both profiles retained their synthetic settings
-and bridge sentinels. The interactive desktop and managed-daemon workflow requires its
-own validation.
+and bridge sentinels. The preceding desktop test covers the ordinary
+terminal and managed App Server separately.
 
 On Windows Server 2025 x64, official Claude Code 2.1.347 and Codex CLI 0.177.4
 completed ten bidirectional cycles with loopback providers, using a fresh
@@ -169,8 +290,8 @@ additional diagnostic counts after the prompt. Earlier, another run recorded
 a matching pending receipt but did not find the expected marker in the
 request's tagged evidence on the fifth PUSH. The checkpoint stayed pending;
 the later passes leave that earlier omission unexplained. These tests use
-simulated providers. The native Windows 11 Desktop x64 fixture still requires
-an execution on that platform.
+simulated providers. The [separate Windows desktop result](#windows-11-x64-desktop)
+records the physical beta.6 test.
 [WSL2 failure](https://github.com/alanperius/claudexx/actions/runs/49741888380) ·
 [WSL2 first pass](https://github.com/alanperius/claudexx/actions/runs/49743418234) ·
 [WSL2 default-launcher control](https://github.com/alanperius/claudexx/actions/runs/49744087288)
