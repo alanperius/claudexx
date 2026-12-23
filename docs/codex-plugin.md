@@ -24,7 +24,7 @@ my-claude-profile --plugin-dir /absolute/path/to/claudexx/plugins/claudexx
 
 Claude Code supports `--plugin-dir` for one session. Use a reviewed checkout for local acceptance. Account access still applies to private GitHub candidates. [Local marketplace installation](https://code.claude.com/docs/en/plugins/create-marketplace#add-the-marketplace-and-install-the-plugin) · [Claude Code plugin development](https://code.claude.com/docs/en/plugins/create#load-a-plugin-for-one-session)
 
-On [Apple Silicon](install.md#foreground-app-server-on-apple-silicon), keep a dedicated App Server tab open before the transfer and use `codex --remote unix:// resume <UUID>` to open the linked conversation. Review the Claudexx hook through Codex's native hook trust screen before using Push. Updates to a bundled hook can require a new review. [Codex hooks](https://learn.chatgpt.com/docs/hooks#plugin-bundled-hooks)
+On [Apple Silicon](install.md#two-tabs-on-apple-silicon), paste the command from Claude in the second tab. Review the Claudexx hook through Codex's native hook trust screen before using Push. Updates to a bundled hook can require a new review. [Codex hooks](https://learn.chatgpt.com/docs/hooks#plugin-bundled-hooks)
 
 If an older link needs profile confirmation, run `/to-codex` in the original Claude conversation with the updated plugin. A validated link retains its UUID and archive.
 

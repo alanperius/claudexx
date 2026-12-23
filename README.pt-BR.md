@@ -28,14 +28,12 @@ Os marketplaces públicos funcionam por HTTPS sem conta no GitHub nem chave SSH.
 
 ## Primeira transferência
 
-**No Mac com Apple Silicon, use três abas de terminal.** Antes da transferência, execute `codex app-server --listen unix://` na primeira e mantenha essa aba aberta. Use a mesma conta e o mesmo `CODEX_HOME` nas três abas. Se já houver um servidor em execução, consulte o [guia do Mac](docs/install.md#foreground-app-server-on-apple-silicon) antes de continuar.
-
-Nos outros sistemas, abra as abas do Claude e do Codex. A configuração com [servidor em primeiro plano no Windows](docs/troubleshooting.md#windows-native-codex-cannot-attach-to-its-local-daemon) também exige uma aba para o servidor.
+**No Mac com Apple Silicon, basta usar duas abas.** Abra o Claude Code em uma e cole o comando que ele gerar na outra. O próprio Codex cuida da inicialização. Use a mesma conta e o mesmo diretório do Codex nas duas abas. [Guia do Mac e recuperação](docs/install.md#two-tabs-on-apple-silicon) · [Alternativa no Windows](docs/troubleshooting.md#windows-native-codex-cannot-attach-to-its-local-daemon)
 
 Na aba do Claude, use o mesmo alias ou defina o mesmo `CLAUDE_CONFIG_DIR` antes de abrir o `claude`. Envie uma mensagem como “Vamos chamar este projeto de Bordo e usar SQLite”. Aguarde o fim do turno.
 
 1. Nessa conversa do Claude, execute `/to-codex`. Para salvar o comando de retomada, use `/to-codex --claude-alias claude` se `claude` abrir esse mesmo perfil. Caso contrário, substitua `claude` pelo alias do perfil.
-2. Abra o Codex em outra aba. No Mac com Apple Silicon ou no Windows com servidor em primeiro plano, execute `codex --remote unix:// resume <CODEX_UUID>`. Substitua `<CODEX_UUID>` pelo UUID do passo 1. Com o servidor gerenciado, use o comando `codex resume <CODEX_UUID>` que apareceu no Claude. Se o Codex perguntar, escolha **Use session directory**. Antes de usar Push, abra `/hooks` e revise o hook do Claudexx na tela de confiança do Codex.
+2. Cole o comando na segunda aba e pressione Enter. Ele tem o formato `codex resume <CODEX_UUID>` e já vem com o UUID preenchido. Se a cópia automática falhar, copie a linha exibida pelo Claude. Se o Codex perguntar, escolha **Use session directory**. Antes de usar Push, abra `/hooks` e revise o hook do Claudexx na tela de confiança do Codex.
 3. Pergunte ao Codex “Qual foi o nome do projeto e qual banco de dados escolhemos no Claude?”. Compare a resposta com a conversa original. Se faltar algum detalhe, [confira o vínculo e os trechos](docs/troubleshooting.md#codex-misses-a-detail-from-claude). Aguarde o fim do turno antes de voltar ao Claude.
 
 | Cenário | Codex | Claude |

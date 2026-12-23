@@ -150,6 +150,7 @@ def native_arguments(payload, plugin_launcher):
         raise h.TransferError("Choose one Claude alias with --claude-alias or --claude-command.")
     defaults = {
         "quiet": False, "verbose": False, "timings": False, "offer_return": False, "copy_return": False,
+        "no_daemon": False,
         "claude_command": None, "codex_command": None, "codex_alias": None, "codex_home": None,
     }
     return SimpleNamespace(**(defaults | values | {
@@ -196,12 +197,22 @@ def mod_command(profile, plugin_launcher):
         with Progress(args.mode, quiet=args.quiet, verbose=args.verbose, timings=args.timings, stream=summary,
                       on_update=lambda message: print(json.dumps({"progress": message}), flush=True)) as progress:
             details = prepare_and_launch(args, progress)
-        if sys.platform == "win32":
+        if sys.platform in ("darwin", "win32"):
+            # Never send arbitrary shell fragments to the pasteboard. Recovery
+            # changes this launch only, not the saved alias or Codex settings.
+            embedded = args.no_daemon
+            details["no_daemon"] = embedded
             details["clipboard_copied"] = False
             if details["copy"]:
-                command = f'{details["alias"]} resume {details["thread_id"]}'
+                alias = bridge.validate_command(details["alias"])
+                thread = h.session_id(details["thread_id"])
+                flag = " --no-daemon" if embedded else ""
+                command = f"{alias}{flag} resume {thread}"
                 try:
-                    details["clipboard_copied"] = copy_launch_command(command)
+                    if sys.platform == "darwin":
+                        details["clipboard_copied"] = copy_launch_command(command, verify=True)
+                    else:
+                        details["clipboard_copied"] = copy_launch_command(command)
                 except (OSError, ValueError):
                     pass  # The prepared session remains available for manual resume.
         if args.timings or args.verbose:
@@ -267,6 +278,8 @@ def parse_hook_args(value, *, marketplace=False, native=False):
     arguments = set(flags)
     modes = [name for name in MODES if f"--{name}" in arguments]
     display = ("--quiet", "--verbose", "--timings", "--offer-return", "--copy-return")
+    if native and sys.platform == "darwin":
+        display += ("--no-daemon",)
     copy = "--copy" in arguments or (marketplace and "--no-copy" not in arguments)
     offer_return = "--offer-return" in arguments or (marketplace and "--no-offer-return" not in arguments)
     if (len(flags) != len(arguments) or len(modes) > 1
@@ -286,12 +299,20 @@ def parse_hook_args(value, *, marketplace=False, native=False):
             options)
 
 
+def native_endpoint(home, *, require_embedded):
+    endpoint = transport.daemon_socket(home)
+    if require_embedded and endpoint is not None:
+        raise h.TransferError("A local Codex endpoint already exists. Use /to-codex without --no-daemon.")
+    return endpoint
+
+
 class AppServer:
-    def __init__(self, binary, cwd, env=None, *, use_daemon=False, deadline=None):
+    def __init__(self, binary, cwd, env=None, *, use_daemon=False, deadline=None, require_embedded=False):
         self.binary = binary
         self.cwd = cwd
         self.env = env
         self.use_daemon = use_daemon
+        self.require_embedded = require_embedded
         self.deadline = deadline
         self.messages = queue.Queue()
         self.stop_reader = threading.Event()
@@ -300,7 +321,7 @@ class AppServer:
 
     def __enter__(self):
         home = codex_home((self.env or {}).get("CODEX_HOME")) if self.use_daemon else None
-        endpoint = transport.daemon_socket(home) if home else None
+        endpoint = native_endpoint(home, require_embedded=self.require_embedded) if home else None
         if self.deadline is not None and time.monotonic() >= self.deadline:
             raise h.TransferError("The Codex App Server deadline expired before opening the connection.")
         self.process = None
@@ -514,19 +535,19 @@ def active_permissions(result):
     return data.get("id") if isinstance(data, dict) else None
 
 
-def restore_permissions(binary, cwd, env, state, state_path, *, use_daemon=False):
+def restore_permissions(binary, cwd, env, state, state_path, *, use_daemon=False, require_embedded=False):
     native = state.get("native_permissions")
     if not native or native == PREPARATION_PERMISSIONS:
         raise h.TransferError("As permissões originais do Codex não foram confirmadas para este vínculo.")
     thread_id = h.session_id(state.get("thread_id"))
     params = {"threadId": thread_id, "excludeTurns": True}
-    with AppServer(binary, cwd, env, use_daemon=use_daemon) as server:
+    with AppServer(binary, cwd, env, use_daemon=use_daemon, require_embedded=require_embedded) as server:
         if use_daemon:
             bridge.read_native_thread(server, thread_id)
         restored = server.request("thread/resume", {**params, "permissions": native})
         if restored.get("thread", {}).get("id") != thread_id or active_permissions(restored) != native:
             raise h.TransferError("O Codex não confirmou a restauração das permissões originais.")
-    with AppServer(binary, cwd, env, use_daemon=use_daemon) as server:
+    with AppServer(binary, cwd, env, use_daemon=use_daemon, require_embedded=require_embedded) as server:
         normal = server.request("thread/resume", params)
         if normal.get("thread", {}).get("id") != thread_id or active_permissions(normal) != native:
             raise h.TransferError("A retomada padrão não confirmou as permissões restauradas.")
@@ -683,8 +704,8 @@ def linked_codex_home(state, *, requested=None, default=None):
     return target
 
 
-def confirm_native_thread(binary, cwd, env, thread_id, target):
-    with AppServer(binary, cwd, env, use_daemon=True) as server:
+def confirm_native_thread(binary, cwd, env, thread_id, target, *, require_embedded=False):
+    with AppServer(binary, cwd, env, use_daemon=True, require_embedded=require_embedded) as server:
         return bridge.read_native_thread(server, thread_id, codex_home=target)
 
 
@@ -1330,7 +1351,10 @@ def prepare_and_launch(args, progress):
         target = linked_codex_home(state, requested=getattr(args, "codex_home", None),
                                    default=getattr(args, "default_codex_home", None))
         env["CODEX_HOME"] = str(target)
+        embedded = native and getattr(args, "no_daemon", False)
         if native:
+            if embedded:
+                native_endpoint(target, require_embedded=True)
             codex_alias, codex_alias_source = resolve_alias(args.codex_alias, state.get("codex_alias"),
                                                            args.default_codex_alias, default="codex")
             args.history_launcher = runtime.lookup_launcher(args.plugin_launcher, platform_paths.private_state())
@@ -1367,10 +1391,11 @@ def prepare_and_launch(args, progress):
             progress.stage("Restoring native permissions")
             with progress.measure("Permission restoration"):
                 restore_permissions(binary, primary, env, state, state_path,
-                                    use_daemon=native or bool(state.get("native_reference")))
+                                    use_daemon=native or bool(state.get("native_reference")),
+                                    require_embedded=embedded)
         if native and thread_id:
             progress.stage("Checking the stored Codex session")
-            destination = confirm_native_thread(binary, primary, env, thread_id, target)
+            destination = confirm_native_thread(binary, primary, env, thread_id, target, require_embedded=embedded)
         if native:
             state["codex_home"] = str(target)
         classification = report.get("classification", 1)
@@ -1401,7 +1426,7 @@ def prepare_and_launch(args, progress):
                 raise h.TransferError("The prepared destination could not be verified.")
             if changed:
                 progress.stage("Confirming the persisted Codex session")
-                destination = confirm_native_thread(binary, primary, env, thread_id, target)
+                destination = confirm_native_thread(binary, primary, env, thread_id, target, require_embedded=embedded)
             title = picker.safe_title(destination.get("name"))
             if title:
                 state["codex_title"] = title
@@ -1416,6 +1441,10 @@ def prepare_and_launch(args, progress):
             h.atomic_json(state_path, state)
             progress.finish(report, archived=archive.stat().st_size, context=context, bound=bound, known=known,
                             launching=False)
+            if embedded:
+                # A normal tab may have started while we saved the binding.
+                # Preserve the committed delivery, but suppress a conflicting launch.
+                native_endpoint(target, require_embedded=True)
             uncertain = bool(state.get("unverified_deliveries") or state.get("uncertain_markers"))
             transfer_type = "initial"
             if had_context:
@@ -1558,7 +1587,8 @@ def inject(args, progress, binary, env, archive, report, state, state_path,
                    pending=("Preparing Codex context", "Injecting context",
                             "Confirming preparation" if native else "Opening Codex"))
     started = CLOCK()
-    with AppServer(binary, primary, env, use_daemon=use_daemon) as server, h.read_archive(archive) as db:
+    with AppServer(binary, primary, env, use_daemon=use_daemon,
+                   require_embedded=native and getattr(args, "no_daemon", False)) as server, h.read_archive(archive) as db:
         progress.add_time("App Server initialization", CLOCK() - started)
         if thread_id:
             with progress.measure("Archive consistency"):

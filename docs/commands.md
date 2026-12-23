@@ -3,6 +3,7 @@
 | Action | Command |
 | --- | --- |
 | Prepare native Codex resume through the marketplace | `/to-codex` |
+| Recover on a restricted Mac when Codex recommends `--no-daemon` | [`/to-codex --no-daemon`](troubleshooting.md#codex-cannot-start-on-macos) |
 | Choose the shell names for this linked pair | `/to-codex --claude-alias my-profile --codex-alias team-codex` |
 | Push a return to the next message in the linked Claude tab | `$to-claude` |
 | Prepare the same return without copying | `$to-claude --no-copy` |
@@ -30,7 +31,7 @@ With the marketplace, configure the existing aliases through the plugin options 
 
 ## Link the Claude and Codex tabs
 
-On [Apple Silicon](install.md#foreground-app-server-on-apple-silicon), start the server in a dedicated tab first. In the Claude tab, run `/to-codex`. For a foreground connection use `codex --remote unix:// resume <UUID>` with the displayed Codex UUID. For a managed connection use the command printed by Claude. Once the Codex turn finishes, choose how to send the update back.
+In Claude, run `/to-codex` and paste the generated line into a second terminal tab. Use the [two-tab guide](install.md#two-tabs-on-apple-silicon) for macOS. Once the Codex turn finishes, choose how to send the update back.
 
 | Scenario | Codex | Claude |
 | --- | --- | --- |

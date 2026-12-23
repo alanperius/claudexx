@@ -2,9 +2,28 @@
 
 ## Codex misses a detail from Claude
 
-On [Apple Silicon](install.md#foreground-app-server-on-apple-silicon), keep the dedicated server terminal open. Check the Codex UUID against the one shown in the original Claude tab. If you started a foreground server, use `codex --remote unix:// resume <UUID>` with that UUID and the same `CODEX_HOME`. Several conversations can share a folder. If you have continued working in Claude since the transfer, run `/to-codex` in that same tab to send new material.
+Check the Codex UUID against the one shown in the original Claude tab. Use the same Codex home. Several conversations can share a folder. If you have continued working in Claude since the transfer, run `/to-codex` in that same tab to send new material.
 
 A transfer selects excerpts within a size limit. You can ask “What did we decide about the database in the Claude excerpts already in this chat?” If the answer still lacks a detail, review the original conversation. To search the filtered local archive, allow a history lookup for that topic. Keep passwords and other private values out of search terms. A missing answer alone does not tell you whether the excerpt was sent.
+
+## Codex cannot start on macOS
+
+If the Codex tab disconnected, finish any active work and reopen the same
+UUID with the original copied line. Codex normally starts or reconnects its
+own service. If a link is already open and working, keep using that tab.
+
+If Codex specifically reports a background startup restriction and suggests
+`--no-daemon`, go back to the original Claude conversation. In 1.0.1, run
+`/to-codex --no-daemon` and paste the new line as printed. Claudexx includes
+the flag, your alias and the same UUID. The choice applies to this invocation.
+Finish the Codex turn and use `/exit` before the next forward update if Codex
+holds the writer. Run the same recovery command in Claude to continue.
+
+An invalid endpoint or a mismatched home requires checking the account and
+`CODEX_HOME` in both tabs. Leave existing processes and socket files alone.
+The recovery command refuses a visible endpoint. If you used the 1.0.0
+foreground instructions, finish active work in that session before changing
+connections. [Why the lab behaved differently](architecture.md#native-resume-on-macos)
 
 ## Codex asks which working directory to use
 

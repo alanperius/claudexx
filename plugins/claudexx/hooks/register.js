@@ -88,14 +88,16 @@ async function transfer($, event) {
     if (typeof details.alias !== "string" || !COMMAND_NAME.test(details.alias) ||
         !ALIAS_SOURCES.includes(details.alias_source) || !ALIAS_SOURCES.includes(details.claude_alias_source) ||
         (details.claude_alias !== null && (typeof details.claude_alias !== "string" || !COMMAND_NAME.test(details.claude_alias))) ||
-        !UUID.test(details.thread_id) || details.thread_id === sessionId || !Object.hasOwn(MODES, details.mode) ||
+        (details.no_daemon !== undefined && typeof details.no_daemon !== "boolean") ||
+        typeof details.thread_id !== "string" || !UUID.test(details.thread_id) || details.thread_id === sessionId || !Object.hasOwn(MODES, details.mode) ||
         typeof details.offer_return !== "boolean" || typeof details.copy !== "boolean" ||
         !Object.hasOwn(TRANSFERS, details.transfer) || !Number.isSafeInteger(details.excerpt_count) ||
         details.excerpt_count < 0 ||
         details.error) {
       return display(`Claudexx: ${typeof details.error === "string" ? details.error : "could not prepare the transfer."}`);
     }
-    const command = `${details.alias} resume ${details.thread_id}`;
+    const flag = details.no_daemon ? " --no-daemon" : "";
+    const command = `${details.alias}${flag} resume ${details.thread_id}`;
     const copied = details.copy && (typeof details.clipboard_copied === "boolean"
       ? details.clipboard_copied
       : await copyCommand($, command, true));
@@ -108,6 +110,17 @@ async function transfer($, event) {
     }
     return display([
       heading, "",
+      `Context: ${MODES[details.mode]}`,
+      `Clipboard: ${clipboard}`,
+      "", command, "",
+      ...(!copied ? ["Copy the full line above before pasting it."] : []),
+      ...(details.no_daemon
+        ? ["Finish the Codex turn and exit that session before sending more from Claude."]
+        : details.transfer === "initial" ? ["Paste the command in a second terminal tab."]
+        : ["Already working in the linked Codex tab? Continue there after the current turn.",
+          "If you closed it, paste the command in a second terminal tab."]),
+      "If Codex asks which working directory to use, choose Use session directory.",
+      "",
       "Direction: Claude → Codex",
       `Transfer: ${TRANSFERS[details.transfer]}`,
       `${details.transfer === "initial" ? "Excerpts transferred" : "New excerpts"}: ${details.excerpt_count}`,
@@ -115,18 +128,9 @@ async function transfer($, event) {
         ? ["Warning: a previous delivery is unconfirmed. Its excerpts were not resent."] : []),
       ...(details.instructions_refreshed ? ["Continuity instructions refreshed."] : []),
       ...(details.transfer === "no-excerpts" ? ["Available evidence remains in the private history for lookup."] : []),
-      `Context: ${MODES[details.mode]}`,
       `Codex: ${details.alias} (${details.alias_source})`,
       `Claude: ${details.claude_alias ?? "No resume alias"} (${details.claude_alias_source})`,
       `Return: ${details.offer_return ? "On demand via /to-claude" : "Not offered"}`,
-      `Clipboard: ${clipboard}`,
-      ...(details.transfer === "initial" ? ["", "Open Codex in another terminal tab:"]
-        : ["", "Already open on the same local Codex server?",
-          "Continue in the linked Codex tab after its current turn finishes.",
-          "No need to run the resume command again.",
-          "", "Session closed? Run this command in a terminal:"]),
-      "", command, "",
-      "If Codex asks which working directory to use, choose Use session directory.",
       ...(details.summary ? ["", details.summary.trimEnd()] : []),
     ].join("\n"));
   } catch {

@@ -38,7 +38,7 @@ and check their files before drawing conclusions from the version string.
 
 The [Apple Silicon run](https://github.com/alanperius/claudexx/actions/runs/51068957037)
 on macOS 15.8.3 used Codex 0.178.0 and Claude Code 2.1.347. With a
-[foreground server](install.md#foreground-app-server-on-apple-silicon)
+foreground server in the test harness
 and loopback providers, the CLIs completed ten Push/Pull round trips.
 The first Codex request contained updated guidance, the selected Claude
 excerpt and the new user message in that order. The ten receipts were distinct.
