@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -52,6 +52,14 @@ function harness(t, opts = {}) {
       message: { role: "user", content: `synthetic fixture ${index}` }, cwd: tmp }) + "\n");
     return path;
   });
+  // The macOS backend verifies its own copy. Never touch the host pasteboard.
+  const board = join(tmp, "clipboard");
+  for (const [name, body] of [
+    ["pbcopy", 'cat > "$MOD_CLIPBOARD"'],
+    ["pbpaste", 'test "$MOD_ACCEPT" = yes && cat "$MOD_CLIPBOARD"'],
+  ]) {
+    writeFileSync(join(fakeBin, name), "#!/bin/sh\n" + body + "\n", { mode: 0o700 });
+  }
   const hooks = [];
   const taps = { commands: [], process: [], copies: [], logs: [], statuses: [], next: 0 };
   const { sessionId = sid, transcript = paths[0], copy = "accept", configuredAlias, isHosted = false } = opts;
@@ -87,12 +95,14 @@ function harness(t, opts = {}) {
           alias: "codex", alias_source: "default", claude_alias: null, claude_alias_source: "default",
           thread_id: destination, mode: "max", offer_return: true, copy: true,
           transfer: "initial", excerpt_count: 1, clipboard_copied: opts.nativeClipboard,
+          no_daemon: opts.noDaemon,
         }) + "\n" };
         return { code: 0 };
       }
       const { status, stdout, error } = spawnSync(argv[0], argv.slice(1), {
         cwd: options.cwd, encoding: "utf8", input: options.input,
         env: {
+          MOD_CLIPBOARD: board, MOD_ACCEPT: copy === "accept" ? "yes" : "no",
           HOME: home, PATH: [fakeBin, process.env.PATH ?? "/usr/bin:/bin"].join(":"),
           ...(opts.missingProfile ? {} : { CLAUDE_CONFIG_DIR: opts.invalidProfile ? join(home, ".claude") : profile }),
           CODEXP_HOME: join(home, "state"), CODEX_HOME: join(home, "codex"),
@@ -101,6 +111,10 @@ function harness(t, opts = {}) {
         timeout: 5000,
       });
       if (error) throw error;
+      if (process.platform === "darwin" && readdirSync(tmp).includes("clipboard")) {
+        taps.copies.push({ text: readFileSync(board, "utf8"), surface: "native" });
+        unlinkSync(board);
+      }
       const cut = Math.floor(stdout.length / 2);
       yield { stream: "stdout", text: stdout.slice(0, cut) };
       yield { stream: "stdout", text: stdout.slice(cut) };
@@ -211,10 +225,13 @@ test("displays and copies exactly one launch command for the active UUID, among 
   assert.deepEqual(taps.process[0].argv, [join(root, "bin/codexp"), "_mod-command"]);
   assert.equal(taps.copies.length, 1);
   const { text } = taps.copies[0];
-  assert.equal(taps.copies[0].surface, "terminal");
+  assert.equal(taps.copies[0].surface, process.platform === "darwin" ? "native" : "terminal");
   assert.equal(text.includes("\n"), false);
   assert.ok(answer.text.split("\n").includes(text));
-  assert.match(answer.text, /Context: Maximum\nCodex: codex \(default\)\nClaude: synthetic-alias \(configured\)\nReturn: On demand via \/to-claude\nClipboard: Copied/);
+  assert.deepEqual(answer.text.split("\n").slice(0, 6), [
+    "✓ Claudexx — Transfer ready", "", "Context: Maximum", "Clipboard: Copied", "", text,
+  ]);
+  assert.match(answer.text, /Codex: codex \(default\)\nClaude: synthetic-alias \(configured\)\nReturn: On demand via \/to-claude/);
   assert.equal(text, `codex resume ${destination}`);
   assert.ok(taps.statuses.some((status) => status?.includes("Processing") || status?.includes("Ingesting")));
   assert.equal(taps.statuses.at(-1), undefined);
@@ -227,6 +244,7 @@ for (const copy of ["deny", "throw"]) {
     const { text } = await run("to-codex", "--claude-alias fictional-claude");
     assert.match(text, /Claude: fictional-claude \(specified\)/);
     assert.match(text, /Clipboard: Manual copy needed/);
+    assert.match(text, /Copy the full line above/);
     assert.equal(taps.copies[0].text, `codex resume ${destination}`);
     assert.ok(text.split("\n").includes(taps.copies[0].text));
   });
@@ -245,7 +263,9 @@ test("uses the native clipboard result without asking the terminal to copy again
 test("dispatches the namespaced command without next and keeps internal flags out of the resume command", async (t) => {
   const { run, taps } = harness(t, { configuredAlias: "unused-default" });
   const answer = await run("claudexx:to-codex", "--standard --no-copy --no-offer-return --claude-command custom --codex-alias team-codex --timings --quiet");
-  assert.match(answer.text, /Context: Standard\nCodex: team-codex \(specified\)\nClaude: custom \(specified\)\nReturn: Not offered\nClipboard: Skipped/);
+  assert.match(answer.text, /Context: Standard\nClipboard: Skipped/);
+  assert.match(answer.text, /Copy the full line above/);
+  assert.match(answer.text, /Codex: team-codex \(specified\)\nClaude: custom \(specified\)\nReturn: Not offered/);
   assert.ok(answer.text.split("\n").includes(`team-codex resume ${destination}`));
   assert.equal(answer.text.includes("--profile-dir"), false);
   assert.equal(answer.text.includes("unused-default"), false);
@@ -298,13 +318,12 @@ test("reports the transferred excerpts and labels an existing tab only condition
     message: { role: "user", content: "Unique follow-up: write the export once." } }) + "\n");
   const second = await run("to-codex", "");
   assert.match(second.text, /Transfer: Incremental\nNew excerpts: 1/);
-  assert.match(second.text, /Already open on the same local Codex server\?/);
-  assert.match(second.text, /No need to run the resume command again/);
-  assert.match(second.text, /Session closed\?/);
+  assert.match(second.text, /Already working in the linked Codex tab/);
+  assert.match(second.text, /If you closed it, paste the command/);
   const third = await run("to-codex", "");
   assert.match(third.text, /^Claudexx — No new excerpts sent/);
   assert.match(third.text, /Transfer: Existing link\nNew excerpts: 0/);
-  const clip = { text: `codex resume ${destination}`, surface: "terminal" };
+  const clip = { text: `codex resume ${destination}`, surface: process.platform === "darwin" ? "native" : "terminal" };
   assert.deepEqual(taps.copies, [clip, clip]);
   const profiles = join(home, "state", "profiles");
   const [profile] = readdirSync(profiles);
@@ -382,4 +401,37 @@ test("rejects mismatched UUIDs, default profiles and conflicting flags without c
   const conflict = harness(t);
   assert.match((await conflict.run("to-codex", "--light --max")).text, /um modo/);
   assert.equal(conflict.taps.copies.length, 0);
+});
+
+test("recovery accepts only a boolean flag and builds one literal resume command", async (t) => {
+  for (const noDaemon of [true, false, " --remote bad", null, 1]) {
+    const { run, taps } = harness(t, { nativeClipboard: true, noDaemon });
+    const { text } = await run("to-codex");
+    if (typeof noDaemon === "boolean") {
+      const expected = `codex${noDaemon ? " --no-daemon" : ""} resume ${destination}`;
+      assert.deepEqual(text.split("\n").filter(line => line.includes(destination)), [expected]);
+    } else {
+      assert.ok(!text.includes(destination) && !text.includes("--remote"));
+    }
+    assert.equal(taps.copies.length, 0);
+  }
+});
+
+test("recovery is per request, preserves aliases and never edits the binding's UUID", async (t) => {
+  const { run, taps } = harness(t);
+  const first = await run("to-codex", "--codex-alias team-codex");
+  const plain = `team-codex resume ${destination}`;
+  assert.ok(first.text.split("\n").includes(plain));
+  const recovery = await run("to-codex", "--no-daemon");
+  if (process.platform !== "darwin") {
+    assert.ok(!recovery.text.includes(destination));
+    assert.equal(taps.copies.length, 1);
+    return;
+  }
+  const embedded = `team-codex --no-daemon resume ${destination}`;
+  assert.ok(recovery.text.split("\n").includes(embedded));
+  assert.match(recovery.text, /Finish the Codex turn/);
+  assert.match((await run("to-codex", "--no-daemon --no-copy")).text, /Clipboard: Skipped/);
+  assert.ok((await run("to-codex")).text.split("\n").includes(plain));
+  assert.deepEqual(taps.copies.map(copy => copy.text), [plain, embedded, plain]);
 });

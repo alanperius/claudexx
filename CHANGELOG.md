@@ -1,10 +1,15 @@
 # Changelog
 
+## 1.0.1 (unreleased)
+
+- Restore the two-tab Apple Silicon guide. Run `/to-codex` and paste the result in the other tab.
+- Show the command first and verify macOS clipboard readback. Add [one-time recovery](docs/troubleshooting.md#codex-cannot-start-on-macos) for restricted terminals.
+
 ## 1.0.0
 
 - Transfer selected Claude Code context to Codex with `/to-codex`. Push a finished Codex turn with `$to-claude` or pull it from the linked Claude tab with `/to-claude`.
 - Reopen a linked session by UUID. Use `/to-claude --retry` to request another delivery of an unconfirmed return.
-- Follow the [platform guide](docs/platform-support.md) before upgrading both plugins. Apple Silicon requires a dedicated foreground server tab. Native Windows uses a local catalog on NTFS.
+- Follow the [platform guide](docs/platform-support.md) before upgrading both plugins. The 1.0.0 guide documented the foreground lab setup on Apple Silicon. Native Windows uses a local catalog on NTFS.
 - The [first release candidate](https://github.com/alanperius/claudexx/releases/tag/v1.0.0-rc.1) and 1.0.0 share the same bridge code. Only the version fields changed in the plugin package.
 
 ## 1.0.0-rc.1
@@ -13,7 +18,7 @@
 - Reuse scores for repeated previews during a single context selection. The cache holds up to 64 entries.
 - Filter recognized credential patterns from project summaries sent with a transfer. Existing local records stay intact.
 - Preserve the prepared return receipt if optional cleanup runs out of space. Explain how to check for a receipt after an interruption.
-- On Apple Silicon, [start the foreground server in a dedicated terminal](docs/install.md#foreground-app-server-on-apple-silicon) before transferring. Keep it open and use `codex --remote unix:// resume <UUID>`.
+- The Apple Silicon candidate was tested with a dedicated foreground server.
 - Update [Claude Code](docs/marketplace.md) and [Codex](docs/codex-plugin.md) together. Verify the installed version in both clients before resuming a linked session.
 
 ## 0.3.0-beta.6

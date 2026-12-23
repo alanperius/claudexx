@@ -1222,7 +1222,8 @@ class DevelopTest(unittest.TestCase):
         other_source.touch()
         state = self.root / "distribution-state"
         self.addCleanup(setattr, h, "ROOT", h.ROOT)
-        with patch.dict(c.os.environ, {"CODEXP_HOME": str(state), "CODEXP_WORKSPACE": str(self.root)}, clear=True):
+        with patch.dict(c.os.environ, {"HOME": str(self.root), "CODEXP_HOME": str(state),
+                                       "CODEXP_WORKSPACE": str(self.root)}, clear=True):
             c.configure(profile=self.profile, write=True)
             selected_first = h.ROOT
             self.assertEqual(h.find_source(self.sid), self.source)
@@ -1444,6 +1445,109 @@ class DevelopTest(unittest.TestCase):
             settings["profile"] = str(self.root / "other-profile")
             self.assertEqual(c.resolve_return_alias(None, {}), (None, "default"))
 
+    def test_mac_recovery_is_a_single_use_resume_option(self):
+        for platform, native, accepted in (("darwin", True, True), ("darwin", False, False),
+                                           ("linux", True, False), ("win32", True, False)):
+            with self.subTest(platform=platform, native=native), patch.object(c.sys, "platform", platform):
+                parse = lambda value: c.parse_hook_args(value, native=native, marketplace=True)
+                if accepted:
+                    self.assertIn("--no-daemon", parse("--no-daemon")[3])
+                    self.assertNotIn("--no-daemon", parse("")[3])
+                else:
+                    with self.assertRaises(h.TransferError):
+                        parse("--no-daemon")
+                for bad in ("--no-daemon --no-daemon", "--no-daemon --remote unix://"):
+                    with self.assertRaises(h.TransferError):
+                        parse(bad)
+
+    def test_embedded_request_never_attaches_or_bypasses_an_invalid_endpoint(self):
+        for result in (object(), h.TransferError("invalid endpoint")):
+            with (patch.object(c, "codex_home", return_value=self.root),
+                  patch.object(c.transport, "daemon_socket", side_effect=[None, result]),
+                  patch.object(c.transport, "UnixWebSocket") as websocket,
+                  patch.object(c.subprocess, "Popen") as process):
+                self.assertIsNone(c.native_endpoint(self.root, require_embedded=True))
+                with self.assertRaisesRegex(h.TransferError, "endpoint"):
+                    c.confirm_native_thread("codex", self.root, {}, self.tid, self.root, require_embedded=True)
+                websocket.assert_not_called()
+                process.assert_not_called()
+
+    def test_endpoint_after_incremental_save_suppresses_copy_and_preserves_delivery(self):
+        old = row(self.sid, "a", "user", "Previous decision")
+        new = row(self.sid, "b", "user", "Keep this new decision once", "a")
+        prior_db, prior = converted(self.sid, [old])
+        db, report = converted(self.sid, [old, new])
+        checkpoint = {"last_receipt": str(uuid.uuid4())}
+        self.state.update(native_reference=True, instructions_version=c.INSTRUCTIONS_VERSION,
+                          native_permissions=":workspace", revision=prior["sha256"], last_seq=1,
+                          archive_classification=prior["classification"], injected=[1],
+                          delivered={"1": h.markers(prior_db, [1])[1]}, return_checkpoint=checkpoint)
+        h.atomic_json(self.state_path, self.state)
+        (self.directory / "history.sqlite3").touch()
+        server = Native(self.tid)
+        launcher = self.root / "bin" / "codexp"
+        payload = {"session_id": self.sid, "transcript_path": str(self.source)}
+
+        expected = {str(seq): digest for seq, digest in h.markers(db, [1, 2]).items()}
+
+        def check_delivery():
+            saved = c.load_binding(self.state_path, self.sid, self.tid)
+            self.assertEqual(saved["revision"], report["sha256"])
+            self.assertEqual(saved["return_checkpoint"], checkpoint)
+            self.assertNotIn("pending_injection", saved)
+            self.assertEqual(saved["injected"], [1, 2])
+            self.assertEqual(saved["last_seq"], 2)
+            self.assertEqual(saved["delivered"], expected)
+
+        def run(options):
+            output = io.StringIO()
+            data = json.dumps(dict(payload, command_args=options))
+            with patch.object(c.sys, "stdin", io.StringIO(data)), contextlib.redirect_stdout(output):
+                status = c.mod_command(self.profile, launcher)
+            return status, json.loads(output.getvalue().splitlines()[-1])
+
+        with (patch.object(c.sys, "platform", "darwin"), patch.object(c, "configure"),
+              patch.object(c, "plugin_profile", return_value=self.profile),
+              patch.object(c, "codex_executable", return_value="codex"),
+              patch.object(c, "codex_home", return_value=self.root),
+              patch.object(c, "linked_codex_home", return_value=self.root),
+              patch.object(c.runtime, "lookup_launcher", return_value=launcher),
+              patch.object(c, "model_config", return_value={"model_context_window": 300_000}),
+              patch.object(h, "ingest", return_value=report),
+              patch.object(h, "read_archive", return_value=contextlib.nullcontext(db)),
+              patch.object(c, "worktrees", return_value=(self.root, [])),
+              patch.object(c, "AppServer", return_value=contextlib.nullcontext(server)),
+              patch.object(c.transport, "daemon_socket", side_effect=[None, object()]),
+              patch.object(c, "copy_launch_command", return_value=True) as clipboard):
+            status, failed = run("--no-daemon")
+            self.assertEqual(status, 1)
+            self.assertIn("endpoint", failed["error"])
+            clipboard.assert_not_called()
+            check_delivery()
+            status, resumed = run("")
+            self.assertEqual((status, resumed["thread_id"], resumed["transfer"]), (0, self.tid, "reuse"))
+            check_delivery()
+            clipboard.assert_called_once_with(f"codex resume {self.tid}", verify=True)
+            self.assertEqual(server.calls.count("thread/inject_items"), 1)
+            self.assertEqual(json.dumps(server.injected).count("Keep this new decision once"), 1)
+
+    def test_mac_copies_the_checked_alias_and_uuid_and_reports_readback(self):
+        for flag, result in (("", True), (" --no-daemon", True), ("", False), ("", OSError())):
+            payload = {"session_id": self.sid, "transcript_path": str(self.source), "command_args": flag}
+            details = {"alias": "test-codex", "thread_id": self.tid, "copy": True}
+            output = io.StringIO()
+            with (patch.object(c.sys, "stdin", io.StringIO(json.dumps(payload))),
+                  patch.object(c.sys, "platform", "darwin"), contextlib.redirect_stdout(output),
+                  patch.object(c, "plugin_profile", return_value=self.profile), patch.object(c, "configure"),
+                  patch.object(h, "profile_projects", return_value=self.source.parent),
+                  patch.object(h, "validate_source"), patch.object(c, "prepare_and_launch", return_value=details),
+                  patch.object(c, "copy_launch_command", side_effect=[result]) as clipboard):
+                self.assertEqual(c.mod_command(self.profile, self.root / "codexp.py"), 0)
+            outcome = json.loads(output.getvalue())
+            self.assertIs(outcome["no_daemon"], bool(flag))
+            self.assertIs(outcome["clipboard_copied"], result is True)
+            clipboard.assert_called_once_with(f"test-codex{flag} resume {self.tid}", verify=True)
+
     def test_windows_mod_reports_native_copy_result_for_only_the_verified_command(self):
         payload = {"session_id": self.sid, "transcript_path": str(self.source), "command_args": ""}
         for requested, result in ((True, True), (True, False), (False, False), (True, OSError("fixture clipboard busy"))):
@@ -1486,7 +1590,7 @@ class DevelopTest(unittest.TestCase):
                                    "command_args": "--no-offer-return"}, launcher)
         standalone = SimpleNamespace(**(vars(args) | {"native_resume": False, "summarize": True}))
 
-        def app_server(*_, use_daemon=False):
+        def app_server(*_, use_daemon=False, require_embedded=False):
             if not use_daemon:
                 raise h.TransferError("The shared daemon already has an active writer")
             return contextlib.nullcontext(native)
@@ -1502,11 +1606,18 @@ class DevelopTest(unittest.TestCase):
             launch.return_value.__enter__.return_value.wait.return_value = 0
             self.assertEqual(c.prepare_and_launch(standalone, Progress("max", stream=output)), 0)
             self.assertNotIn("restore_permissions", json.loads(self.state_path.read_bytes()))
+            args.no_daemon = True
+            with patch.object(c.transport, "daemon_socket", side_effect=[object(), None, object()]):
+                for _ in range(2):
+                    with self.assertRaisesRegex(h.TransferError, "local Codex endpoint"):
+                        c.prepare_and_launch(args, Progress("max", stream=io.StringIO()))
+                    self.assertEqual(json.loads(self.state_path.read_bytes())["thread_id"], self.tid)
+            args.no_daemon = False
             result = c.prepare_and_launch(args, Progress("max", stream=io.StringIO()))
         self.assertIn("Initial summary skipped", output.getvalue())
         self.assertEqual(result["thread_id"], self.tid)
         self.assertEqual(launch.call_args.args[0][:3], ["codex", "resume", self.tid])
-        self.assertEqual(native.calls, ["thread/read"])
+        self.assertEqual(native.calls, ["thread/read", "thread/read"])
         stored = json.loads(self.state_path.read_bytes())
         self.assertEqual(stored["cwd"], str(self.root))
         self.assertEqual(stored["codex_cwd"], str(codex_directory))

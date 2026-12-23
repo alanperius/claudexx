@@ -28,14 +28,12 @@ The public marketplaces work over HTTPS without a GitHub account or SSH key. Sig
 
 ## Quick start
 
-**On an Apple Silicon Mac, use three terminal tabs.** Start `codex app-server --listen unix://` in the first tab before transferring anything. Leave it open. Use the same account and Codex home in all three tabs. If a server is already running, read the [Mac setup guide](docs/install.md#foreground-app-server-on-apple-silicon) before proceeding.
-
-On other platforms, use the usual Claude and Codex tabs. A [foreground setup on Windows](docs/troubleshooting.md#windows-native-codex-cannot-attach-to-its-local-daemon) also requires a dedicated server tab.
+**Use two tabs on Apple Silicon.** Open Claude Code with your separate profile in the first tab. Leave the second tab at the shell prompt. The command from Claude starts Codex for you. Use the same account and Codex home in both tabs. [Mac setup and recovery](docs/install.md#two-tabs-on-apple-silicon) · [Windows alternative](docs/troubleshooting.md#windows-native-codex-cannot-attach-to-its-local-daemon)
 
 In a fresh Claude tab, use the same profile alias or set the same `CLAUDE_CONFIG_DIR` before starting `claude`. Try a sample message like “Let’s call this project Maple and use SQLite.” Wait for Claude to finish.
 
 1. In that Claude conversation, run `/to-codex`. To save a resume command, use `/to-codex --claude-alias claude` if `claude` opens that same profile. Otherwise substitute your profile alias.
-2. Open Codex in another tab. On Apple Silicon or Windows with a foreground server, run `codex --remote unix:// resume <CODEX_UUID>`, replacing the placeholder with the UUID from step 1. For a managed connection, use the printed `codex resume <CODEX_UUID>` command. Choose **Use session directory** if prompted. Before using Push, run `/hooks` and review the Claudexx hook through the native trust screen.
+2. Check for `Clipboard: Copied`. If you see another status, copy the command from Claude first. Paste it at the shell prompt in the second tab and press Enter. The default is `codex resume <CODEX_UUID>` with your ID already filled in. Choose **Use session directory** if prompted. Before using Push, run `/hooks` and review the Claudexx hook through the native trust screen.
 3. In Codex, ask “What project name and database did we agree on in Claude?” Check the answer against the original conversation before continuing. If a detail is missing, [check the linked session and excerpts](docs/troubleshooting.md#codex-misses-a-detail-from-claude). Wait for the turn to finish before sending an update back.
 
 | Scenario | Codex | Claude |

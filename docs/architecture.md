@@ -83,3 +83,29 @@ Both catalogs point at a single plugin directory. The explicit distribution
 inventory also drives the installable ZIP, the standalone zipapp and the private
 lookup helper. The Git repository additionally contains tests, benchmarks and
 documentation for contributors. Private user state is outside all of these paths.
+
+## Native resume on macOS
+
+Preparation uses a short-lived [stdio App Server](https://developers.openai.com/codex/app-server/)
+when the selected Codex home has no control endpoint. When an endpoint exists,
+Claudexx verifies the socket, peer and reported home before use. After checking
+the persisted thread, the Mod builds a single line from a validated alias and
+canonical UUID. On macOS, a successful copy requires exact bounded readback.
+`--no-copy` skips both operations.
+
+Pasting the line starts the [native CLI](https://developers.openai.com/codex/cli/reference/).
+[Codex's default policy](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/features/src/lib.rs#L1297-L1301)
+enables daemon startup. The [TUI](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/tui/src/startup_orchestration.rs#L731-L822)
+decides whether to use that path. Settings and flags in a shell alias can
+affect the decision. Claudexx never starts a detached service or restarts
+an existing one.
+
+The 1.0.0 lab added an outer sandbox around the entire test. A managed
+startup check [failed during process identification](https://github.com/openai/codex/issues/69827).
+The [native process check](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server-daemon/src/backend/pid.rs#L821-L846)
+uses `ps`. A separate Apple Silicon control reproduced a denied launch of
+`/bin/ps` under the outer sandbox. The release guide then required the
+lab's foreground setup for everyone. The original short command remained
+in the plugin throughout. The [explicit recovery option](troubleshooting.md#codex-cannot-start-on-macos)
+selects an embedded session for a restricted terminal. It leaves the
+configured sandbox, approvals, authentication and saved command unchanged.

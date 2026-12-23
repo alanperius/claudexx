@@ -1,5 +1,41 @@
 # Development validation
 
+## Version 1.0.1 two-tab checks
+
+The [Apple Silicon run](https://github.com/alanperius/claudexx/actions/runs/51327086082)
+on macOS 26.7.3 and the [Intel run](https://github.com/alanperius/claudexx/actions/runs/51325126841)
+on macOS 15.8.3 used Claude Code 2.1.347 and Codex CLI 0.178.0 in disposable
+GitHub-hosted VMs. Both clients installed from a fresh local catalog at
+`a2634794`. Both caches matched all 32 members of ZIP SHA-256
+`123fcf3a6e3e158391e9edc823672d3149b1f885b2fa5ebe80d1bd7b6976a851`.
+
+- With no running endpoint in the test home, the Claude tab ran
+  `/to-codex`. The second terminal used the exact copied arguments
+  `codex resume <UUID>`. The CLI started its own daemon. The test checked
+  the new process identity, socket peer and original workspace permissions.
+- Five Push and five Pull cycles transferred new evidence on the same
+  link. Ten additional sessions held concurrent native subscriptions.
+  Each retained its own marker and excluded the other nine.
+- Both terminals closed. After interrupting the verified test daemon,
+  reopening with the same line started a different process. The next
+  request contained the original evidence and the last update. A new
+  Pull returned the resumed turn and earlier history.
+- A separate clean installation exercised the explicit `--no-daemon`
+  recovery command under the additional lab sandbox. It reopened the
+  session after an incremental update without a shared endpoint.
+- Across both scenarios, each Mac verified eleven incremental clipboard
+  replacements using unique sentinels. The tests checked seven client
+  process groups for exit, the managed PID and endpoint for removal,
+  and the temporary directory for open handles before cleanup.
+
+Automated pseudoterminals exercised the official clients with synthetic
+conversation data and local loopback providers. Private AppKit pasteboards
+stood in for the general clipboard. The checks cover delivery to the
+client and request contents. They do not measure hosted model behavior.
+The ordinary Codex terminal used its native sandbox inside the disposable
+VM. In the earlier foreground qualification, an extra sandbox surrounded
+the managed startup probe, which failed during process identification.
+
 ## Version 1.0.0-rc.1
 
 The [published candidate](https://github.com/alanperius/claudexx/releases/tag/v1.0.0-rc.1)
@@ -38,7 +74,7 @@ and check their files before drawing conclusions from the version string.
 
 The [Apple Silicon run](https://github.com/alanperius/claudexx/actions/runs/51068957037)
 on macOS 15.8.3 used Codex 0.178.0 and Claude Code 2.1.347. With a
-[foreground server](install.md#foreground-app-server-on-apple-silicon)
+foreground server in the test harness
 and loopback providers, the CLIs completed ten Push/Pull round trips.
 The first Codex request contained updated guidance, the selected Claude
 excerpt and the new user message in that order. The ten receipts were distinct.

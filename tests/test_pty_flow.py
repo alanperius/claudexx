@@ -251,6 +251,8 @@ def fixture(abort):
         binary.chmod(0o700)
         (root/"bin"/"team-codex").symlink_to(binary)
         output,first,resized=collect(root,abort=abort)
+        phase = "cancellation" if abort else "transfer"
+        print(f"PTY {phase} first progress (seconds) = {first!r}", file=sys.stderr, flush=True)
         assert first is not None and first < 1.0, first
         if abort:
             assert b"Interrupted during Processing history" in output
