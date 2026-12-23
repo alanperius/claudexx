@@ -1,0 +1,43 @@
+name: Stable package / Windows x64 candidate upgrade and rollback
+
+on:
+  push:
+    branches: [ci/stable-win-versions]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stable-candidate-version-switch-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native:
+    if: github.repository == 'alanperius/claudexx' && github.event_name == 'push'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            architecture: x64
+            python: '3.12'
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        env:
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: core.autocrlf
+          GIT_CONFIG_VALUE_0: 'false'
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: ${{ matrix.python }}
+          architecture: ${{ matrix.architecture }}
+      - name: Exercise the candidate and published beta.6 across the same Windows session
+        shell: pwsh
+        env:
+          CLAUDEXX_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: ./tests/phase4_windows_native.ps1 -Architecture ${{ matrix.architecture }}
