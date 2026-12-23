@@ -89,8 +89,9 @@ jobs:
           mkdir "$lab/native" "$lab/home" "$lab/claude" "$lab/wheels" "$lab/product"
           product=a2634794f3e361bfc0973a432f179893b825a814
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git show -s --format=%P HEAD)" = bf3986556e2b2f50e89c98b78e5d651a688cedec
-          test "$(git show -s --format=%P HEAD^)" = "$product"
+          test "$(git show -s --format=%P HEAD)" = f2867073b955eb4d49cf883e39cedd4cd89f95e7
+          test "$(git show -s --format=%P HEAD~1)" = bf3986556e2b2f50e89c98b78e5d651a688cedec
+          test "$(git show -s --format=%P HEAD~2)" = "$product"
           test "$(git show -s --format=%P "$product")" = f73d490271fa5deb14b08b9bb70353b8031b1364
           test "$(git rev-parse "$product^{tree}")" = ff95fcbcc5bb35365590b283944d9b185a2260b8
           git archive "$product" | tar -xf - -C "$lab/product"
@@ -172,7 +173,7 @@ jobs:
           fixture tools/build_plugin.py "$lab/package.zip"
           printf '%s  %s\n' 123fcf3a6e3e158391e9edc823672d3149b1f885b2fa5ebe80d1bd7b6976a851 "$lab/package.zip" | shasum -a 256 -c
           observers="$GITHUB_WORKSPACE/.github/diagnostics/two-tabs"
-          test "$(shasum -a 256 "$observers/tabs.py" | cut -d' ' -f1)" = 63240f6fe6f6071d5a35015264487aa8a8376b0212973ae5b1e82aeabffb0794
+          test "$(shasum -a 256 "$observers/tabs.py" | cut -d' ' -f1)" = 032982c47a880da671c41863873af33ac0b5d0a5e5130907eb6141dc972859ef
           test "$(shasum -a 256 "$observers/board.m" | cut -d' ' -f1)" = e48f8622799bac618e61eccc70831e5319a3a67de57400251cd38f661f41e94e
           /usr/bin/clang -fobjc-arc -framework AppKit "$observers/board.m" -o "$lab/board"
           rc=0
@@ -193,21 +194,22 @@ jobs:
                       "embedded-first embedded-increment embedded-reopened recovery-complete").split()
           data = Path(sys.argv[1]).read_bytes()
           assert len(data) < 8192
-          observed, caches, pushes = [], 0, []
+          observed, caches, pushes, failures = [], 0, [], []
           for line in data.splitlines():
               if line == b"Both native CLI caches match the pinned 32-member candidate package.":
                   caches += 1
-              elif line == b"cleanup-incomplete" or re.fullmatch(rb"failure-line (?:tabs|native_agent_pair|native_codex_plugin)\.py [0-9]{1,4}", line):
+              elif re.fullmatch(rb"cleanup-(?:incomplete|daemon|board|descriptor|reap-timeout|reap-error)", line) or re.fullmatch(rb"failure-line (?:tabs|native_agent_pair|native_codex_plugin)\.py [0-9]{1,4}", line):
+                  failures.append(line)
                   print(line.decode())
                   continue
-              elif re.fullmatch(rb"push (?:dialog|echo-only|no-echo|composer|enter|raw-ok|rendered-ok|receipt|pending|unchanged|extra-request|message|completed|blocked|refused|empty|link|timed|private|alias|execution|edit|approval|ready)", line):
+              elif re.fullmatch(rb"push (?:draft|cursor|dialog|echo-only|no-echo|composer|enter|raw-ok|rendered-ok|receipt|pending|unchanged|extra-request|message|completed|blocked|refused|empty|link|timed|private|alias|execution|edit|approval|ready)", line):
                   pushes.append(line.split()[1])
               elif line.startswith(b"stage ") and line[6:].decode() in expected:
                   observed.append(line[6:].decode())
               else:
                   raise SystemExit("Unexpected output")
               print(line.decode(),flush=True)
-          assert sys.argv[2] == "0" and observed == expected and caches == 2
+          assert sys.argv[2] == "0" and observed == expected and caches == 2 and not failures
           assert len(pushes) == 15
           for i in range(0, 15, 3):
               assert pushes[i:i+2] == [b"composer", b"enter"] and pushes[i+2] in {b"raw-ok", b"rendered-ok"}

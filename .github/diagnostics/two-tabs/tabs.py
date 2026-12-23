@@ -293,14 +293,14 @@ class FailClosed:
                     if os.waitpid(self.pid, os.WNOHANG)[0] == self.pid:
                         return False
                     time.sleep(.05)
-            print("cleanup-incomplete", flush=True)
+            print("cleanup-reap-timeout", flush=True)
         except Exception:
-            print("cleanup-incomplete", flush=True)
+            print("cleanup-reap-error", flush=True)
         finally:
             try:
                 os.close(self.fd)
             except Exception:
-                print("cleanup-incomplete", flush=True)
+                print("cleanup-descriptor", flush=True)
         return False
 
 
@@ -331,30 +331,38 @@ class CopiedTerminal(FailClosed, pair.Terminal):
         super().drain()
         self.decoder.feed(bytes(self.output[start:]))
 
-    def push(self, binding, previous, providers, counts):
+    def push(self, binding, baseline, previous, providers, counts):
         token = "$claudexx:to-claude"
         prompt = b"Claude already open?"
         start = len(self.output)
-        submitted = None
-        self.send(b"\x1b[200~" + token.encode() + b"\x1b[201~")
+        editor = "› " + token + " "
+        self.send(b"\x1b[200~" + token.encode() + b" \x1b[201~")
         until = time.monotonic() + 8
         ready = 0
         while time.monotonic() < until:
             self.drain()
             screen = self.display.display
-            line = screen[self.display.cursor.y].strip(" ")
+            y, x = self.display.cursor.y, self.display.cursor.x
+            line = screen[y]
+            aligned = (line[:x].lstrip(" ") == editor and not line[x:].strip(" ")
+                       and token.encode() in self.output[start:])
             dialog = any(word in " ".join(screen).lower() for word in
                          ("enter to select", "esc to cancel", "permission required", "confirm selection"))
             if dialog:
                 print("push dialog")
                 raise AssertionError
-            ready = ready + 1 if line == "› " + token else 0
+            ready = ready + 1 if aligned else 0
             if ready == 2:
                 break
         if ready != 2:
             print("push echo-only" if token.encode() in self.output[start:] else "push no-echo")
+            if line.strip(" ") == editor.strip():
+                print("push cursor")
+            if any(row.strip(" ") == editor.strip() for row in screen):
+                print("push draft")
             raise AssertionError
         assert tuple(map(len, providers)) == counts
+        assert json.loads(binding.read_bytes()) == baseline
         print("push composer")
         submitted = len(self.output)
         self.send(b"\r")
@@ -494,7 +502,7 @@ def exercise_rounds(claude, codex_tui, anthropic, openai, binding, board, sid, t
         before_transfer = json.loads(binding.read_bytes())
         previous_receipt = (before_transfer.get("return_pending") or {}).get("receipt")
         if number % 2:
-            codex_tui.push(binding, previous_receipt, (openai.received, anthropic.captured), counts)
+            codex_tui.push(binding, before_transfer, previous_receipt, (openai.received, anthropic.captured), counts)
             assert board() == f"codex resume {thread}".encode()
         else:
             claude.submit("/to-claude")
@@ -686,9 +694,15 @@ def flow(root, anthropic, openai, embedded):
                 manager.shutdown()
             except Exception as error:
                 cleanup = error
+                import traceback
+                print("cleanup-daemon", flush=True)
+                for frame in traceback.extract_tb(error.__traceback__):
+                    if Path(frame.filename).name == "tabs.py":
+                        print("failure-line tabs.py", frame.lineno, flush=True)
         try:
             call([*SB, LAB / "board", "release"], env, cwd)
         except Exception as error:
+            print("cleanup-board", flush=True)
             cleanup = cleanup or error
         if cleanup is not None:
             print("cleanup-incomplete", flush=True)
