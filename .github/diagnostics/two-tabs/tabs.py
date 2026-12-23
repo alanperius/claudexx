@@ -274,7 +274,41 @@ class Managed:
             self.absent()
 
 
-class CopiedTerminal(pair.Terminal):
+class FailClosed:
+    def __exit__(self, kind, value, tb):
+        if kind is None:
+            return super().__exit__(kind, value, tb)
+        # A prompt may be open. Do not send any keys in this case.
+        # Only the direct, unreaped child of our own pty.fork is eligible.
+        who = "codex" if isinstance(self, CopiedTerminal) else "claude"
+        try:
+            os.close(self.fd)
+        except Exception:
+            print("cleanup-descriptor-" + who, flush=True)
+        try:
+            for sig in (signal.SIGTERM, signal.SIGKILL):
+                if os.waitpid(self.pid, os.WNOHANG)[0] == self.pid:
+                    return False
+                try:
+                    os.kill(self.pid, sig)
+                except ProcessLookupError:
+                    pass
+                end = time.monotonic() + 4
+                while time.monotonic() < end:
+                    if os.waitpid(self.pid, os.WNOHANG)[0] == self.pid:
+                        return False
+                    time.sleep(.05)
+            print("cleanup-reap-timeout-" + who, flush=True)
+        except Exception:
+            print("cleanup-reap-error-" + who, flush=True)
+        return False
+
+
+class SafeClaude(FailClosed, pair.ClaudeTerminal):
+    pass
+
+
+class CopiedTerminal(FailClosed, pair.Terminal):
     def __init__(self, command, cwd, env, embedded):
         # The command goes to the CLI unchanged. No launcher, additional
         # flags, pre-start, configured remote or shell evaluation.
@@ -289,6 +323,81 @@ class CopiedTerminal(pair.Terminal):
                 os.execve(SB[0], [*SB, str(CODEX), *args[1:]], env)
             os.execve(CODEX, args, env)
         self.output = bytearray()
+        self.display = pair.pyte.Screen(142, 42)
+        self.decoder = pair.pyte.ByteStream(self.display)
+
+    def drain(self):
+        start = len(self.output)
+        super().drain()
+        self.decoder.feed(bytes(self.output[start:]))
+
+    def push(self, binding, baseline, previous, providers, counts):
+        token = "$claudexx:to-claude"
+        prompt = b"Claude already open?"
+        start = len(self.output)
+        editor = "› " + token + " "
+        self.send(b"\x1b[200~" + token.encode() + b" \x1b[201~")
+        until = time.monotonic() + 8
+        ready = 0
+        while time.monotonic() < until:
+            self.drain()
+            screen = self.display.display
+            y, x = self.display.cursor.y, self.display.cursor.x
+            line = screen[y]
+            aligned = (line[:x].lstrip(" ") == editor and not line[x:].strip(" ")
+                       and token.encode() in self.output[start:])
+            dialog = any(word in " ".join(screen).lower() for word in
+                         ("enter to select", "esc to cancel", "permission required", "confirm selection"))
+            if dialog:
+                print("push dialog")
+                raise AssertionError
+            ready = ready + 1 if aligned else 0
+            if ready == 2:
+                break
+        if ready != 2:
+            print("push echo-only" if token.encode() in self.output[start:] else "push no-echo")
+            if line.strip(" ") == editor.strip():
+                print("push cursor")
+            if any(row.strip(" ") == editor.strip() for row in screen):
+                print("push draft")
+            raise AssertionError
+        assert tuple(map(len, providers)) == counts
+        assert json.loads(binding.read_bytes()) == baseline
+        print("push composer")
+        submitted = len(self.output)
+        self.send(b"\r")
+        print("push enter")
+        until = time.monotonic() + 20
+        while time.monotonic() < until:
+            self.drain()
+            screen = "\n".join(self.display.display)
+            raw = self.output[submitted:]
+            data = json.loads(binding.read_bytes())
+            receipt = (data.get("return_pending") or {}).get("receipt")
+            fresh = bool(receipt and receipt != previous and receipt == data.get("next_prompt_receipt")
+                         and receipt == data.get("resume_receipt"))
+            quiet = tuple(map(len, providers)) == counts
+            seen = prompt in raw or prompt.decode() in screen
+            if not quiet:
+                break
+            if fresh and seen and raw:
+                assert b"Codexp return receipt" not in raw and "Codexp return receipt" not in screen
+                print("push raw-ok" if prompt in raw else "push rendered-ok")
+                return
+        print("push receipt" if fresh else "push pending")
+        print("push unchanged" if quiet else "push extra-request")
+        if seen:
+            print("push message")
+        for code, text in (("completed", "state=done:app=codex"), ("blocked", "Hook stopped"),
+                           ("refused", "Claudexx —"), ("empty", "No new Codex evidence"),
+                           ("link", "No unique Claude link"), ("timed", "Preparation timed out"),
+                           ("private", "private return state"), ("alias", "No resume alias"),
+                           ("execution", "hook failed"), ("edit", "› " + token),
+                           ("approval", "approval"), ("ready", "Ready for your next message")):
+            if text.encode() in raw or text in screen:
+                print("push", code)
+        raise AssertionError
+
 
     def ready(self, first):
         if first:
@@ -299,14 +408,38 @@ class CopiedTerminal(pair.Terminal):
 
 
 def send_turn(tui, provider, expected):
-    prompt = "Synthetic continuity check " + uuid4().hex
+    prompt = "Continuity-" + uuid4().hex
     start, offset = len(provider.received), len(tui.output)
     tui.send(b"\x1b[200~" + prompt.encode() + b"\x1b[201~")
-    tui.wait(prompt.encode(), after=offset)
+    end = time.monotonic() + 18
+    stable = 0
+    while time.monotonic() < end:
+        tui.drain()
+        rows = tui.display.display
+        y, x = tui.display.cursor.y, tui.display.cursor.x
+        row = rows[y]
+        fresh = prompt.encode() in tui.output[offset:]
+        aligned = row[:x].lstrip(" ") == "› " + prompt and not row[x:].strip(" ")
+        if any(word in " ".join(rows).lower() for word in
+               ("enter to select", "esc to cancel", "permission required", "confirm selection",
+                "1 hook is new or changed", "use session directory")):
+            print("continuity dialog", flush=True)
+            raise AssertionError
+        stable = stable + 1 if fresh and aligned else 0
+        if stable == 2:
+            break
+    if stable != 2:
+        print("continuity cursor" if fresh else "continuity no-echo", flush=True)
+        raise AssertionError
+    assert len(provider.received) == start
+    print("continuity editor", flush=True)
+    offset = len(tui.output)
     tui.send(b"\r")
     tui.wait(b"state=done:app=codex", after=offset)
     body, = [json.dumps(b) for b in provider.received[start:] if prompt in json.dumps(b)]
+    assert body.count(prompt) == 1
     assert all(body.count(marker) == 1 for marker in expected)
+    print("continuity posted", flush=True)
     return prompt
 
 
@@ -393,13 +526,7 @@ def exercise_rounds(claude, codex_tui, anthropic, openai, binding, board, sid, t
         before_transfer = json.loads(binding.read_bytes())
         previous_receipt = (before_transfer.get("return_pending") or {}).get("receipt")
         if number % 2:
-            offset = len(codex_tui.output)
-            codex_tui.prompt("$to-claude")
-            codex_tui.wait(b"$claudexx:to-claude", after=offset)
-            codex_tui.send(b"\r")
-            codex_tui.wait(b"Claude already open?", after=offset)
-            result = codex_tui.output[offset:]
-            assert b"Codexp return receipt" not in result
+            codex_tui.push(binding, before_transfer, previous_receipt, (openai.received, anthropic.captured), counts)
             assert board() == f"codex resume {thread}".encode()
         else:
             claude.submit("/to-claude")
@@ -496,7 +623,7 @@ def flow(root, anthropic, openai, embedded):
         assert copied == command
         return CopiedTerminal(copied, cwd, env, embedded)
     def new_claude():
-        return pair.ClaudeTerminal(str(root / "claude"), source, cwd, env)
+        return SafeClaude(str(root / "claude"), source, cwd, env)
     action = "/to-codex" + (" --no-daemon" if embedded else "")
     prefix = "codex" + (" --no-daemon" if embedded else "") + " resume "
     try:
@@ -591,9 +718,15 @@ def flow(root, anthropic, openai, embedded):
                 manager.shutdown()
             except Exception as error:
                 cleanup = error
+                import traceback
+                print("cleanup-daemon", flush=True)
+                for frame in traceback.extract_tb(error.__traceback__):
+                    if Path(frame.filename).name == "tabs.py":
+                        print("failure-line tabs.py", frame.lineno, flush=True)
         try:
             call([*SB, LAB / "board", "release"], env, cwd)
         except Exception as error:
+            print("cleanup-board", flush=True)
             cleanup = cleanup or error
         if cleanup is not None:
             print("cleanup-incomplete", flush=True)
