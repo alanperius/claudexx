@@ -21,6 +21,9 @@ same manual resume flow when no clipboard is available.
 
 ### Two tabs on Apple Silicon
 
+If this is your first transfer, [install both plugins on macOS](#macos-linux-and-wsl2-installation)
+and check their versions first. Then return here.
+
 Open Claude Code with the separate profile you used for installation.
 Your usual profile alias works if it selects that same `CLAUDE_CONFIG_DIR`.
 Use the same Codex account and home in both tabs. If your Codex alias sets

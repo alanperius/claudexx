@@ -38,10 +38,12 @@ exercise agent sessions separately.
 | WSL2 Ubuntu 24.04 x64 | Tested with both official Linux CLIs and simulated providers | Ten bidirectional cycles using ordinary resume on managed Codex, plus beta.4 rollback and managed daemon shutdown, passed on guest ext4. Two more cycles passed with a Windows-mounted project and private state on guest ext4. The bridge rejects Windows-backed private storage in WSL. Mixed Windows/WSL profiles remain unverified. |
 
 Pull requests run the Intel macOS and Ubuntu 24.04 x64 synthetic suites,
-relative-link and package checks, and a redacted secret scan. Pushes to
-`main` and manual workflow runs also cover Apple Silicon and the rest of
-the matrix. The workflow accepts an optional
-synthetic benchmark on manual runs. Visit the
+relative-link and package checks, and a redacted secret scan. A separate
+[Apple Silicon workflow](../.github/workflows/two-tabs-macos.yml) checks a
+clean two-tab transfer, clipboard contents, Push, Pull and recovery on pull
+requests and pushes to `main`. See the [release criteria](development-validation.md#two-tab-release-check).
+Pushes to `main` and manual Tests runs cover the full POSIX and Windows
+matrix. Tests also accepts an optional synthetic benchmark on manual runs. Visit the
 [Actions tab](https://github.com/alanperius/claudexx/actions/workflows/tests.yml)
 for executed jobs and their results. CI uses standard GitHub-hosted runners
 and fixture data. The macOS pasteboard tests are reported as skipped on Linux
