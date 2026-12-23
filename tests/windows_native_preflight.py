@@ -1,0 +1,246 @@
+"""Opt-in official Windows agent setup and App Server preflight, without inference."""
+
+import argparse
+from contextlib import contextmanager, ExitStack
+import hashlib
+import json
+import os
+import re
+from pathlib import Path
+import shutil
+import socket
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+import traceback
+from uuid import uuid4
+from unittest.mock import patch
+
+from codexp_cli import codexp, package_files, transport
+from windows_conpty import PseudoTerminal
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class NativeCommandError(RuntimeError):
+    pass
+
+
+def run(command, cwd, env, timeout=30, *, version_output=False):
+    with tempfile.TemporaryFile() as output:
+        result = subprocess.run(command, cwd=cwd, env=env, stdout=output, stderr=subprocess.STDOUT, timeout=timeout)
+        size = output.seek(0, os.SEEK_END)
+        if version_output and size > 2048:
+            raise NativeCommandError(f"{Path(command[0]).name} produced oversized version output")
+        output.seek(max(0, size - 2048))
+        last_output = output.read(2048).decode("utf-8", errors="replace")
+    if result.returncode:
+        markers = {"access is denied": "access denied", "not a git repository": "invalid local catalog",
+                   "failed to initialize": "initialization failure", "already running": "already running",
+                   "could not find": "missing fixture file", "unrecognized subcommand": "unexpected command syntax",
+                   "could not read username": "Git credentials requested", "could not resolve host": "DNS failure",
+                   "remote branch": "branch resolution", "ssl certificate": "Git TLS failure",
+                   "not a git command": "Git helper unavailable",
+                   "not recognized": "command unavailable", "transport 'https' not allowed": "HTTPS transport refused",
+                   "unable to create": "Git checkout could not create files", "filename too long": "Windows path limit",
+                   "failed to connect": "Git connection failure", "rpc failed": "Git RPC failure",
+                   "failed to clone": "Git clone failure"}
+        explanation = next((label for phrase, label in markers.items() if phrase in last_output.lower()), "unknown")
+        raise NativeCommandError(f"{Path(command[0]).name} exit {result.returncode} ({explanation})")
+    return last_output
+
+
+def console_probe(root, env):
+    marker = "fixture-" + uuid4().hex[:12]
+    script = "import sys; print('PTY READY', flush=True); print('PTY ECHO:' + sys.stdin.readline().strip(), flush=True)"
+    with PseudoTerminal([sys.executable, "-I", "-u", "-c", script], root, env) as terminal:
+        def wait(expected):
+            deadline = time.monotonic() + 8
+            output = bytearray()
+            while time.monotonic() < deadline:
+                output.extend(terminal.read())
+                if expected in output:
+                    return
+                if len(output) > 65536:
+                    break
+            raise AssertionError("The disposable ConPTY did not reach the requested state.")
+
+        wait(b"PTY READY")
+        terminal.send(marker.encode() + b"\r")
+        wait(b"PTY ECHO:" + marker.encode())
+
+
+def preflight(codex_binary, claude_binary, work, progress, *, rounds=0, diagnose_hook=False):
+    profile = work / "claude synthetic"
+    workspace = work / "workspace résumé"
+    python = work / "python"
+    profile.mkdir()
+    workspace.mkdir()
+    (profile / "settings.json").write_text(json.dumps({"syncClaudeAiPlugins": False, "syncClaudeAiSkills": False}),
+                                            encoding="utf-8")
+    codex_root = Path(os.environ["CODEX_HOME"])
+    updater = codex_root / "app-server-daemon"
+    updater.mkdir()
+    (updater / "settings.json").write_text(json.dumps({"updater": {"autoUpdateEnabled": False}}), encoding="utf-8")
+    with ExitStack() as stack:
+        if rounds:
+            from native_fixture_providers import loopback_pair
+            from windows_native_roundtrip import check_fixture_hook_launcher
+
+            anthropic, openai = stack.enter_context(loopback_pair())
+            anthropic_port, openai_port = anthropic.server_port, openai.server_port
+        else:
+            guard = stack.enter_context(socket.socket())
+            guard.bind(("127.0.0.1", 0))
+            anthropic_port = openai_port = guard.getsockname()[1]
+        (codex_root / "config.toml").write_text(f'''model = "fixture"
+model_provider = "fixture"
+model_context_window = 32768
+cli_auth_credentials_store = "file"
+default_permissions = ":workspace"
+approval_policy = "on-request"
+[analytics]
+enabled = false
+[feedback]
+enabled = false
+[model_providers.fixture]
+name = "Fixture"
+base_url = "http://127.0.0.1:{openai_port}/v1"
+wire_api = "responses"
+requires_openai_auth = false
+supports_websockets = false
+[projects.{json.dumps(str(workspace), ensure_ascii=False)}]
+trust_level = "trusted"
+''', encoding="utf-8")
+        env = {**os.environ, "CLAUDE_CONFIG_DIR": str(profile), "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+               "DISABLE_AUTOUPDATER": "1", "CODEXP_HOME": str(work / "bridge"), "CODEXP_WORKSPACE": str(workspace),
+               "GIT_ALLOW_PROTOCOL": "file", "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{anthropic_port}",
+               "PATHEXT": ".COM;.EXE;.BAT;.CMD"}
+        if rounds:
+            env.update(ANTHROPIC_API_KEY="fixture-not-a-credential", CLAUDE_CODE_DISABLE_THINKING="1",
+                       TERM="xterm-256color")
+        progress("Preparing the disposable Python interpreter")
+        run([sys.executable, "-I", "-m", "venv", "--without-pip", str(python)], workspace, env)
+        scripts = python / "Scripts"
+        shutil.copyfile(scripts / "python.exe", scripts / "python3.exe")
+        env["PATH"] = os.pathsep.join(map(str, (scripts, codex_binary.parent, claude_binary.parent, env["PATH"])))
+        progress("Checking ConPTY")
+        console_probe(workspace, env)
+        progress("Verifying the official CLI versions")
+        codex_version, claude_version = "0.178.0", "2.1.347"
+        codex_reported = run([codex_binary, "--version"], workspace, env, version_output=True).strip()
+        claude_reported = run([claude_binary, "--version"], workspace, env, version_output=True).strip()
+        assert codex_reported in (codex_version, f"codex-cli {codex_version}"), "Unexpected Codex CLI version."
+        assert claude_reported in (claude_version, f"{claude_version} (Claude Code)"), "Unexpected Claude CLI version."
+        assert rounds == 2 and not diagnose_hook
+        from windows_version_transition import trial
+        return trial(ROOT, work, workspace, env, claude_binary, codex_binary,
+                     anthropic, openai, foreground_app_server, progress)
+
+
+def stop_foreground(process):
+    if process.poll() is not None:
+        return
+    process.terminate()
+    try:
+        process.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait(timeout=5)
+
+
+@contextmanager
+def foreground_app_server(binary, workspace, env, home):
+    # The hosted account runs in a Job Object without breakaway. A foreground
+    # server tests native transport without attempting to detach a managed daemon.
+    process = subprocess.Popen([binary, "app-server", "--listen", "unix://"], cwd=workspace, env=env,
+                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        resolve = transport.daemon_socket
+        deadline = time.monotonic() + 18
+        endpoint = resolve(home)
+        while endpoint is None:
+            if process.poll() is not None:
+                raise NativeCommandError(f"Foreground App Server exited with code {process.returncode}")
+            if time.monotonic() > deadline:
+                raise TimeoutError("Native Windows Codex did not open a protected control socket.")
+            time.sleep(0.1)
+            endpoint = resolve(home)
+
+        def require_endpoint(target):
+            if target != home or resolve(target) != endpoint:
+                raise PermissionError("The foreground Windows App Server is no longer available.")
+            return endpoint
+
+        with (patch.object(transport, "daemon_socket", side_effect=require_endpoint),
+              codexp.AppServer(binary, workspace, env, use_daemon=True) as server):
+            assert server.web_socket, "App Server did not use the protected Windows transport."
+            assert transport.windows_peer.socket_peer_id(server.web_socket.socket) == process.pid, "Unexpected foreground App Server PID."
+            assert isinstance(server.request("thread/loaded/list", {}).get("data"), list)
+            yield server
+    except BaseException as exc:
+        try:
+            stop_foreground(process)
+        except (OSError, subprocess.SubprocessError) as cleanup:
+            exc.add_note(type(cleanup).__name__)
+        raise
+    else:
+        stop_foreground(process)
+
+
+def disposable_codex_home(report):
+    root = Path(os.environ["CLAUDEXX_HOSTED_FIXTURE_ROOT"])
+    home = root / "codex"
+    if report != root / "result.txt" or Path(os.environ["CODEX_HOME"]) != home:
+        raise ValueError("The Windows test requires its launcher-assigned fixture paths.")
+    for directory in (root, home):
+        info = directory.lstat()
+        if (directory.resolve(strict=True) != directory or not stat.S_ISDIR(info.st_mode)
+                or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+            raise ValueError("The Windows test requires physical fixture directories.")
+    if any(home.iterdir()):
+        raise ValueError("The Windows test requires a new empty CODEX_HOME.")
+    return home
+
+
+def report_error(report, exc):
+    frame = traceback.extract_tb(exc.__traceback__)[-1]
+    print(f"{type(exc).__name__} at {Path(frame.filename).name}:{frame.lineno}", file=report)
+    if isinstance(exc, NativeCommandError):
+        print(str(exc), file=report)
+    elif isinstance(exc, OSError):
+        print(f"OS code {getattr(exc, 'winerror', None) or exc.errno}", file=report)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("report", type=Path)
+    parser.add_argument("codex", type=Path)
+    parser.add_argument("claude", type=Path)
+    parser.add_argument("--rounds", type=int, choices=range(11), default=0)
+    parser.add_argument("--diagnose-hook", action="store_true")
+    args = parser.parse_args()
+    if args.diagnose_hook and not args.rounds:
+        parser.error("Hook diagnostics require the isolated round-trip fixture.")
+    home = disposable_codex_home(args.report)
+    with args.report.open("x", encoding="utf-8", buffering=1) as report:
+        try:
+            result = preflight(args.codex.resolve(strict=True), args.claude.resolve(strict=True), home.parent,
+                               lambda stage: print(stage, file=report, flush=True), rounds=args.rounds,
+                               diagnose_hook=args.diagnose_hook)
+            if args.rounds:
+                shutil.rmtree(home.parent / "bridge")
+            # Only the disposable account can enter the server's private control
+            # directory. Leave it to runner teardown if preflight did not finish.
+            shutil.rmtree(home)
+            report.write(json.dumps(result) + "\n")
+        except Exception as exc:
+            report_error(report, exc)
+            print("Fixture directory cleanup deferred to hosted runner teardown.", file=report)
+            raise SystemExit(1) from None
+
+
+if __name__ == "__main__":
+    main()
