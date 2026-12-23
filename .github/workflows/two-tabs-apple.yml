@@ -1,0 +1,208 @@
+name: Claudexx 1.0.1 on macOS 15 — Intel two-tab diagnostic
+
+on:
+  push:
+    branches: [ci/hotfix-two-tabs-intel]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: two-tabs-15-first-question-intel-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  resume:
+    if: github.repository == 'alanperius/claudexx' && github.event_name == 'push'
+    name: macOS 15 Intel cold resume
+    runs-on: macos-15-intel
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 5
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: '3.12'
+      - name: Verify both tabs in a disposable hosted VM
+        shell: bash
+        env:
+          CLAUDEXX_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          FIXTURE_ARCH: x86_64
+          FIXTURE_RUNNER_ARCH: X64
+          CODEX_ARCH: x86_64
+          CODEX_SHA: 6350e06b4d66e6a93bd88eb47db88a8f2081a325a67d3a76763513c8431d1870
+          CLAUDE_ARCH: x64
+          CLAUDE_SHA: 39cf563e114bd99f1fddda6e12cd0732e2ca608aceafbe345ecfd48449dbea48
+        run: |
+          set -euo pipefail
+          test "$GITHUB_ACTIONS" = true
+          test "$GITHUB_REPOSITORY_ID" = 1496798655
+          test "$GITHUB_REF" = refs/heads/ci/hotfix-two-tabs-intel
+          test "$CLAUDEXX_RUNNER_ENVIRONMENT" = github-hosted
+          test "$RUNNER_OS" = macOS
+          test "$RUNNER_ARCH" = "$FIXTURE_RUNNER_ARCH"
+          test "$(uname -m)" = "$FIXTURE_ARCH"
+          product_version=$(/usr/bin/sw_vers -productVersion)
+          build_version=$(/usr/bin/sw_vers -buildVersion)
+          darwin_version=$(/usr/bin/uname -r)
+          image_os=${ImageOS:-unreported}
+          image_version=${ImageVersion:-unreported}
+          if ! [[ "$product_version" =~ ^15(\.[0-9]+){1,2}$ && "$build_version" =~ ^[0-9A-Za-z]{1,24}$ &&
+                  "$darwin_version" =~ ^24\.[0-9]+\.[0-9]+$ && "$image_os" =~ ^[0-9A-Za-z._-]{1,48}$ &&
+                  "$image_version" =~ ^[0-9A-Za-z._-]{1,48}$ ]]; then
+            printf 'Unexpected hosted macOS version or image metadata.\n' >&2
+            exit 1
+          fi
+          printf 'Hosted macOS %s (build %s), Darwin %s, %s, image %s %s.\n' \
+            "$product_version" "$build_version" "$darwin_version" "$FIXTURE_ARCH" "$image_os" "$image_version"
+          python3 -c 'import platform, sys; assert platform.machine() == sys.argv[1]' "$FIXTURE_ARCH"
+          umask 077
+          lab=$(mktemp -d /private/tmp/cx-tabs.XXXXXXXX)
+          initial=$(/usr/bin/stat -f '%d:%i:%u:%Lp' "$lab")
+          cleanup() {
+            if [[ "$lab" = /private/tmp/cx-tabs.???????? && -d "$lab" && ! -L "$lab" &&
+                  "$(/usr/bin/stat -f '%u %Lp' "$lab")" = "$(/usr/bin/id -u) 700" ]]; then
+              cd /private/tmp
+              for check in 1 2; do
+                test "$(/usr/bin/stat -f '%d:%i:%u:%Lp' "$lab")" = "$initial" || exit 1
+                owner=$(id -un) || exit 1
+                foreign=$(find "$lab" ! -user "$owner" -print -quit) || exit 1
+                test -z "$foreign" || exit 1
+                blocked=0
+                handles=$(/usr/sbin/lsof -nP -t +D "$lab" 2>&1) || blocked=$?
+                if [[ "$blocked" != 1 || -n "$handles" ]]; then
+                  echo "Cleanup deferred to runner disposal."
+                  exit 1
+                fi
+                sleep 1
+              done
+              /bin/rm -rf -- "$lab"
+              test ! -e "$lab" && test ! -L "$lab" || exit 1
+              printf 'Private test directory removed.\n'
+            else
+              exit 1
+            fi
+          }
+          trap cleanup EXIT
+          mkdir "$lab/native" "$lab/home" "$lab/claude" "$lab/wheels" "$lab/product"
+          product=a2634794f3e361bfc0973a432f179893b825a814
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git show -s --format=%P HEAD)" = "$product"
+          test "$(git show -s --format=%P "$product")" = f73d490271fa5deb14b08b9bb70353b8031b1364
+          test "$(git rev-parse "$product^{tree}")" = ff95fcbcc5bb35365590b283944d9b185a2260b8
+          git archive "$product" | tar -xf - -C "$lab/product"
+          printf 'Checked out the pinned candidate product from the pinned ancestor.\n'
+          fetch_verified() {
+            local url="$1" digest="$2" destination="$3"
+            curl --disable --fail --silent --show-error --location --proto =https --proto-redir =https --max-time 120 \
+              "$url" --output "$destination"
+            printf '%s  %s\n' "$digest" "$destination" | shasum -a 256 -c
+          }
+          fetch_verified \
+            "https://github.com/openai/codex/releases/download/rust-v0.178.0/codex-package-${CODEX_ARCH}-apple-darwin.tar.gz" \
+            "$CODEX_SHA" "$lab/codex.tar.gz"
+          tar -xzf "$lab/codex.tar.gz" -C "$lab/native"
+          fetch_verified "https://downloads.claude.ai/claude-code-releases/2.1.347/darwin-${CLAUDE_ARCH}/claude" \
+            "$CLAUDE_SHA" "$lab/claude/claude"
+          chmod 700 "$lab/claude/claude"
+          /usr/bin/lipo "$lab/native/bin/codex" -verify_arch "$FIXTURE_ARCH"
+          /usr/bin/lipo "$lab/claude/claude" -verify_arch "$FIXTURE_ARCH"
+          fetch_verified https://files.pythonhosted.org/packages/59/d0/bb522283b90853afbf506cd5b71c650cf708829914efd0003d615cf426cd/pyte-0.8.2-py3-none-any.whl \
+            85db42a35798a5aafa96ac4d8da78b090b2c933248819157fc0e6f78876a0135 "$lab/wheels/pyte.whl"
+          fetch_verified https://files.pythonhosted.org/packages/fd/84/fd2ba7aafacbad3c4201d395674fc6348826569da3c0937e75505ead3528/wcwidth-0.2.13-py2.py3-none-any.whl \
+            3da69048e4540d84af32131829ff948f1e022c1c6bdb8d6102117aac784f6859 "$lab/wheels/wcwidth.whl"
+          python_bin=$(command -v python3)
+          test -x /usr/bin/sandbox-exec
+          printf '#!/bin/sh\nexit 0\n' > "$lab/rejected-clipboard-executable"
+          chmod 700 "$lab/rejected-clipboard-executable"
+          cat > "$lab/network-and-clipboard.sb" <<POLICY
+          (version 1)
+          (allow default)
+          (deny network-outbound)
+          (allow network-outbound (remote ip "localhost:*"))
+          (allow network-outbound (remote unix-socket))
+          (deny process-exec (literal "/usr/bin/pbcopy") (literal "/usr/bin/pbpaste")
+            (literal "$lab/rejected-clipboard-executable"))
+          POLICY
+          isolated() {
+            env -i HOME="$lab/home" TMPDIR=/private/tmp PATH="$lab/native/bin:/usr/bin:/bin" \
+              CLAUDEXX_HOSTED_PRIVACY=1 TERM=xterm-256color LC_CTYPE=en_US.UTF-8 \
+              PYTHONPATH="$lab/product:$lab/product/plugins/claudexx:$lab/product/tests:$lab/wheels/pyte.whl:$lab/wheels/wcwidth.whl" \
+              /usr/bin/sandbox-exec -f "$lab/network-and-clipboard.sb" "$@"
+          }
+          fixture() {
+            isolated "$python_bin" -B "$@"
+          }
+          fixture -I - "$lab/rejected-clipboard-executable" <<'PREFLIGHT'
+          import errno
+          import os
+          import platform
+          import socket
+          import subprocess
+          import sys
+
+          assert os.geteuid() != 0 and platform.machine() == "x86_64"
+          def denied(action):
+              try:
+                  action()
+              except OSError as error:
+                  assert error.errno in {errno.EPERM, errno.EACCES}
+              else:
+                  raise AssertionError("Expected the fixture sandbox to deny this operation.")
+
+          denied(lambda: subprocess.run([sys.argv[1]], capture_output=True, check=True, timeout=3))
+          with socket.socket() as connection:
+              connection.settimeout(1)
+              denied(lambda: connection.connect(("192.0.2.1", 9)))
+          with socket.socket() as server:
+              server.bind(("127.0.0.1", 0))
+              server.listen(1)
+              with socket.create_connection(server.getsockname(), timeout=1) as client:
+                  with server.accept()[0] as peer:
+                      client.sendall(b"fixture")
+                      assert peer.recv(7) == b"fixture"
+          print("Intel sandbox passed executable and external connection denials with working loopback.")
+          PREFLIGHT
+          cd "$lab/product"
+          test "$(isolated "$lab/native/bin/codex" --version)" = "codex-cli 0.178.0"
+          test "$(isolated "$lab/claude/claude" --version)" = "2.1.347 (Claude Code)"
+          fixture tools/build_plugin.py "$lab/package.zip"
+          printf '%s  %s\n' 123fcf3a6e3e158391e9edc823672d3149b1f885b2fa5ebe80d1bd7b6976a851 "$lab/package.zip" | shasum -a 256 -c
+          observers="$GITHUB_WORKSPACE/.github/diagnostics/two-tabs"
+          test "$(shasum -a 256 "$observers/tabs.py" | cut -d' ' -f1)" = 5db8e6aa6fc023dbd7e4d7077374fb3d967aeee10397b469a41b3184428a8865
+          test "$(shasum -a 256 "$observers/board.m" | cut -d' ' -f1)" = e48f8622799bac618e61eccc70831e5319a3a67de57400251cd38f661f41e94e
+          /usr/bin/clang -fobjc-arc -framework AppKit "$observers/board.m" -o "$lab/board"
+          rc=0
+          # Claude, setup and recovery retain the outer Seatbelt policy.
+          # The stock Codex launch uses native isolation in this disposable VM.
+          env -i HOME="$lab/home" TMPDIR="$lab" PATH="$lab/native/bin:/usr/bin:/bin" \
+            CLAUDEXX_HOSTED_PRIVACY=1 TERM=xterm-256color LC_CTYPE=en_US.UTF-8 \
+            PYTHONPATH="$lab/product:$lab/product/plugins/claudexx:$lab/product/tests:$lab/wheels/pyte.whl:$lab/wheels/wcwidth.whl" \
+            "$python_bin" -B "$observers/tabs.py" >"$lab/report" 2>"$lab/errors" || rc=$?
+          fixture -I - "$lab/report" "$rc" <<'VERIFY'
+          from pathlib import Path
+          import re, sys
+          expected = ("cold-install named-board review-workspace first-transfer copied-plain hook-review "
+                      "automatic-start paired pair-1 pair-2 pair-3 pair-4 pair-5 pair-6 pair-7 pair-8 "
+                      "pair-9 pair-10 ten-pairs concurrent ten-live interrupt interrupted resume-after-failure "
+                      "replacement-verified reopened-history-and-pull stopped-and-absent ordinary-complete "
+                      "embedded-install named-board review-workspace first-transfer copied-recovery hook-review "
+                      "embedded-first embedded-increment embedded-reopened recovery-complete").split()
+          data = Path(sys.argv[1]).read_bytes()
+          assert len(data) < 8192
+          observed, caches = [], 0
+          for line in data.splitlines():
+              if line == b"Both native CLI caches match the pinned 32-member candidate package.":
+                  caches += 1
+              elif line == b"cleanup-incomplete" or re.fullmatch(rb"failure-line (?:tabs|native_agent_pair|native_codex_plugin)\.py [0-9]{1,4}", line):
+                  print(line.decode())
+                  continue
+              elif line.startswith(b"stage ") and line[6:].decode() in expected:
+                  observed.append(line[6:].decode())
+              else:
+                  raise SystemExit("Unexpected output")
+              print(line.decode(),flush=True)
+          assert sys.argv[2] == "0" and observed == expected and caches == 2
+          VERIFY
