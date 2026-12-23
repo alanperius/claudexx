@@ -109,6 +109,11 @@ class MemoryArchive:
             raise AssertionError("unknown archive batch in test adapter")
 
     def execute(self, operation, args=()):
+        if operation.startswith("SELECT cwd,body FROM records WHERE seq>?"):
+            matches = [(r["cwd"], r["body"]) for r in reversed(tuple(self.rows.values()))
+                       if r["seq"] > args[0] and r["lane"] != "other"
+                       and r["role"] == "assistant" and r["paths"] != "[]"]
+            return Result(matches[:128])
         if operation.startswith("SELECT seq,role,lane,digest,substr(body,1,3072) AS preview"):
             return Result(dict(seq=row["seq"],role=row["role"],lane=row["lane"],digest=row["digest"],
                                preview=row["body"][:3072]) for seq,row in self.rows.items()

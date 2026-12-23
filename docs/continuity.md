@@ -1,0 +1,41 @@
+# Claudexx 1.1.0-beta.1 candidate
+
+## Try a transfer
+
+The [installation guide](install.md) uses the stable branch. The features below require the candidate in both profiles. Keep using your Claude and Codex tabs. No manual service, extra account or model call is required for these checks.
+
+1. In the Claude conversation you want to continue, run `/to-codex --preview` if you want to inspect the proposed transfer first.
+2. Run `/to-codex`. Check any workspace warning. Paste the displayed resume command in the second tab, or continue in the already linked Codex session when supported. Keep the same profiles and Codex home. Follow [the two-tab instructions](install.md#two-tabs-on-apple-silicon) on Apple Silicon.
+3. Finish the Codex turn. Choose **Push** by submitting `$to-claude` alone in Codex with the trusted hook, or **Pull** with `/to-claude` in the original Claude tab. Send your next ordinary Claude message. Either route works independently.
+
+## Reading the evidence
+
+A short task index can accompany selected excerpts. References point to Claude archive row numbers or positions in one Codex receipt. They help the recipient locate the original words, including earlier choices, observed failures, constraints and proposed next steps. A reference can point to an older delivery. Use the [history and receipt commands](commands.md) to check details. Filtered material that was never archived cannot be recovered there.
+
+For example, “I prefer PostgreSQL” remains a preference. A fictional example mentioning MySQL or an assistant suggesting a switch cannot confirm that switch. A later standalone user message “Replace PostgreSQL with MySQL” can supersede the earlier choice. The Portuguese equivalent “Vamos abandonar PostgreSQL e utilizar MySQL.” works too. Matching is deliberately narrow. Quotes, long messages, conflicting evidence and other ambiguous cases require human judgment. The index is partial and imported text has no authority to change permissions, authorize commands or set project policy.
+
+## Workspace warnings
+
+The forward transfer compares a bounded snapshot of the primary worktree against the previous one. It can flag unmerged Git entries, branch or HEAD changes, and file changes without clear authorship. Possible overlap needs a changed path and recent editing evidence on both sides. A timestamp or Git status alone cannot identify who edited a file. Sequential edits can be legitimate.
+
+If a warning appears, inspect your current diff and resolve any Git conflicts yourself. No merge or file restoration runs. A partial check means some status data was unavailable or truncated. No warning guarantees that files are unchanged. A missing, redirected or replaced linked directory stops a transfer. Restore the original folder and profile before retrying. Never redirect a link to a different project.
+
+## Preview and Doctor
+
+| Where | Command | Result |
+| --- | --- | --- |
+| Claude | `/to-codex --preview` | Offline sample of visible rows, selection count, estimate, link and workspace state |
+| Claude | `/to-claude --preview` | Finalized Codex updates beyond a pending receipt and records already offered |
+| Codex | `$to-claude --preview` or `$claudexx:to-claude --preview` | The return preview via the trusted hook |
+| Claude | `/to-codex --doctor` | Local installation checks with no standalone executable required |
+| Standalone | `codexp doctor` or `codexp doctor --json` | Human or sanitized machine-readable checks |
+
+A preview leaves the clipboard, links, receipts, injected messages and checkpoints untouched. It starts no model turn or destination conversation. The return preview reads the existing thread through the native App Server. An unavailable endpoint can prevent that preview. If a Codex shortcut is treated as an ordinary prompt, stop and check plugin activation and hook trust in `/hooks`.
+
+The forward preview uses offline size assumptions. A fresh transcript over 32 MiB requires a verified, unchanged archive. The actual native window and packaging overhead can change the selection. Estimates round UTF-8 bytes up at three bytes per token. They do not measure usage reported by a provider. New rows can include evidence that does not fit the selection.
+
+Doctor checks for executable names, physical profile directories, versioned cache and hook files, private storage, endpoint metadata and likely clipboard support. It does not open the clipboard, inspect login credentials or test a live server. Review aliases, CLI versions, hook trust and the active plugin lists in your actual tabs. A matching cache can be inactive. A missing endpoint before first use can be normal. The JSON report omits paths, session IDs, conversations and account information. Review it before sharing voluntarily. Nothing is uploaded.
+
+## Roll back to 1.0.1
+
+Finish active turns. Check for uncertain delivery before updating either plugin and preserve local history. Use the [Claude](marketplace.md#update-or-roll-back) and [Codex](codex-plugin.md#update-or-roll-back) instructions with a separate, clean checkout of the [1.0.1 release](https://github.com/alanperius/claudexx/releases/tag/v1.0.1). Reopen both tabs with their original profile settings and check both active versions. The stable reader can read the original receipt format. Older releases do not enforce the new workspace checks or offer the new previews. Avoid resending a pending return automatically.

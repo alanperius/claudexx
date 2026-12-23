@@ -150,6 +150,10 @@ in fresh tabs after an update. For updates, removal and rollback from a plugin
 marketplace, see the [Claude guide](marketplace.md#update-or-roll-back) and
 [Codex guide](codex-plugin.md#update-or-roll-back).
 
+### Checking a 1.1 candidate installation
+
+The commands above track stable `main`. To evaluate this candidate, use separate test profiles and the same reviewed local catalog checkout in both clients. Register that catalog with `claude plugin marketplace add <absolute-catalog-path>` and `codex plugin marketplace add <absolute-catalog-path>`, then install with `claude plugin install claudexx@claudexx-marketplace` and `codex plugin add claudexx@claudexx-local`. Confirm that both plugin lists show `1.1.0-beta.1` in fresh tabs. Recheck hook trust when prompted. The optional `/to-codex --doctor` command works inside Claude without a standalone launcher. See [previews and rollback](continuity.md).
+
 ## Standalone installer
 
 The two marketplaces use the same packaged Python bridge. The standalone installer below is an alternative for using the CLI and its managed Claude hooks.

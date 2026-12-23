@@ -1,5 +1,9 @@
 # Platform support
 
+## 1.1.0-beta.1 candidate
+
+[Candidate validation](context-validation.md) separates local tests, native clients with a simulated provider and CI. The earlier releases below describe the exact packages tested. The 1.0.1 two-tab flow remains required on Apple Silicon.
+
 ## Claudexx 1.0
 
 Use matching versions in both clients. Close the affected tabs after active

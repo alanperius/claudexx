@@ -63,6 +63,10 @@ The plugins copy the resume command when the clipboard is available. The [closed
 - **Incremental transfer.** Bring new decisions and eligible changes into the existing link.
 - **Selective history.** Transfer excerpts within the destination’s budget and look up earlier details in the filtered local archive.
 
+### 1.1 candidate
+
+Use `/to-codex --preview` to see the size and scope before sending. The candidate adds short references to decisions and failures, flags possible overlapping edits, and offers `/to-codex --doctor` for local checks. The usual two-tab transfer stays the same. See [candidate features and rollback](docs/continuity.md).
+
 ## Commands and context
 
 | Command | What it does |

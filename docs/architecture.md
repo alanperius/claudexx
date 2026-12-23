@@ -109,3 +109,11 @@ lab's foreground setup for everyone. The original short command remained
 in the plugin throughout. The [explicit recovery option](troubleshooting.md#codex-cannot-start-on-macos)
 selects an embedded session for a restricted terminal. It leaves the
 configured sandbox, approvals, authentication and saved command unchanged.
+
+## Continuity in the 1.1 candidate
+
+The [task index](continuity.md) is a versioned, bounded view over selected, filtered evidence. The forward builder revisits indexed references with confirmed delivery fingerprints and combines them with this selection. It keeps up to four references per label and renders whole fields within the remaining budget, up to 512 bytes. State advances through the existing injection confirmation path. The return builder uses one-based positions in the receipt, indexing up to the last 256 records of the offered portion and marking partial views. A successful command alone cannot prove that tests passed.
+
+The primary workspace stores a physical path, device and inode, birth time when available, bounded Git metadata and local metadata fingerprints. A new snapshot is compared before sending. Legacy links can validate their saved path but cannot prove a historical inode until a snapshot exists. The bridge inspects up to 128 relevant paths and bounds Git status output to 256,000 bytes. It avoids traversing file links and reading file contents for fingerprints. Git itself may inspect files to calculate status. Snapshots can miss edits, particularly outside Git or between observations.
+
+A matching Claude Stop can separate observed edit intervals. Receipt acknowledgement remains a separate operation. Return revisions reuse prior segments in shorter chains, retaining checksums and the existing reader format. Filtering, indexing, selection, injection confirmation and provider usage are distinct stages.

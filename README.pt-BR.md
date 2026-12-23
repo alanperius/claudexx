@@ -63,6 +63,10 @@ Os plugins copiam o comando de retomada quando a área de transferência está d
 - **Transferência incremental.** Acrescente novas decisões e mudanças elegíveis ao vínculo existente.
 - **Histórico seletivo.** Transfira trechos dentro do limite do destino e consulte detalhes anteriores no arquivo filtrado local.
 
+### Candidata 1.1
+
+Use `/to-codex --preview` para conferir o tamanho e o que pode ser enviado. A candidata inclui referências a decisões e falhas, avisa sobre possíveis edições sobrepostas e oferece `/to-codex --doctor` para conferir a instalação. O fluxo habitual continua com duas abas. Para conferir a volta antes de enviar, use `/to-claude --preview` no Claude ou `$to-claude --preview` no Codex. [Recursos da candidata e como voltar à versão estável](docs/continuity.md).
+
 ## Comandos e contexto
 
 | Comando | O que faz |

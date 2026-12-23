@@ -1,5 +1,9 @@
 # Development validation
 
+## 1.1.0-beta.1 candidate
+
+See [context, permissions and compaction validation](context-validation.md). Run the existing two-tab regression before changing transfer UX. Investigate any extra manual startup or configuration requirement with independent evidence and obtain explicit maintainer approval before shipping it.
+
 ## Version 1.0.1 two-tab checks
 
 The [Apple Silicon run](https://github.com/alanperius/claudexx/actions/runs/51327086082)
