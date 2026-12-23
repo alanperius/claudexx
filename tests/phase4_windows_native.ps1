@@ -13,6 +13,8 @@ if ($env:GITHUB_ACTIONS -cne 'true' -or
 $product = 'a2634794f3e361bfc0973a432f179893b825a814'
 $productTree = 'ff95fcbcc5bb35365590b283944d9b185a2260b8'
 $parent = & git show -s --format=%P HEAD
+if ($LASTEXITCODE -ne 0 -or $parent -cne 'f112b525d2ad84ce8eb98df5fc518372e60d8daf') { throw 'Unexpected previous diagnostic.' }
+$parent = & git show -s --format=%P $parent
 if ($LASTEXITCODE -ne 0 -or $parent -cne '4f052a2a1ddba6fe083c188f9f3843d04170e561') { throw 'Unexpected first diagnostic.' }
 $parent = & git show -s --format=%P $parent
 if ($LASTEXITCODE -ne 0 -or $parent -cne $product) { throw 'Unexpected diagnostic parent.' }
@@ -81,7 +83,7 @@ $fixtureTar = Join-Path $lab 'fixture.tar'
 $files = @( 'native_console_fixture', 'native_fixture_providers', 'windows_backend_trace', 'windows_conpty',
             'windows_native_console', 'windows_native_preflight', 'windows_native_roundtrip',
             'windows_standard_token', 'windows_temporary_account' ) | ForEach-Object { "tests/$_.py" }
-& git archive --format=tar --output=$fixtureTar $fixture -- @files
+& git -c core.autocrlf=false -c core.eol=lf archive --format=tar --output=$fixtureTar $fixture -- @files
 if ($LASTEXITCODE -ne 0) { throw 'Could not export the pinned disposable fixtures.' }
 & tar.exe -xf $fixtureTar
 if ($LASTEXITCODE -ne 0) { throw 'Could not extract the pinned disposable fixtures.' }
