@@ -73,8 +73,9 @@ codex plugin list --marketplace claudexx-local
 
 To change the marketplace source, review which plugins the catalog provides,
 then remove and replace that registration. Set `previous_tag` to the verified
-release tag for a version that supports your platform. For example, `v0.3.0-beta.4` is a
-rollback target on supported macOS installations.
+release tag for a version that supports your platform. For example, `v1.0.0-rc.1` uses
+the same bridge code as 1.0.0. On Windows, switch the verified local
+checkout to the selected tag and follow the local catalog instructions.
 
 ```sh
 codex plugin remove claudexx@claudexx-local

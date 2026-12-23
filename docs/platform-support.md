@@ -1,16 +1,23 @@
 # Platform support
 
-## Using the release candidate
+## Claudexx 1.0
 
-On Apple Silicon, start a [dedicated foreground server](install.md#foreground-app-server-on-apple-silicon)
-before the transfer. Keep it open and use the explicit remote resume command.
-Automatic startup on Apple Silicon remains under investigation.
+Install version 1.0.0 in both clients. The [release candidate checks](development-validation.md#version-100-rc1)
+used the same bridge code with a different version label. For replacement or
+rollback, close the affected tabs after active turns finish. Verify each
+client's installed version before opening a new tab.
 
-On native Windows, use the [local catalog on NTFS](install.md#native-windows-powershell-installation).
-The [Phase 4 validation results](development-validation.md#phase-4-stabilization)
-cover the bridge code in this candidate, including the managed server on a
-physical Windows 11 x64 desktop. The candidate has a new version in both
-manifests and in the bridge version file.
+| Platform | Setup | Server used in the release candidate checks |
+| --- | --- | --- |
+| macOS on Apple Silicon | Use [three tabs with the same Codex home](install.md#foreground-app-server-on-apple-silicon). Keep the server tab open and resume with `codex --remote unix:// resume <UUID>`. | Dedicated foreground server on macOS 15.8.3. Automatic startup remains under investigation. |
+| Linux x64 | Use the [Linux installation](install.md#macos-linux-and-wsl2-installation). | Managed server on Ubuntu 22.04. |
+| Windows x64 | Use [PowerShell and a local catalog](install.md#native-windows-powershell-installation). Keep both agent homes and bridge state on local NTFS. | Foreground server on Windows Server 2025. The separate [physical Windows 11 check](development-validation.md#phase-4-stabilization) used a managed server before version numbering changed. |
+
+For a foreground connection on Windows, use the same server and remote
+resume commands as on Apple Silicon. In [WSL2](install.md#native-windows-and-wsl2),
+install both Linux clients inside the guest and keep private state on guest
+ext4. Additional checks cover Linux ARM64, Windows ARM64 and WSL2. Intel
+Mac regression tests do not establish the full paired workflow.
 
 ## Published beta.6 results
 

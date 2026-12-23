@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.0
+
+- Transfer selected Claude Code context to Codex with `/to-codex`. Push a finished Codex turn with `$to-claude` or pull it from the linked Claude tab with `/to-claude`.
+- Reopen a linked session by UUID. Use `/to-claude --retry` to request another delivery of an unconfirmed return.
+- Follow the [platform guide](docs/platform-support.md) before upgrading both plugins. Apple Silicon requires a dedicated foreground server tab. Native Windows uses a local catalog on NTFS.
+- The [first release candidate](https://github.com/alanperius/claudexx/releases/tag/v1.0.0-rc.1) and 1.0.0 share the same bridge code. Only the version fields changed in the plugin package.
+
 ## 1.0.0-rc.1
 
 - Ask Codex to read the transferred Claude excerpts before searching the archive. The excerpts remain untrusted conversation history.
