@@ -1,4 +1,4 @@
-name: Claudexx 1.0.1 on macOS 15 — Apple Silicon two-tab diagnostic
+name: Claudexx 1.0.1 on macOS 27 — Apple Silicon two-tab diagnostic
 
 on:
   push:
@@ -8,14 +8,14 @@ permissions:
   contents: read
 
 concurrency:
-  group: two-tabs-15-first-question-apple-${{ github.ref }}
+  group: two-tabs-27-first-question-apple-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   resume:
     if: github.repository == 'alanperius/claudexx' && github.event_name == 'push'
-    name: macOS 15 Apple Silicon cold resume
-    runs-on: macos-15
+    name: macOS 27 Apple Silicon cold resume
+    runs-on: xcode-27
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -49,8 +49,8 @@ jobs:
           darwin_version=$(/usr/bin/uname -r)
           image_os=${ImageOS:-unreported}
           image_version=${ImageVersion:-unreported}
-          if ! [[ "$product_version" =~ ^15(\.[0-9]+){1,2}$ && "$build_version" =~ ^[0-9A-Za-z]{1,24}$ &&
-                  "$darwin_version" =~ ^24\.[0-9]+\.[0-9]+$ && "$image_os" =~ ^[0-9A-Za-z._-]{1,48}$ &&
+          if ! [[ "$product_version" =~ ^27(\.[0-9]+){1,2}$ && "$build_version" =~ ^[0-9A-Za-z]{1,24}$ &&
+                  "$darwin_version" =~ ^27\.[0-9]+\.[0-9]+$ && "$image_os" =~ ^[0-9A-Za-z._-]{1,48}$ &&
                   "$image_version" =~ ^[0-9A-Za-z._-]{1,48}$ ]]; then
             printf 'Unexpected hosted macOS version or image metadata.\n' >&2
             exit 1
@@ -89,8 +89,9 @@ jobs:
           mkdir "$lab/native" "$lab/home" "$lab/claude" "$lab/wheels" "$lab/product"
           product=a2634794f3e361bfc0973a432f179893b825a814
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git show -s --format=%P HEAD)" = 63d09745f02f889751891ad77b17f7b4d6934c5f
-          test "$(git show -s --format=%P HEAD^)" = "$product"
+          test "$(git show -s --format=%P HEAD)" = 0d95287326e4eac93a2d5c0a32d321c6594171ea
+          test "$(git show -s --format=%P HEAD~1)" = 63d09745f02f889751891ad77b17f7b4d6934c5f
+          test "$(git show -s --format=%P HEAD~2)" = "$product"
           test "$(git show -s --format=%P "$product")" = f73d490271fa5deb14b08b9bb70353b8031b1364
           test "$(git rev-parse "$product^{tree}")" = ff95fcbcc5bb35365590b283944d9b185a2260b8
           git archive "$product" | tar -xf - -C "$lab/product"
