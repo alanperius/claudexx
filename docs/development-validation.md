@@ -1,5 +1,30 @@
 # Development validation
 
+## Version 1.0.0-rc.1
+
+The [published candidate](https://github.com/alanperius/claudexx/releases/tag/v1.0.0-rc.1)
+came from [8dd707d](https://github.com/alanperius/claudexx/commit/8dd707dd5c10899b248d5f3cb1f651c84d7a3a74).
+Two clean builds and the public download produced ZIP SHA-256
+`4ba3d901d359f655eb020091d6718c277596c22c92afaf5a359d5e60f6cf2678`.
+The official CLIs, Claude Code 2.1.347 and Codex 0.178.0, used disposable
+profiles and local test providers. These tests check transfer and recovery
+behavior. Model responses were synthetic.
+
+| Environment | Checks |
+| --- | --- |
+| macOS 15.8.3 on Apple Silicon | [Ten paired transfers and first request](https://github.com/alanperius/claudexx/actions/runs/51207995261) and [rate-limit recovery and rollback](https://github.com/alanperius/claudexx/actions/runs/51207995200) with a foreground server. |
+| Ubuntu 22.04 | [x64](https://github.com/alanperius/claudexx/actions/runs/51207995420) and [ARM64](https://github.com/alanperius/claudexx/actions/runs/51207995212) paired transfers and recovery. [x64 rollback](https://github.com/alanperius/claudexx/actions/runs/51207995462) with a managed server. |
+| Native Windows | [Server 2025 x64 and Windows 11 ARM64](https://github.com/alanperius/claudexx/actions/runs/51207995288) foreground transfers, resume, retry and reinstall. [Server x64 rollback](https://github.com/alanperius/claudexx/actions/runs/51210456059) with the same thread and a new receipt. |
+| WSL2 | [Ubuntu guest](https://github.com/alanperius/claudexx/actions/runs/51207995156) with private state on ext4, a Windows-backed project and a separate beta.4 compatibility check. |
+
+The Apple Silicon, Linux x64 and native Windows x64 rollback exercises
+installed the published beta.6 and the candidate in turn, then repeated the
+switch in the same profiles. They checked both active caches, confirmed a
+pending receipt during rollback, reopened the linked Codex thread and
+verified a fresh return after reinstalling the candidate. Claude return
+hooks in those rollback exercises were simulated. The separate paired
+tests ran both official clients.
+
 ## Phase 4 stabilization
 
 The [first-question update](https://github.com/alanperius/claudexx/pull/15)

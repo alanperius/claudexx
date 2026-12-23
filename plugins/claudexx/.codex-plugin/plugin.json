@@ -1,6 +1,6 @@
 {
   "name": "claudexx",
-  "version": "1.0.0-rc.1",
+  "version": "1.0.0",
   "description": "Prepare a local return to the Claude Code conversation linked to this Codex session.",
   "skills": "./codex-skills",
   "hooks": "./hooks/codex.json"
