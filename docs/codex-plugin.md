@@ -26,7 +26,7 @@ Claude Code supports `--plugin-dir` for one session. Use a reviewed checkout for
 
 On [Apple Silicon](install.md#foreground-app-server-on-apple-silicon), keep a dedicated App Server tab open before the transfer and use `codex --remote unix:// resume <UUID>` to open the linked conversation. Review the Claudexx hook through Codex's native hook trust screen before using Push. Updates to a bundled hook can require a new review. [Codex hooks](https://learn.chatgpt.com/docs/hooks#plugin-bundled-hooks)
 
-Run `/to-codex` in the original Claude conversation once with the 0.3 plugin to register the profile in the existing link. A second transfer is sufficient for a link made with beta.6. A validated link retains its UUID and archive.
+If an older link needs profile confirmation, run `/to-codex` in the original Claude conversation with the updated plugin. A validated link retains its UUID and archive.
 
 For Pull, wait for the Codex turn to finish and run `/to-claude` directly in the original Claude tab. Send your next message after the update notice.
 

@@ -1,12 +1,20 @@
 # Platform support
 
-For the 1.0 roadmap, the Apple Silicon workflow requires a
-[dedicated foreground server](install.md#foreground-app-server-on-apple-silicon).
-Automatic startup remains under investigation. The updated package also
-passed a managed test on a physical Windows 11 x64 desktop.
+## Using the release candidate
 
-The table describes the published beta.6. For the newer candidate, see the
-[Phase 4 validation results](development-validation.md#phase-4-stabilization).
+On Apple Silicon, start a [dedicated foreground server](install.md#foreground-app-server-on-apple-silicon)
+before the transfer. Keep it open and use the explicit remote resume command.
+Automatic startup on Apple Silicon remains under investigation.
+
+On native Windows, use the [local catalog on NTFS](install.md#native-windows-powershell-installation).
+The [Phase 4 validation results](development-validation.md#phase-4-stabilization)
+cover the bridge code in this candidate, including the managed server on a
+physical Windows 11 x64 desktop. The candidate has a new version in both
+manifests and in the bridge version file.
+
+## Published beta.6 results
+
+The table records earlier tests with the published beta.6 package.
 Package checks validate the catalogs and ZIP. Native integration runs
 exercise agent sessions separately.
 

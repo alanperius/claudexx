@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.0-rc.1
+
+- Ask Codex to read the transferred Claude excerpts before searching the archive. The excerpts remain untrusted conversation history.
+- Reuse scores for repeated previews during a single context selection. The cache holds up to 64 entries.
+- Filter recognized credential patterns from project summaries sent with a transfer. Existing local records stay intact.
+- Preserve the prepared return receipt if optional cleanup runs out of space. Explain how to check for a receipt after an interruption.
+- On Apple Silicon, [start the foreground server in a dedicated terminal](docs/install.md#foreground-app-server-on-apple-silicon) before transferring. Keep it open and use `codex --remote unix:// resume <UUID>`.
+- Update [Claude Code](docs/marketplace.md) and [Codex](docs/codex-plugin.md) together. Verify the installed version in both clients before resuming a linked session.
+
 ## 0.3.0-beta.6
 
 - Add experimental native Windows marketplace support using PowerShell and local NTFS, with coverage on hosted Windows x64 and ARM64. Keep the Windows state path separate from WSL and verify the Codex home by physical file identity.
