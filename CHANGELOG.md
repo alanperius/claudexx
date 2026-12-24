@@ -1,6 +1,11 @@
 # Changelog
 
-## 1.1.0-beta.1 (candidate)
+## Unreleased
+
+- Group task labels that point to the same evidence. The [adaptive index experiment](docs/adaptive-context.md) keeps existing profiles, storage and transfer commands.
+- Reserve space for return navigation and make the smallest history page advance safely through UTF-8 text.
+
+## 1.1.0-beta.1 (pre-release)
 
 - Added a bounded, local [task index and worktree checks](docs/continuity.md) for the existing two-tab handoff.
 - Added optional transfer previews and local Doctor checks in Claude. Return previews also work in Codex with the trusted hook.

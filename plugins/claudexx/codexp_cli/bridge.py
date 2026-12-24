@@ -653,8 +653,12 @@ def render(value, *, initial=False, start=0, offset=0, limit=OVERVIEW_BYTES, lau
             hint = "Full evidence is available through the installed codexp launcher."
     lines = [header]
     used = len(header.encode())
-    reserved = max(185, len(hint.encode()) + 1)
     records = value["records"]
+    hint_bytes = len(hint.encode()) + 1 if hint else 0
+    # The next position in a newest-first overview need not be index + 1.
+    # Reserve both lines, including their separators, at the widest position.
+    continuation = f"\nContinue with --start {record_offset + len(records)} --offset 0."
+    reserved = max(185, hint_bytes + len(continuation))
     if initial:
         first_user = next((i for i, record in enumerate(records) if record["kind"] == "userMessage"), None)
         first = () if first_user is None else ((first_user, records[first_user]),)
@@ -671,16 +675,23 @@ def render(value, *, initial=False, start=0, offset=0, limit=OVERVIEW_BYTES, lau
         if cursor < len(raw) and raw[cursor] & 0xC0 == 0x80:
             raise h.TransferError("The byte offset is not a UTF-8 character boundary.")
         remaining = limit - used - reserved
-        if remaining <= 128:
-            lines.append(f"Continue with --start {index + record_offset + 1} --offset {cursor}.")
+        number = index + record_offset + 1
+        # A requested history page must make progress even at the 500-byte
+        # minimum. The overview can always direct the reader to full history.
+        if remaining <= 128 and (initial or index != start):
+            lines.append(f"Continue with --start {number} --offset {cursor}.")
             break
-        take = min(remaining, 1_800) if initial else remaining
+        prefix = f"#{number} "
+        available = remaining - 1 - len(prefix)
+        if available < 4:
+            raise h.TransferError("Increase the history budget to fit one character.")
+        take = min(available, 1_800) if initial else available
         excerpt = raw[cursor:cursor + take].decode("utf-8", errors="ignore")
-        line = f"#{index + record_offset + 1} {excerpt}"
+        line = prefix + excerpt
         lines.append(line)
         used += len(line.encode()) + 1
         if not initial and len(excerpt.encode()) + cursor < len(raw):
-            lines.append(f"Continue with --start {index + 1} --offset {cursor + len(excerpt.encode())}.")
+            lines.append(f"Continue with --start {number} --offset {cursor + len(excerpt.encode())}.")
             break
     if hint:
         lines.append(hint)
