@@ -1,5 +1,9 @@
 # Development validation
 
+## 1.1.0-beta.2 candidate
+
+Run the [context continuity benchmark](real-context.md) in disposable profiles. It measures the selected material independently of an optional, blinded model assessment. Never put credentials, user conversations, answer keys or native session logs in a PR. Keep the two-tab workflow, permissions and marketplace rollback checks separate.
+
 ## 1.1.0-beta.1 candidate
 
 See [context, permissions and compaction validation](context-validation.md). Run the existing two-tab regression before changing transfer UX. Investigate any extra manual startup or configuration requirement with independent evidence and obtain explicit maintainer approval before shipping it.

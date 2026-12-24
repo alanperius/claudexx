@@ -125,7 +125,9 @@ class Adaptive(unittest.TestCase):
                     self.assertIn("return-history" if len(directory) < 3000 else "Full evidence", page)
                     self.assertIn(f"#{offset + 1} ", page)
                     numbers = [int(n) for n in re.findall(r"^#(\d+) ", page, re.M)]
-                    self.assertIn(f"Continue with --start {numbers[-1] - 1} --offset 0.", page)
+                    self.assertEqual([offset + 1, *range(offset + len(records), numbers[-1] - 1, -1)], numbers)
+                    self.assertGreater(numbers[-1], offset + 2)
+                    self.assertIn(f"Continue with --start {offset + 2} --offset 0.", page)
 
     def test_smallest_history_page_reconstructs_utf8_and_offsets_advance(self):
         record = dict(kind="agentMessage", text="á🧪" * 140)

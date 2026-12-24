@@ -1,8 +1,10 @@
 # Platform support
 
-## 1.1.0-beta.1 candidate
+## 1.1.0-beta.2 candidate
 
-[Candidate validation](context-validation.md) separates local tests, native clients with a simulated provider and CI. The earlier releases below describe the exact packages tested. The 1.0.1 two-tab flow remains required on Apple Silicon.
+The [beta.2 benchmark](real-context.md) uses synthetic histories on Apple Silicon. See each PR for the tested commit and the separate platform jobs. An offline context score cannot establish native platform support.
+
+[Beta.1 validation](context-validation.md) separates local tests, native clients with a simulated provider and CI. The earlier releases below describe the exact packages tested. The 1.0.1 two-tab flow remains required on Apple Silicon.
 
 ## Claudexx 1.0
 

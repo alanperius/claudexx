@@ -170,7 +170,7 @@ codex plugin marketplace add "$PWD"
 codex plugin add claudexx@claudexx-local
 ```
 
-Confirm that both plugin lists show `1.1.0-beta.1` in fresh tabs. Recheck hook trust when prompted. The optional `/to-codex --doctor` command works inside Claude without a standalone launcher. See [previews and rollback](continuity.md).
+Confirm that both plugin lists show `1.1.0-beta.2` in fresh tabs. Recheck hook trust when prompted. The optional `/to-codex --doctor` command works inside Claude without a standalone launcher. See [previews and rollback](continuity.md).
 
 ## Standalone installer
 

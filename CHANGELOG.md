@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 1.1.0-beta.2 candidate (unreleased)
+
+- Give short user decisions and rejection reasons more weight on the way to Codex.
+- Reserve a place for earlier corrections and constraints in the return overview after recent updates. Fold repeated test and diff lines while keeping the original filtered receipt readable.
+- Add a [reproducible benchmark](docs/real-context.md) in English and Portuguese, including synthetic compactions and a second session in the same folder.
 
 - Group task labels that point to the same evidence. The [adaptive index experiment](docs/adaptive-context.md) keeps existing profiles, storage and transfer commands.
 - Reserve space for return navigation and make the smallest history page advance safely through UTF-8 text.
