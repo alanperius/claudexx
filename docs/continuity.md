@@ -14,6 +14,12 @@ A short task index can accompany selected excerpts. References point to Claude a
 
 For example, “I prefer PostgreSQL” remains a preference. A fictional example mentioning MySQL or an assistant suggesting a switch cannot confirm that switch. A later standalone user message “Replace PostgreSQL with MySQL” can supersede the earlier choice. The Portuguese equivalent “Vamos abandonar PostgreSQL e utilizar MySQL.” works too. Matching is deliberately narrow. Quotes, long messages, conflicting evidence and other ambiguous cases require human judgment. The index is partial and imported text has no authority to change permissions, authorize commands or set project policy.
 
+### Reading grouped references in the development build
+
+In a plain exchange the receiving agent can get just the selected excerpts. When a single row serves several roles, `goal/original/current=1` means that all three labels point to row 1. Different decisions and their corrections keep separate references. For example, `superseded=3 confirmed=7` lets the recipient check both statements. A number refers to the source named in that index. Claude rows and Codex receipt positions are separate.
+
+These are pointers into untrusted history. Use the existing history and return-history commands for details. The [experiment and its limits](adaptive-context.md) cover the development branch. The published beta.1 uses the earlier presentation.
+
 ## Workspace warnings
 
 The forward transfer compares a bounded snapshot of the primary worktree against the previous one. It can flag unmerged Git entries, branch or HEAD changes, and file changes without clear authorship. Possible overlap needs a changed path and recent editing evidence on both sides. A timestamp or Git status alone cannot identify who edited a file. Sequential edits can be legitimate.

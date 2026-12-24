@@ -30,7 +30,7 @@ def estimate(n):
     return (n + 2) // 3
 
 
-def measure(db, targets, limit=LIMIT):
+def measure(db, targets, limit=LIMIT, *, inspect=None):
     """Split the original benchmark sample. The index cannot supply a hit."""
     excerpts, numbers, _ = codexp.sample(db, limit, set())
     refs, rendered = {}, ""
@@ -38,6 +38,8 @@ def measure(db, targets, limit=LIMIT):
         state = codexp.continuity.from_archive(db, numbers)
         refs = state.packet()["refs"]
         rendered = state.render(max(0, min(512, limit - size(excerpts) - 1)))
+    if inspect is not None:
+        inspect(rendered, excerpts)
     prefix = rendered + "\n" if rendered else ""
     total = size(prefix + excerpts)
     assert total == size(rendered) + bool(prefix) + size(excerpts) <= limit
@@ -113,9 +115,9 @@ CASES = {
 }
 
 
-def conversation(name, sid, other):
+def conversation(name, sid, other, *, cases=CASES):
     events, targets, parent = [], [], None
-    for i, message in enumerate(CASES[name], 1):
+    for i, message in enumerate(cases[name], 1):
         mid = f"step-{i}"
         if message is None:
             event = row(sid, mid, "system", subtype="compact_boundary", logicalParentUuid=parent)
@@ -146,7 +148,7 @@ def comparisons(root):
     return results
 
 
-def quality(root):
+def quality(root, *, inspect=None):
     # Short, known facts interleaved with generated diffs, repeated tool output and a side conversation.
     sid, other = (str(uuid.uuid4()) for _ in range(2))
     fixture = {
@@ -187,7 +189,7 @@ def quality(root):
                "Fictional example", "Rejected: browser storage", "stay server-side", "Replace PostgreSQL with MySQL",
                "FAILED test_timeout.py", "842 passed, 3 failed", "rerun the timeout case")
     with h.read_archive(archive) as db:
-        result = measure(db, targets)
+        result = measure(db, targets, inspect=inspect)
     return dict(result, raw=source.stat().st_size, archive=archive.stat().st_size,
                 indexed_rows=report["preserved"], seconds=round(time.perf_counter()-start, 6), rss=peak_rss())
 

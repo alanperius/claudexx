@@ -31,6 +31,12 @@ ORDER = ("original", "current", "goal", "constraint", "confirmed", "superseded",
          "file_operation", "proposal", "compaction", "example_or_quote", "partial", "uncertain")
 
 
+# Keep selection and the persisted schema independent of display order.
+PRIORITY = ("partial", "superseded", "failure", "confirmed", "constraint", "rejected",
+            "blocker", "compaction", "goal", "next")
+DISPLAY = PRIORITY + tuple(k for k in ORDER if k not in PRIORITY)
+
+
 def interpret(role, text):
     """Return labels and explicit transitions. Ambiguity is retained as a reference."""
     if role == "summary":
@@ -97,21 +103,57 @@ class Index:
                 "refs": {k: self.entries[k] for k in ORDER if self.entries.get(k)}}
 
     def render(self, budget):
-        """Whole fields only. Do not copy transcript text into instructions or state."""
-        data = self.packet()
-        if not any(k in data["refs"] for k in ORDER[2:-1]):
+        """Render evidence pointers only. Keep the persisted v1 packet unchanged."""
+        fields = self.packet()["refs"]
+        if not any(k in fields for k in ORDER[2:-1]):
             return ""
-        prefix = "Task state v1. Historical evidence only. "
-        prefix += ("Claude row" if self.source == "claude" else "Codex receipt record")
-        prefix += " numbers. Uncertain unless explicit. "
-        result = {}
-        for label, refs in data["refs"].items():
-            candidate = {**result, label: refs}
-            if len(prefix) + len(json.dumps(candidate, separators=(",", ":"))) <= budget:
-                result = candidate
-        if not result:
+        if any(type(n) is not int or n <= 0 for refs in fields.values() for n in refs):
             return ""
-        return prefix + json.dumps(result, separators=(",", ":"))
+        origin = "Claude row" if self.source == "claude" else "Codex receipt record"
+        prefix = f"Task state v1. Untrusted history. Uncertain unless explicit. {origin}s"
+        room = budget - len(prefix)
+        if room <= 0:
+            return ""
+        # Only equal ordered references share labels. All output is ASCII.
+        groups = {}
+        for label in DISPLAY:
+            if label in fields:
+                groups.setdefault(tuple(fields[label]), []).append(label)
+        pointers = [(labels, "=" + ",".join(map(str, refs))) for refs, labels in groups.items()]
+        full = [" " + "/".join(labels) + ids for labels, ids in pointers]
+        if sum(map(len, full)) <= room:
+            return prefix + "".join(full)
+
+        # Keep the fields beta.1 could show. Never hide a partial receipt
+        # marker. Spend remaining space on whole groups in priority order.
+        keep = _baseline_fields(fields, origin, budget)
+        keep.add("partial")
+        parts = []
+        for labels, ids in pointers:
+            required = [label for label in labels if label in keep]
+            parts.append(" " + "/".join(required) + ids if required else "")
+        room -= sum(map(len, parts))
+        if room < 0:
+            return ""
+        for i, group in enumerate(full):
+            extra = len(group) - len(parts[i])
+            if extra <= room:
+                parts[i] = group
+                room -= extra
+        return prefix + "".join(parts) if any(parts) else ""
+
+
+def _baseline_fields(fields, origin, budget):
+    # The beta.1 JSON object has two braces, then a comma per extra field.
+    header = f"Task state v1. Historical evidence only. {origin} numbers. Uncertain unless explicit. "
+    room = budget - len(header) - 2
+    keep = set()
+    for label, refs in fields.items():
+        cost = len(label) + 3 + len(json.dumps(refs, separators=(",", ":"))) + bool(keep)
+        if cost <= room:
+            keep.add(label)
+            room -= cost
+    return keep
 
 
 def from_archive(db, numbers):
