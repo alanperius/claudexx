@@ -4,6 +4,7 @@ from collections import Counter
 from functools import lru_cache
 import hashlib
 import re
+import unicodedata
 import time
 
 # Signals are ranking hints. They never decide what is kept in the archive.
@@ -28,11 +29,22 @@ def descriptors(db, after):
            FROM records WHERE lane != 'other' AND seq > ? ORDER BY seq""", (after,))
 
 
+# The archive serializes non-ASCII text as JSON escapes. The preview may
+# end mid-token, so never parse it as a complete record. Only fold accents
+# needed for the Portuguese labels, leaving literal backslash escapes alone.
+# Match a backslash first so plain text can be skipped, then exclude pairs.
+LABEL_ESCAPE = re.compile(r"\\(?<!\\\\)u(00[ce][37]|00[df]3|030[13]|0327)")
+
+
 def ranking(role, preview):
     base = BASE.get(role, 0)
     if role == "user" and len(preview) < 112:
         base = 1
     lower = preview.lower()
+    if "\\u0" in lower and ("restri" in lower or "decis" in lower or "pr" in lower):
+        lower = LABEL_ESCAPE.sub(lambda match: chr(int(match[1], 16)).lower(), lower)
+    if not lower.isascii():
+        lower = unicodedata.normalize("NFC", lower)
     return base + sum(weight for weight, words in SIGNALS if any(word in lower for word in words))
 
 

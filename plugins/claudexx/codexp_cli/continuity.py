@@ -3,6 +3,7 @@
 from collections import defaultdict
 import json
 import re
+import unicodedata
 
 
 VERSION = 1
@@ -48,8 +49,10 @@ def interpret(role, text):
             if len(set(names)) == len(names) and not set(names) & {
                     "something", "it", "that", "nothing", "this", "instead", "isso", "isto", "nada"}:
                 return kind, names
+    # Normalize labels only. Never rewrite a choice or its source evidence.
+    label_text = unicodedata.normalize("NFC", text)
     for kind, pattern in LABELS:
-        if pattern.match(text):
+        if pattern.match(label_text):
             return kind, None
     return ("question" if text.endswith("?") else "uncertain"), None
 

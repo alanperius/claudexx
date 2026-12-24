@@ -676,3 +676,9 @@ The private clipboard exercises the copied line without touching a user's
 clipboard. The two terminal clients run under pseudoterminals. The checks
 cover delivery and request contents using local providers. They make no
 claim about a hosted model's answers.
+
+## Apple Silicon runner selection
+
+The required two-tab job uses the standard `macos-26` ARM64 image. PRs and manual runs execute the same native checks, followed by the POSIX suite. For an additional compatibility check, dispatch the workflow with the `xcode-27` image. Both choices verify the architecture and the corresponding macOS and Darwin versions. The workflow on the default branch must exist before a dispatch is available. Verify the selected branch, the checked-out SHA and the tested tree. A PR checks the proposed merge. A manual run checks the selected ref and cannot make a failed PR check pass.
+
+If GitHub cancels a job before assigning a machine, check the job annotations and [GitHub Status](https://www.githubstatus.com/) before a limited, spaced retry. Preserve the cancelled result. It supplies no product evidence and does not change the setup for users.

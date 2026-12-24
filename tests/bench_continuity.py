@@ -19,6 +19,133 @@ def metrics(values):
             "max": round(max(values), 5)}
 
 
+LIMIT = 8_000
+
+
+def size(text):
+    return len(text.encode("utf-8"))
+
+
+def estimate(n):
+    return (n + 2) // 3
+
+
+def measure(db, targets, limit=LIMIT):
+    """Split the original benchmark sample. The index cannot supply a hit."""
+    excerpts, numbers, _ = codexp.sample(db, limit, set())
+    refs, rendered = {}, ""
+    if hasattr(codexp, "continuity"):
+        state = codexp.continuity.from_archive(db, numbers)
+        refs = state.packet()["refs"]
+        rendered = state.render(max(0, min(512, limit - size(excerpts) - 1)))
+    prefix = rendered + "\n" if rendered else ""
+    total = size(prefix + excerpts)
+    assert total == size(rendered) + bool(prefix) + size(excerpts) <= limit
+    assert "cross-session-canary" not in excerpts and len(numbers) == len(set(numbers))
+    # Count the first occurrence of each expected phrase, with no overlapping spans.
+    spans, misses = [], []
+    for i, phrase in enumerate(targets):
+        start = excerpts.find(phrase)
+        if start < 0:
+            misses.append(i)
+        else:
+            spans.append((start, start + len(phrase)))
+    spans.sort()
+    assert all(a[1] <= b[0] for a, b in zip(spans, spans[1:]))
+    return {"selected": len(numbers), "ids": numbers, "duplicate_ids": len(numbers)-len(set(numbers)),
+            "bytes": total, "estimate": estimate(total), "excerpt_bytes": size(excerpts),
+            "excerpt_estimate": estimate(size(excerpts)), "index_bytes": size(rendered),
+            "separator_bytes": int(bool(prefix)), "index_estimate_delta": estimate(total)-estimate(size(excerpts)),
+            "target_bytes": sum(size(excerpts[a:b]) for a, b in spans),
+            "targets": len(targets), "omissions": misses, "refs": refs,
+            "generated_lines": excerpts.count("+ index lockfile entry")}
+
+
+# A None entry denotes a real JSONL compaction boundary in the synthetic history.
+CASES = {
+    "short": [
+        ("user", "Please check the toolbar spacing."),
+        ("assistant", "The left inset is eight pixels."),
+    ],
+    "pt": [
+        ("user", "Objetivo: migrar as consultas."),
+        ("user", "Eu prefiro PostgreSQL."),
+        ("assistant", "Sugiro trocar para MySQL."),
+        ("user", "Exemplo fictício: neste teste usamos MySQL."),
+        ("user", "Restrição: manter as chaves antigas."),
+        ("user", "Próximo passo: revisar os índices."),
+    ],
+    "en": [
+        ("user", "Goal: preserve the offline importer."),
+        ("user", "Decision: use PostgreSQL."),
+        ("assistant", "I suggest MariaDB."),
+        ("user", "Replace PostgreSQL with MySQL."),
+        ("user", "Replace MySQL with SQLite."),
+        ("user", "Open question: can a tablet load the archive?"),
+    ],
+    "tasks": [
+        ("user", "Objetivo: manter a fila de entregas."),
+        ("user", "Decidimos usar Redis."),
+        ("user", "Restrição: nenhuma chamada externa."),
+        None,
+        ("user", "Goal: upgrade the reporting database."),
+        ("user", "I prefer PostgreSQL."),
+        ("assistant", "I suggest using MongoDB."),
+        None,
+        ("user", "Vamos abandonar PostgreSQL e utilizar MySQL."),
+        ("user", "Next step: check both workloads."),
+    ],
+    "quoted": [
+        ("user", "Decision: use SQLite."),
+        None,
+        ("user", '"Replace SQLite with PostgreSQL."'),
+        ("assistant", "Replace SQLite with MySQL."),
+        ("user", "Replace SQLite with MySQL if approved."),
+        ("user", "Bloqueio: falta aprovação."),
+    ],
+    "diff": [
+        ("user", "Goal: preserve the uploader."),
+        ("assistant", "Build diff\n" + "+ index lockfile entry\n" * 250),
+        ("user", "Rejected: retrying writes because a commit may already exist."),
+        None,
+        ("user", "Next step: inspect the receipt."),
+    ],
+}
+
+
+def conversation(name, sid, other):
+    events, targets, parent = [], [], None
+    for i, message in enumerate(CASES[name], 1):
+        mid = f"step-{i}"
+        if message is None:
+            event = row(sid, mid, "system", subtype="compact_boundary", logicalParentUuid=parent)
+        else:
+            role, text = message
+            event = row(sid, mid, role, text, parent)
+            if not text.startswith("Build diff\n"):
+                targets.append(text)
+        events.append(event)
+        parent = mid
+    events.append(row(other, "unrelated", "user", "Use cross-session-canary"))
+    return events, targets
+
+
+def comparisons(root):
+    results = {}
+    for name in CASES:
+        case = root / name
+        sid, other = (str(uuid.uuid4()) for _ in range(2))
+        source = case / "projects" / "-synthetic" / (sid + ".jsonl")
+        source.parent.mkdir(parents=True)
+        events, targets = conversation(name, sid, other)
+        source.write_bytes(b"".join(map(line, events)))
+        archive = case / "fresh.sqlite3"
+        h.ingest(source, archive, sid, case)
+        with h.read_archive(archive) as db:
+            results[name] = measure(db, targets)
+    return results
+
+
 def quality(root):
     # Short, known facts interleaved with generated diffs, repeated tool output and a side conversation.
     sid, other = (str(uuid.uuid4()) for _ in range(2))
@@ -56,26 +183,13 @@ def quality(root):
     archive = root / "fresh.sqlite3"
     start = time.perf_counter()
     report = h.ingest(source, archive, sid, root)
-    with h.read_archive(archive) as db:
-        output, numbers, _ = codexp.sample(db, 8000, set())
-        refs = {}
-        if hasattr(codexp, "continuity"):
-            state = codexp.continuity.from_archive(db, numbers)
-            refs = state.packet()["refs"]
-            rendered = state.render(min(512, 8000 - len(output.encode()) - 1))
-            if rendered:
-                output = rendered + "\n" + output
-    elapsed = time.perf_counter() - start
     targets = ("sunrise", "wire v2", "I prefer PostgreSQL", "I suggest using SQLite",
                "Fictional example", "Rejected: browser storage", "stay server-side", "Replace PostgreSQL with MySQL",
                "FAILED test_timeout.py", "842 passed, 3 failed", "rerun the timeout case")
-    misses = [n for n, phrase in enumerate(targets) if phrase not in output]
-    assert len(output.encode()) <= 8000 and "cross-session-canary" not in output
-    return {"raw": source.stat().st_size, "archive": archive.stat().st_size, "indexed_rows": report["preserved"],
-            "selected": len(numbers), "bytes": len(output.encode()), "estimate": (len(output.encode())+2)//3,
-            "targets": len(targets), "omissions": misses, "duplicate_ids": len(numbers)-len(set(numbers)),
-            "seconds": round(elapsed, 6), "rss": peak_rss(), "refs": refs,
-            "generated_lines": output.count("+ index lockfile entry")}
+    with h.read_archive(archive) as db:
+        result = measure(db, targets)
+    return dict(result, raw=source.stat().st_size, archive=archive.stat().st_size,
+                indexed_rows=report["preserved"], seconds=round(time.perf_counter()-start, 6), rss=peak_rss())
 
 
 def scale(root):
@@ -137,7 +251,7 @@ def pending(root):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("case", choices=["quality", "pending", "scale"])
+    parser.add_argument("case", choices=["quality", "comparisons", "pending", "scale"])
     parser.add_argument("--repeat", type=int, default=3, choices=[1, 2, 3, 5])
     args = parser.parse_args()
     for _ in range(args.repeat):

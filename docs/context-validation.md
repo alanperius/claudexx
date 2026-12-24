@@ -29,7 +29,7 @@ The test never borrows real authentication. The Zsh wrapper is synthetic. The na
 
 ## Selection quality
 
-Run the candidate's [synthetic benchmark](../tests/bench_continuity.py) with `PYTHONPATH` pointing to one version's plugin at a time. Use an empty disposable home and temporary directory. Cases `quality`, `scale` and `pending` default to three repetitions. Use [bench_sqlite.py](../tests/bench_sqlite.py) separately with sizes `1 10 100 500 1000`. Keep large runs off paid runners. These are measurements of individual stages. Model comprehension and billed tokens are unmeasured.
+Run the candidate's [synthetic benchmark](../tests/bench_continuity.py) with `PYTHONPATH` pointing to one version's plugin at a time. Use an empty disposable home and temporary directory. Cases `quality`, `comparisons`, `scale` and `pending` default to three repetitions. Use [bench_sqlite.py](../tests/bench_sqlite.py) separately with sizes `1 10 100 500 1000`. Keep large runs off paid runners. These are measurements of individual stages. Model comprehension and billed tokens are unmeasured.
 
 The quality fixture uses 309,064 input bytes, 90 retained rows, 376,832 bytes of SQLite storage and the same 8,000-byte selection limit. It includes a test failure in a long log, a generated diff, two compaction boundaries, a competing conversation and 11 expected strings. The candidate includes its short reference index when it fits.
 
@@ -41,13 +41,42 @@ The quality fixture uses 309,064 input bytes, 90 retained rows, 376,832 bytes of
 | Duplicate row IDs / foreign canary hits | 0 / 0 | 0 / 0 |
 | Excerpts selected | 7 | 10 |
 | Selected bytes / estimated tokens | 1,268 / 423 | 1,566 / 522 |
-| Median import plus selection in ms (range) | 15.95 (14.95–21.95) | 15.23 (13.98–15.34) |
+| Median fixture processing in ms (range) | 13.49 (11.61–16.99) | 16.75 (14.45–19.11) |
 
-Recovered additional evidence included the old preference, assistant suggestion, failing test and final test counts. Estimated size **increased by 99 tokens** while repeated generated lines decreased. Tests separately check English and Portuguese decisions, hypothetical examples and unsupported claims. A mention alone is insufficient to confirm a decision. A command exit code alone is insufficient to count successful tests.
+### Where the extra tokens went
+
+The same 8,000-byte limit applies in both versions. Count UTF-8 bytes first, then round the total up at three bytes per estimated token. Count the first occurrence of each non-overlapping target in the excerpts only. The index cannot supply a hit.
+
+| Component of the mixed sample | 1.0.1 bytes | Candidate bytes | Change |
+| --- | ---: | ---: | ---: |
+| Matched target phrases | 123 | 206 | +83 |
+| Other excerpt text, row headers and separators | 1,145 | 1,078 | −67 |
+| Excerpts together | 1,268 | 1,284 | +16 |
+| Structured index plus one newline | 0 | 282 | +282 |
+| Combined sample | 1,268 | 1,566 | +298 |
+
+The four additional matches were the earlier preference, assistant suggestion, failing test and final test counts. Their literal spans added 83 bytes. The rest of the excerpts shrank by 67 bytes, so excerpts alone went from 423 to 428 estimated tokens. Adding the 281-byte index and its separator brought the candidate to 522. Of the **99 extra estimated tokens**, 5 were the net change in excerpts and 94 were the index. The matched spans are a narrow measure of evidence. Other text can still be useful. This benchmark excludes the normal transfer header, instructions, workspace report and transport encoding.
+
+### Additional samples
+
+Run `comparisons` with the same benchmark script against each package. Each row represents a separate synthetic conversation. Three repetitions gave identical selection sizes and coverage. Tests use an unrelated session marker and check that uncertain choices stay unconfirmed.
+
+| Conversation | Matches, stable → candidate | Estimated tokens, stable → candidate | Candidate index contribution |
+| --- | ---: | ---: | ---: |
+| Plain short exchange | 2 → 2 | 45 → 45 | 0 |
+| Portuguese preference, hypothesis and suggestion | 6 → 6 | 134 → 205 | 71 |
+| English decisions replaced twice | 6 → 6 | 129 → 194 | 65 |
+| Quoted, suggested and conditional changes | 5 → 5 | 110 → 174 | 64 |
+| Two tasks and two compaction boundaries | 7 → 8 | 171 → 269 | 71 |
+| Repetitive generated diff | 3 → 3 | 337 → 175 | 57 |
+
+The six additional samples went from 29/30 to 30/30 matches and from 926 to 1,062 estimated tokens. Excerpts alone fell from 2,775 to 2,200 bytes. The index adds a measurable cost on short, decision-heavy conversations even when all target phrases were already present. The generated diff became smaller. These samples do not predict savings for other workloads or measure whether a model understands the evidence.
+
+The two-task example exposed a short Portuguese constraint that both 1.0.1 and the initial candidate missed before compaction. The ranking preview contains JSON escapes for accents. The updated scorer recognizes those labels and their decomposed forms without changing the saved text, score threshold or context budget. The selected constraint has one evidence reference. A preference or a suggestion remains distinct from an explicit replacement.
 
 ## Storage and latency
 
-Three local samples per size. Each cell gives the stable median followed by the candidate median. Parentheses show observed min–max wall seconds for import. Host load varied between runs. Archive sizes use decimal MB. Reopening identical input parsed zero new bytes in every run and still verified the source.
+These scale measurements compare 1.0.1 against the initial candidate at `91e2aadd`, before the Portuguese accent fix. Three local samples per size. Each cell gives the stable median followed by the candidate median. Parentheses show observed min–max wall seconds for import. Host load varied between runs. Archive sizes use decimal MB. Reopening identical input parsed zero new bytes in every run and still verified the source.
 
 | Nominal MB | Initial import seconds | Reopen seconds | Append ~4 MB seconds | Selection seconds | Peak RSS MB | Initial archive MB, both |
 | ---: | --- | --- | --- | --- | --- | ---: |

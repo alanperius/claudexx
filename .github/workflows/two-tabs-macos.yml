@@ -5,6 +5,14 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      image:
+        description: Apple Silicon image
+        type: choice
+        default: macos-26
+        options:
+          - macos-26
+          - xcode-27
 
 permissions:
   contents: read
@@ -17,9 +25,8 @@ jobs:
   resume:
     if: github.repository == 'alanperius/claudexx'
     name: Native two-tab transfer and recovery
-    # Cover the newer Apple Silicon image in PRs and retain macOS 26 on main.
-    # Both labels are standard hosted runners for this public repository.
-    runs-on: ${{ github.event_name == 'pull_request' && 'xcode-27' || 'macos-26' }}
+    # The required path uses macOS 26. Dispatch can also check the newer image.
+    runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.image == 'xcode-27' && 'xcode-27' || 'macos-26' }}
     timeout-minutes: 22
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -33,6 +40,7 @@ jobs:
         shell: bash
         env:
           CLAUDEXX_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          REQUESTED_IMAGE: ${{ inputs.image }}
           FIXTURE_ARCH: arm64
           FIXTURE_RUNNER_ARCH: ARM64
           CODEX_ARCH: aarch64
@@ -52,9 +60,9 @@ jobs:
           darwin_version=$(/usr/bin/uname -r)
           image_os=${ImageOS:-unreported}
           image_version=${ImageVersion:-unreported}
-          case "$GITHUB_EVENT_NAME" in
-            pull_request) mac_major=27; darwin_major=27 ;;
-            push|workflow_dispatch) mac_major=26; darwin_major=25 ;;
+          case "$GITHUB_EVENT_NAME:$REQUESTED_IMAGE" in
+            pull_request:|push:|workflow_dispatch:macos-26) mac_major=26; darwin_major=25 ;;
+            workflow_dispatch:xcode-27) mac_major=27; darwin_major=27 ;;
             *) exit 1 ;;
           esac
           if ! [[ "$product_version" =~ ^${mac_major}(\.[0-9]+){1,2}$ && "$build_version" =~ ^[0-9A-Za-z]{1,24}$ &&
@@ -248,14 +256,14 @@ jobs:
           VERIFY
 
       - name: Set up Node.js
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
           node-version: '22'
           package-manager-cache: false
 
       - name: Run the POSIX suite on Apple Silicon
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
         timeout-minutes: 8
         env:
           PYTHONPATH: plugins/claudexx:.

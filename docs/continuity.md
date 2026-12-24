@@ -2,7 +2,7 @@
 
 ## Try a transfer
 
-The [installation guide](install.md) uses the stable branch. The features below require the candidate in both profiles. Keep using your Claude and Codex tabs. No manual service, extra account or model call is required for these checks.
+Follow the [candidate installation steps](install.md#checking-a-11-candidate-installation) in separate test profiles for both clients. The default installation tracks stable releases. Keep using your Claude and Codex tabs. No manual service, extra account or model call is required for these checks.
 
 1. In the Claude conversation you want to continue, run `/to-codex --preview` if you want to inspect the proposed transfer first.
 2. Run `/to-codex`. Check any workspace warning. Paste the displayed resume command in the second tab, or continue in the already linked Codex session when supported. Keep the same profiles and Codex home. Follow [the two-tab instructions](install.md#two-tabs-on-apple-silicon) on Apple Silicon.
