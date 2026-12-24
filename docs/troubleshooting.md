@@ -173,3 +173,9 @@ fixtures. For an App Server you started yourself, use the explicit attachment
 command above without changing daemon settings. [Earlier Windows attachment check](https://github.com/alanperius/claudexx/actions/runs/49695718995)
 
 [Codex 0.178.0 daemon documentation](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/app-server-daemon/README.md)
+
+## A warning or missing preview in 1.1
+
+Run `/to-codex --doctor` in the original Claude tab. If a cache or hook is missing, verify both installed versions, restart the affected tab after updating and check Codex hook trust. An interactive alias can work even if a subprocess cannot resolve it. Confirm the selected profile, Codex home and session directory. Do not change sandbox or approval rules to fix a missing command.
+
+Review an overlap warning against your local Git diff. For a changed physical workspace, reopen the original worktree. A fresh preview of a large transcript may require a previously verified archive. Wait for a running Codex turn to finish before previewing a return. See [preview limits and recovery](continuity.md).

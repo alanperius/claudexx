@@ -3,10 +3,15 @@
 from collections import Counter
 from functools import lru_cache
 import hashlib
+import re
+import unicodedata
 import time
 
 # Signals are ranking hints. They never decide what is kept in the archive.
 SIGNALS = (
+    (10, ("prefer", "prefiro", "suggest", "sugiro", '"error": true', "replace ", "let's drop ", "abandonar ", "we will abandon ", "goal:", "objetivo:",
+          "next step:", "próximo passo:", "rejected:", "rejeitado:", "discarded:", "restrição:",
+          "constraint:", "failed", "error:", "falhou", "erro:", "traceback", "decision:", "decisão:")),
     (5, ("decis", "decid", "escolh", "justific", "reason", "chose", "prefer")),
     (5, ("requisit", "restri", "corrig", "corre", "must", "required", "constraint", "preserv")),
     (4, ("alternativ", "descart", "abandon", "trade-off", "rejeit", "reject")),
@@ -24,11 +29,22 @@ def descriptors(db, after):
            FROM records WHERE lane != 'other' AND seq > ? ORDER BY seq""", (after,))
 
 
+# The archive serializes non-ASCII text as JSON escapes. The preview may
+# end mid-token, so never parse it as a complete record. Only fold accents
+# needed for the Portuguese labels, leaving literal backslash escapes alone.
+# Match a backslash first so plain text can be skipped, then exclude pairs.
+LABEL_ESCAPE = re.compile(r"\\(?<!\\\\)u(00[ce][37]|00[df]3|030[13]|0327)")
+
+
 def ranking(role, preview):
     base = BASE.get(role, 0)
     if role == "user" and len(preview) < 112:
         base = 1
     lower = preview.lower()
+    if "\\u0" in lower and ("restri" in lower or "decis" in lower or "pr" in lower):
+        lower = LABEL_ESCAPE.sub(lambda match: chr(int(match[1], 16)).lower(), lower)
+    if not lower.isascii():
+        lower = unicodedata.normalize("NFC", lower)
     return base + sum(weight for weight, words in SIGNALS if any(word in lower for word in words))
 
 
@@ -77,6 +93,36 @@ def ordered(mandatory, ranked):
         iterators = continuation
 
 
+FAILURE = re.compile(r"(?i)\b(?:error|failed|failures?|traceback|exception|assertionerror|falha|erro)\b")
+
+
+def compact_output(text, size):
+    """Quote actual lines, without interpreting a log as a successful build."""
+    if len(text) <= size:
+        return text
+    # Keep both ends. Include middle diagnostics even inside repeated installer output.
+    candidates = []
+    end = len(text) - size // 4
+    for match in FAILURE.finditer(text, size // 5, end):
+        pos = match.start()
+        first = text.rfind("\n", max(0, pos - 80), pos) + 1
+        first = max(pos - 80, first)
+        stop = text.find("\n", match.end(), min(end, pos + 120))
+        line = text[first:stop if stop >= 0 else pos + 120].strip()
+        if line and line not in candidates:
+            candidates.append(line)
+        if len(candidates) >= 4:
+            break
+    if not candidates:
+        return text
+    gap = "\n[… historical excerpts …]\n"
+    section = "\n".join(candidates)[:size // 2]
+    room = (size - len(section) - 2 * len(gap)) // 2
+    if room < 32:
+        return text
+    return gap.join((text[:room], section, text[-room:]))
+
+
 def choose(db, budget, seen, *, after=0, fingerprints=(), render, body_text, metrics=None):
     if budget <= 0:
         return "", [], 0
@@ -108,13 +154,23 @@ def choose(db, budget, seen, *, after=0, fingerprints=(), render, body_text, met
             dedup_time += time.perf_counter_ns() - step
             continue
         body = body_text(row)
-        signature = hashlib.blake2b(body.encode("utf-8"), digest_size=16).digest()
+        # Identical human statements and short results can be independent events.
+        # Compress only long, repeated output in the selected view.
+        signature = ((role, hashlib.blake2b(body.encode("utf-8"), digest_size=16).digest())
+                     if role in {"tool", "assistant"} and len(body) > 2048 else (role, seq))
         if signature in body_signatures:
             counts["context_duplicate_text"] += 1
             dedup_time += time.perf_counter_ns() - step
             continue
         dedup_time += time.perf_counter_ns() - step
         limit = limits[role]
+        if role == "tool" and len(body) > limit:
+            limit = min(limit, max(200, allowed - 112))
+            body = compact_output(body, limit)
+        elif role == "assistant" and len(body) > limit:
+            # Compact generated runs only. All omitted text remains in the archive.
+            body = re.sub(r"(?m)^(?P<line>[+ -][^\n]{4,200}\n)(?P=line){4,}",
+                          r"\g<line>[identical lines omitted]\n", body)
         excerpt = render(row, size=limit, tail=True, value=body)
         step = time.perf_counter_ns()
         cost = len(excerpt.encode("utf-8")) + 16

@@ -1,6 +1,13 @@
 # Changelog
 
-## 1.0.1 (unreleased)
+## 1.1.0-beta.1 (candidate)
+
+- Added a bounded, local [task index and worktree checks](docs/continuity.md) for the existing two-tab handoff.
+- Added optional transfer previews and local Doctor checks in Claude. Return previews also work in Codex with the trusted hook.
+- Improved selection of diagnostic lines and reuse of pending return history. The [validation notes](docs/context-validation.md) include CPU, storage and selection trade-offs.
+- Preserved both native agents' permission controls and the independent Push and Pull workflows.
+
+## 1.0.1
 
 - Restore the two-tab Apple Silicon guide. Run `/to-codex` and paste the result in the other tab.
 - Show the command first and verify macOS clipboard readback. Add [one-time recovery](docs/troubleshooting.md#codex-cannot-start-on-macos) for restricted terminals.

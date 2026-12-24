@@ -97,3 +97,9 @@ The managed cleanup preserves linked state, receipts and backups. For removal
 details, read [storage and retention](commands.md#local-storage-and-retention)
 and [uninstallation](install.md#check-versions-update-or-uninstall). Native
 agent history and any provider copies follow the agent’s own controls.
+
+## Continuity metadata in the candidate
+
+The private binding can retain task references, worktree identity, branch, revision, relevant relative paths and file metadata fingerprints. The overlap warning adds aggregate counts and change indicators to historical evidence. Existing conversation excerpts, project metadata and file operations may still contain paths. Keep the state directory private. Removal of a plugin does not erase it.
+
+The preview shows aggregates. It never advances delivery state. [Doctor](continuity.md#preview-and-doctor) does not read authentication data, post diagnostics or change configuration. Inspect a report before attaching it to an issue. Do not attach raw histories, profile files or receipt payloads.

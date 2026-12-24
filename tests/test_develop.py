@@ -271,6 +271,22 @@ class DevelopTest(unittest.TestCase):
                 self.assertEqual(self.state_path.read_bytes(), original)
                 self.assertEqual(list(self.directory.glob("*.return.json")), [])
 
+    def test_balanced_chain_keeps_legacy_reader_and_all_checksums(self):
+        evidence, receipts = [], []
+        for n in range(65):
+            evidence.append({"kind": "userMessage", "text": "same body", "item": str(n)})
+            value = bridge.prepare(self.directory, self.state, self.state_path, evidence,
+                                   ({"id": str(n), "digest": "fixture"}, []), [], push=True)
+            receipts.append((value["receipt"], value["checksum"]))
+        for n, (rid, checksum) in enumerate(receipts, 1):
+            with patch.object(bridge, "read_delta", wraps=bridge.read_delta) as reader:
+                packet = bridge.archived_packet(self.directory, self.sid, rid)
+                self.assertEqual(packet["records"], evidence[:n])
+                self.assertEqual(packet["checksum"], checksum)
+                self.assertLessEqual(reader.call_count, n.bit_length())
+        with patch.object(bridge, "read_delta", side_effect=ValueError):
+            self.assertEqual(bridge.segment_base(self.directory, value, evidence + [{}]), (None, 0))
+
     def test_return_archive_keeps_old_ids_and_a_backward_compatible_active_receipt(self):
         evidence, receipts = [], []
         with self.return_fixture():
@@ -688,6 +704,30 @@ class DevelopTest(unittest.TestCase):
             self.assertEqual(state["return_checkpoint"]["last_receipt"], old["receipt_id"])
             self.assertEqual(state["next_prompt_receipt"], state["return_pending"]["receipt"])
 
+    def test_preview_reads_only_finalized_turns_and_never_arms_a_return(self):
+        with self.return_fixture([native_turn("one", message("u1", "userMessage", "Preview-only marker"))]) as server:
+            for n in (0, 1):
+                if n:
+                    c.prepare_return(self.tid, None, source_id=self.sid)
+                def contents():
+                    return {p.name: p.read_bytes() for p in self.directory.iterdir() if p.is_file()}
+                untouched = contents()
+                with patch.object(c, "copy_launch_command", side_effect=AssertionError):
+                    report = self.return_event(pull=True, command_args="--preview")["inspection"]
+                    self.assertIn(f"Pending records: {n}", report)
+                    self.assertIn(f"beyond pending: {1-n}", report)
+                    self.assertNotIn("Preview-only marker", report)
+                    from codexp_cli import codex_plugin
+                    with (patch.object(codex_plugin, "bound_origin", return_value=(self.profile, self.sid)),
+                          patch.object(c, "codex_home", return_value=self.root)):
+                        for prefix in ("$to-claude", "$claudexx:to-claude"):
+                            event = {"session_id": self.tid, "turn_id": "empty", "prompt": prefix + " --preview"}
+                            answer = codex_plugin.hook_result(event, copy=True)
+                            self.assertIs(answer["continue"], False)
+                            self.assertEqual(answer["systemMessage"], report)
+                self.assertEqual(contents(), untouched)
+                self.assertLessEqual(set(server.calls), {"thread/read", "thread/turns/list"})
+
     def test_return_is_incremental_bound_and_ignores_roundtrip_echoes(self):
         server = Native(self.tid, [
             native_turn("turn-1", message("u1", "userMessage", "Keep all requests idempotent."),
@@ -731,7 +771,7 @@ class DevelopTest(unittest.TestCase):
         self.assertEqual(report["preserved"], 2)
         self.assertTrue(all(entry["lane"] == "active" for entry in database.rows.values()))
 
-    def test_ten_round_trips_keep_only_each_directions_new_evidence(self):
+    def test_twenty_round_trips_keep_only_each_directions_new_evidence(self):
         server = Native(self.tid)
         records = []
         delivered = {}
@@ -749,7 +789,7 @@ class DevelopTest(unittest.TestCase):
                 self.assertEqual(handler(self.profile), 0)
             return json.loads(output.getvalue()) if output.getvalue() else None
 
-        for index in range(10):
+        for index in range(20):
             decision = f"Independent Codex decision {uuid.uuid4().hex}."
             follow_up = f"Independent Claude decision {uuid.uuid4().hex}."
             server.turns.append(native_turn(f"turn-{index}",
@@ -786,7 +826,7 @@ class DevelopTest(unittest.TestCase):
             self.assertNotIn(decision, excerpts)
             delivered.update(h.markers(database, selected))
             after = report["preserved"]
-        self.assertEqual(len(delivered), 10)
+        self.assertEqual(len(delivered), 20)
         self.assertEqual(self.state["thread_id"], self.tid)
 
     def test_return_hook_only_attaches_to_explicit_validated_session(self):
@@ -997,6 +1037,71 @@ class DevelopTest(unittest.TestCase):
             with self.assertRaisesRegex(h.TransferError, "Claude profile was not confirmed"):
                 c.prepare_return(self.tid, "fixture-claude", source_id=self.sid, hook_turn="fixture")
             self.assertNotIn("return_pending", json.loads(self.state_path.read_bytes()))
+
+    def test_refresh_refuses_another_workspace_before_server_or_injection(self):
+        other = self.root / "other"
+        other.mkdir()
+        self.state["workspace_v1"] = c.workspace.capture(self.root, {}, None)
+        h.atomic_json(self.state_path, self.state)
+        saved = self.state_path.read_bytes()
+        args = SimpleNamespace(refresh_context=True, preview=False, mode="max", summarize=False,
+                               from_claude=self.sid, resume_codex=None, lock_wait=0)
+        with (patch.object(c, "codex_executable", return_value="fictional"),
+              patch.object(c, "actual_dir", return_value=self.root),
+              patch.object(c, "announce_privacy"), patch.object(h, "find_source"),
+              patch.object(h, "ingest", return_value={"classification": 2}),
+              patch.object(h, "read_archive", return_value=contextlib.nullcontext(None)),
+              patch.object(c, "worktrees", return_value=(other, [])),
+              patch.object(c, "inject", side_effect=AssertionError),
+              self.assertRaisesRegex(h.TransferError, "physical workspace changed")):
+            c.refresh_context(args, Progress("max", quiet=True))
+        self.assertEqual(self.state_path.read_bytes(), saved)
+
+    def test_legacy_refresh_cannot_adopt_another_or_missing_workspace(self):
+        other = self.root / "other"
+        other.mkdir()
+        self.state["cwd"] = str(self.root)
+        h.atomic_json(self.state_path, self.state)
+        saved = self.state_path.read_bytes()
+        args = SimpleNamespace(refresh_context=True, preview=False, mode="max", summarize=False,
+                               from_claude=self.sid, resume_codex=None, lock_wait=0)
+        with (patch.object(c, "codex_executable", return_value="fictional"),
+              patch.object(c, "actual_dir", return_value=self.root),
+              patch.object(c, "announce_privacy"), patch.object(h, "find_source"),
+              patch.object(h, "ingest", return_value={"classification": 2}),
+              patch.object(h, "read_archive", return_value=contextlib.nullcontext(None)),
+              patch.object(c, "worktrees", return_value=(other, [])),
+              patch.object(c, "inject", side_effect=AssertionError),
+              self.assertRaisesRegex(h.TransferError, "another workspace")):
+            c.refresh_context(args, Progress("max", quiet=True))
+        self.assertEqual(self.state_path.read_bytes(), saved)
+
+        c.workspace.guard(self.state, self.root)
+        with (patch.object(c, "AppServer", side_effect=AssertionError),
+              self.assertRaisesRegex(h.TransferError, "another workspace")):
+            c.inject(args, Progress("max", quiet=True), "synthetic", {}, self.directory,
+                     {"uuid": self.sid}, self.state, self.state_path, other, [], False)
+        self.state["cwd"] = str(self.root / "missing")
+        h.atomic_json(self.state_path, self.state)
+        saved = self.state_path.read_bytes()
+        with self.assertRaisesRegex(h.TransferError, "missing or redirected"):
+            c.load_binding(self.state_path, self.sid, None)
+        self.assertEqual(self.state_path.read_bytes(), saved)
+
+    def test_stop_separates_edit_intervals_without_ack(self):
+        with self.return_fixture([native_turn("one", message("a", "userMessage", "fiction"))]):
+            c.prepare_return(self.tid, None, hook_turn="push", source_id=self.sid)
+            self.return_event(prompt_id="the-turn")
+            state = json.loads(self.state_path.read_bytes())
+            state["codex_paths_v1"] = ["sample.py"]
+            h.atomic_json(self.state_path, state)
+            self.return_event("Stop", prompt_id="another")
+            self.assertTrue(c.workspace.shared_paths(json.loads(self.state_path.read_bytes())))
+            self.return_event("Stop", prompt_id="the-turn")
+            final = json.loads(self.state_path.read_bytes())
+            self.assertFalse(c.workspace.shared_paths(final))
+            self.assertEqual(state["return_pending"], final["return_pending"])
+            self.assertNotIn("return_checkpoint", final)
 
     def test_refresh_updates_existing_thread_with_preview_and_no_repeat(self):
         db, report = converted(self.sid, [

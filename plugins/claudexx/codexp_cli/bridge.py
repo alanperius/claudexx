@@ -13,7 +13,7 @@ import stat
 import sys
 import uuid
 
-from . import delivery, history as h
+from . import continuity, delivery, history as h, workspace
 from .platform_paths import launcher_command, shell_command
 
 from .provenance import RETURN_MARKER, RETURN_OUTPUT, RETURN_REVIEW, is_bridge_text, is_lookup_command
@@ -439,6 +439,7 @@ def attempted_prefix(directory, state, value):
 
 
 def note_attempt(state, value, prompt_id):
+    state.pop("workspace_stop_v1", None)
     state["return_attempt"] = {
         "receipt": value["receipt"], "checksum": value["checksum"],
         "digest": state["return_pending"]["digest"],
@@ -462,21 +463,56 @@ def project_evidence(projects):
     ]
 
 
+def segment_base(directory, previous, evidence):
+    """Combine adjacent short segments, leaving all older receipt files intact.
+
+    Walking backwards, every combination at least doubles the new suffix for
+    unit appends to an already balanced chain. Existing readers still see a
+    normal base plus a suffix. Never depend on an unverified skipped segment.
+    """
+    if previous is None:
+        return None, 0
+    base, start = previous["receipt"], len(previous["records"])
+    if not 0 < start < len(evidence) or evidence[:start] != previous["records"]:
+        return None, 0
+    visited = set()
+    try:
+        while base is not None:
+            if base in visited or len(visited) >= 32:
+                return None, 0
+            visited.add(base)
+            segment = checked_segment(read_delta(directory, base))
+            packet, suffix = segment["packet"], segment["suffix"]
+            size = len(suffix)
+            if (packet["receipt"] != base or packet["thread"] != previous["thread"]
+                    or packet["source"] != previous["source"] or segment["count"] != start
+                    or (len(visited) == 1 and packet["checksum"] != previous["checksum"])
+                    or not 0 < size <= start or suffix != evidence[start-size:start]):
+                return None, 0
+            if size > len(evidence) - start:
+                return base, start
+            base, start = segment["base"], start - size
+    except (OSError, KeyError, TypeError, ValueError, AttributeError, h.TransferError):
+        pass
+    return None, 0
+
+
 def store_return(directory, state, evidence, checkpoint, projects, *, previous=None):
     receipt = str(uuid.uuid4())
     source = state["uuid"]
     value = {"receipt": receipt, "source": source, "thread": state["thread_id"],
              "task": state.get("task_id") or source, "records": evidence,
              "verified_projects": project_evidence(projects)}
+    base, start = segment_base(directory, previous, evidence)
+    if state.get("workspace_v1"):
+        paths = set(state.get("codex_paths_v1", []))
+        for record in evidence[len(previous["records"]) if previous else 0:]:
+            if record["kind"] == "fileChange" and record.get("observed_status") == "completed":
+                for item in record.get("paths", []):
+                    if len(paths) < workspace.CAP and (name := workspace.relative(Path(state["cwd"]), item)):
+                        paths.add(name)
+        state["codex_paths_v1"] = sorted(paths)
     value["checksum"] = stable_digest(value)
-    base, start = None, 0
-    if previous is not None:
-        try:
-            delta = read_delta(directory, previous["receipt"])
-            if delta["packet"]["checksum"] == previous["checksum"] and delta["count"] == len(previous["records"]):
-                base, start = previous["receipt"], len(previous["records"])
-        except (OSError, KeyError, TypeError, ValueError, AttributeError, h.TransferError):
-            pass
     delta = {"packet": {key: data for key, data in value.items() if key != "records"},
              "base": base, "count": len(evidence), "suffix": evidence[start:]}
     h.atomic_json(delta_path(directory, receipt), delta)
@@ -522,6 +558,7 @@ def acknowledge(state, state_path, value):
     if pending["receipt"] == receipt:
         pending_packet(state_path.parent, state)
         state.pop("return_pending")
+        state.pop("codex_paths_v1", None)
         state.pop("resume_receipt", None)
         state.pop("next_prompt_receipt", None)
         state.pop("return_attempt", None)
@@ -606,6 +643,9 @@ def render(value, *, initial=False, start=0, offset=0, limit=OVERVIEW_BYTES, lau
     if initial:
         header += "\n" + json.dumps({"verified_projects": project_evidence(value["verified_projects"])}, ensure_ascii=False)
         header = header.encode()[:limit // 3].decode(errors="ignore")
+        summary = continuity.from_receipt(value["records"], record_offset).render(min(512, limit // 12))
+        if summary:
+            header += "\n" + summary
     hint = ""
     if initial:
         hint = "Full evidence: " + shell_command(launcher_command(launcher) + ["return-history", value["source"], value["receipt"]])
