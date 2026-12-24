@@ -18,6 +18,8 @@ SIGNALS = (
     (3, ("test", "valid", "regress", "isolament", "verific")),
     (3, ("pend", "próxim", "pr\\u00f3xim", "next step", "blocked", "bloque", "falh", "failed", "error", "conclu")),
 )
+USER_SIGNALS = ("descartado:", "we decided to use ", "decidimos usar ",
+                "i confirm we will use ", "confirmo o uso de ")
 BASE = {"user": 10, "assistant": 2, "summary": 11, "tool": 0}
 ROLE_ORDER = ("user", "assistant", "summary", "tool")
 ANCHOR_ROLES = ("assistant", "summary")
@@ -45,7 +47,9 @@ def ranking(role, preview):
         lower = LABEL_ESCAPE.sub(lambda match: chr(int(match[1], 16)).lower(), lower)
     if not lower.isascii():
         lower = unicodedata.normalize("NFC", lower)
-    return base + sum(weight for weight, words in SIGNALS if any(word in lower for word in words))
+    return base + sum(weight for weight, words in SIGNALS
+                      if any(word in lower for word in words)
+                      or (role == "user" and weight == 10 and any(word in lower for word in USER_SIGNALS)))
 
 
 def plan(db, after, seen, fingerprints, bands):

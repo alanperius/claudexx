@@ -67,6 +67,8 @@ The plugins copy the resume command when the clipboard is available. The [closed
 
 Use `/to-codex --preview` to see the size and scope before sending. The candidate adds short references to decisions and failures, flags possible overlapping edits, and offers `/to-codex --doctor` for local checks. The usual two-tab transfer stays the same. See [candidate features and rollback](docs/continuity.md).
 
+In beta.2, a long test log is less likely to crowd out an earlier constraint. See [what the benchmark checks](docs/real-context.md).
+
 ## Commands and context
 
 | Command | What it does |

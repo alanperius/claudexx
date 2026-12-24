@@ -1,4 +1,4 @@
-# Claudexx 1.1.0-beta.1 candidate
+# Claudexx 1.1.0-beta.2 candidate
 
 ## Try a transfer
 
@@ -9,6 +9,8 @@ Follow the [candidate installation steps](install.md#checking-a-11-candidate-ins
 3. Finish the Codex turn. Choose **Push** by submitting `$to-claude` alone in Codex with the trusted hook, or **Pull** with `/to-claude` in the original Claude tab. Send your next ordinary Claude message. Either route works independently.
 
 ## Reading the evidence
+
+When a long build log separates a correction from the most recent messages, the beta.2 return overview gives short user decisions and constraints a chance to appear before the log. It also marks folded runs of identical lines. Use the printed return-history command to read the original filtered records. A short overview can still miss a correction. The [continuity benchmark](real-context.md) describes the limits.
 
 A short task index can accompany selected excerpts. References point to Claude archive row numbers or positions in one Codex receipt. They help the recipient locate the original words, including earlier choices, observed failures, constraints and proposed next steps. A reference can point to an older delivery. Use the [history and receipt commands](commands.md) to check details. Filtered material that was never archived cannot be recovered there.
 

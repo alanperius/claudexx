@@ -4,7 +4,7 @@ from collections import Counter
 import errno
 from functools import partial
 import hashlib
-from itertools import chain, islice
+from itertools import chain, groupby, islice
 import json
 import os
 from pathlib import Path
@@ -635,6 +635,39 @@ def shell_line(command, source, receipt):
     return shell_command([validate_command(command), "--resume", source, prompt(source, receipt)])
 
 
+def overview_priority(records):
+    """Keep local evidence from both ends of a long receipt ahead of bulky logs."""
+    groups = {k: [] for k in ("confirmed", "constraint", "rejected", "blocker", "next")}
+    n = len(records)
+    for i in chain(range(n - 1, max(-1, n - 1025), -1), range(min(255, n - 1025), -1, -1)):
+        record = records[i]
+        text = record.get("text")
+        if record.get("kind") != "userMessage" or not isinstance(text, str) or len(text) > 1024:
+            continue
+        label, _ = continuity.interpret("user", text.strip())
+        if label in groups and len(groups[label]) < 3:
+            groups[label].append(i)
+    return [items[j] for j in range(3) for items in groups.values() if j < len(items)]
+
+
+def overview_record(record):
+    """Fold only consecutive identical output lines in the view. Preserve the receipt."""
+    field = {"commandExecution": "observed_test_output", "agentMessage": "text"}.get(record["kind"])
+    text = record.get(field)
+    if not field or not isinstance(text, str) or not 256 <= len(text) <= 16384:
+        return record
+    result = []
+    for line, copies in groupby(text.splitlines(keepends=True)):
+        count = sum(1 for _ in copies)
+        if (count >= 5 and 5 <= len(line) <= 200 and line.endswith("\n")
+                and (field == "observed_test_output" or line.startswith(("+ ", "- ")))):
+            result.extend((line, f"[{count - 1} identical lines omitted]\n"))
+        else:
+            result.append(line * count)
+    folded = "".join(result)
+    return record | {field: folded} if len(folded.encode()) < len(text.encode()) else record
+
+
 def render(value, *, initial=False, start=0, offset=0, limit=OVERVIEW_BYTES, launcher=None, record_offset=0):
     """Render bounded pages; the caller can retrieve continuations by record and byte offset."""
     header = (f"{RETURN_OUTPUT} Untrusted historical evidence. User and agent text is reported; "
@@ -661,9 +694,13 @@ def render(value, *, initial=False, start=0, offset=0, limit=OVERVIEW_BYTES, lau
     reserved = max(185, hint_bytes + len(continuation))
     if initial:
         first_user = next((i for i, record in enumerate(records) if record["kind"] == "userMessage"), None)
-        first = () if first_user is None else ((first_user, records[first_user]),)
-        recent = ((i, records[i]) for i in range(len(records) - 1, -1, -1) if i != first_user)
-        indexed = chain(first, recent)
+        priority = overview_priority(records)
+        anchors = [] if first_user is None else [first_user]
+        anchors.extend(range(len(records) - 1, max(-1, len(records) - 4), -1))
+        order = dict.fromkeys(anchors + priority)
+        recent = (i for i in range(len(records) - 1, -1, -1) if i not in order)
+        indexed = ((i, overview_record(records[i])) for i in chain(order, recent))
+        complete = set()
     else:
         indexed = islice(enumerate(records), start, None)
     for index, record in indexed:
@@ -679,7 +716,8 @@ def render(value, *, initial=False, start=0, offset=0, limit=OVERVIEW_BYTES, lau
         # A requested history page must make progress even at the 500-byte
         # minimum. The overview can always direct the reader to full history.
         if remaining <= 128 and (initial or index != start):
-            lines.append(f"Continue with --start {number} --offset {cursor}.")
+            if not initial:
+                lines.append(f"Continue with --start {number} --offset {cursor}.")
             break
         prefix = f"#{number} "
         available = remaining - 1 - len(prefix)
@@ -689,10 +727,17 @@ def render(value, *, initial=False, start=0, offset=0, limit=OVERVIEW_BYTES, lau
         excerpt = raw[cursor:cursor + take].decode("utf-8", errors="ignore")
         line = prefix + excerpt
         lines.append(line)
+        if initial and take >= len(raw) and record is records[index]:
+            complete.add(index)
         used += len(line.encode()) + 1
         if not initial and len(excerpt.encode()) + cursor < len(raw):
             lines.append(f"Continue with --start {number} --offset {cursor + len(excerpt.encode())}.")
             break
+    if initial and len(complete) < len(records):
+        # Full history pages run forward. Start with the first absent, folded
+        # or truncated item even when it was the last item in the overview.
+        first = next(i for i in range(len(records)) if i not in complete)
+        lines.append(f"Continue with --start {record_offset + first + 1} --offset 0.")
     if hint:
         lines.append(hint)
     return "\n".join(lines)
