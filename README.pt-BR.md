@@ -67,7 +67,7 @@ Os plugins copiam o comando de retomada quando a área de transferência está d
 
 Use `/to-codex --preview` para conferir o tamanho e o que pode ser enviado. A candidata inclui referências a decisões e falhas, avisa sobre possíveis edições sobrepostas e oferece `/to-codex --doctor` para conferir a instalação. O fluxo habitual continua com duas abas. Para conferir a volta antes de enviar, use `/to-claude --preview` no Claude ou `$to-claude --preview` no Codex. [Recursos da candidata e como voltar à versão estável](docs/continuity.md).
 
-Na beta.2, uma restrição antiga tem mais chance de aparecer na volta ao Claude mesmo depois de um log longo. Veja [o que medimos](docs/real-context.md#resumo-em-português).
+A [prévia beta.2](https://github.com/alanperius/claudexx/releases/tag/v1.1.0-beta.2) dá prioridade a restrições antigas diante de logs repetitivos. Veja [o que chegou a cada cliente e como os modelos responderam](docs/real-context.md#resumo-em-português).
 
 ## Comandos e contexto
 

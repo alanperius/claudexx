@@ -21,6 +21,17 @@ Each direction has 24 histories, two languages, two story lines and six sizes. A
 | #22 | Claude | 206 | 14 | 24 | 16 | 2,944 | 167,141 | 55,719 |
 | beta.2 | Claude | 240 | 24 | 48 | 48 | 516 | 150,863 | 50,298 |
 
+Across both directions, stable and beta.2 had the following totals. Each test checks the content available to the receiver, before a model responds.
+
+| Measure | 1.0.1 | Beta.2 |
+| --- | ---: | ---: |
+| Tracked IDs present | 398/480 (82.9%) | 480/480 (100%) |
+| Final choices present | 38/48 | 48/48 |
+| Constraints present | 72/96 | 96/96 |
+| Alternatives with reasons | 42/96 | 96/96 |
+| Repeated noise lines | 3,110 | 516 |
+| Estimated tokens | 75,312 | 75,368 |
+
 The ten target IDs identify the project, format, offline zone, final design, implementation, stub, passing test, failing test, unrun test and next step. A literal mention counts once per field. Rejection reasons require the ID and reason on the same line. The noise measure counts repeated matching synthetic build lines. It does not characterize arbitrary logs.
 
 - Stable omitted both observed test IDs in every forward sample. The candidate spends 27.8% more estimated forward tokens than stable and 1.3% more than beta.1. In return it uses 9.7% fewer than stable. Across these equally weighted directions the totals are 75,312, 80,545, 79,908 and 75,368 respectively.
@@ -55,7 +66,7 @@ The forward test ingests two concurrent transcripts in one folder, includes a wr
 
 ## Repeat locally
 
-Use this revision's [runner](../tests/bench_real_context.py) and [fixture generator](../tests/continuity_cases.py) for all comparisons. Run from this candidate checkout. Set `TREE` to an absolute, clean checkout of each comparison version. Use the same frozen files across versions. The following POSIX example uses a temporary home. Keep the directory private and remove only its own outputs when finished.
+Use this revision's [runner](../tests/bench_real_context.py) and [fixture generator](../tests/continuity_cases.py) for all comparisons. Run from the [beta.2 checkout](https://github.com/alanperius/claudexx/tree/v1.1.0-beta.2) to reproduce these results. Set `TREE` to an absolute, clean checkout of each comparison version. Use the same frozen files across versions. The following POSIX example uses a temporary home. Keep the directory private and remove only its own outputs when finished.
 
 ```sh
 lab=$(mktemp -d)
@@ -88,7 +99,7 @@ The official clients (Codex CLI 0.179.0 and Claude Code 2.1.358) sent each prepa
 
 ### Scoring protocol
 
-Freeze the synthetic truth and scoring rules before any model calls. Randomize opaque IDs and the order of presentation. Use independent sessions with tools disabled and verify client events afterward. Give an independent reviewer only the anonymized answers, scenario key and rubric. Reveal versions and evidence visibility after grading. Use a maximum of 150 words. Score each answer out of 100.
+Freeze the synthetic truth and scoring rules before any model calls. Randomize opaque IDs and the order of presentation. Use independent sessions with tools disabled and verify client events afterward. Give an independent reviewer only the anonymized answers, scenario key and rubric. Reveal versions and evidence visibility after grading. Request at most 150 words. Score each answer out of 100.
 
 | Category | Points | Rule |
 | --- | ---: | --- |
@@ -102,14 +113,52 @@ Freeze the synthetic truth and scoring rules before any model calls. Randomize o
 
 Require exact identifiers ignoring case. Accept paraphrases. Flag reversals, false authorization, missing critical constraints, invented completion, leakage and excessive length separately. A correct admission of missing evidence can still lose factual recall points. Attribute that loss to selection when the needed fact is absent. Ambiguous or clipped content needs manual review. Eight responses would still be an exploratory comparison with a small, patterned sample.
 
-### Model status
+### Authenticated exploratory results
 
-Authenticated comprehension remains unmeasured. GPT-6-Luna with low reasoning and Claude Haiku 5.5 with low effort were the planned targets. The Claude subscription was unavailable to the isolated client. The Codex preflight failed with a permission error before account, quota and model checks. A separate offline launch with account and model cache reads blocked also failed. This does not identify a fault in either agent or establish a requirement for users to start a server.
+The initial isolated login checks stopped before inference. A later run on 25 December 2026 used the official clients on Apple Silicon with existing subscriptions. Codex CLI 0.179.0 requested GPT-6-Luna with low reasoning. Claude Code 2.1.358 requested Haiku 5.5 with low effort. Each attempt requested a fresh session in an empty workspace. The clients received one controlled user message built from the synthetic history by each version's actual selector. This tests the receiver's use of the prepared text. The separate [two-tab tests](development-validation.md#two-tab-release-check) exercise the native transfer path.
 
-No authenticated user messages were submitted. No blind answer scores, provider token counts or inference charges were observed. The tables above quantify available evidence. They cannot establish better model answers.
+QAtestCodex scored seven answers in random order against the frozen key before seeing the version mapping. The reviewer already knew the clients and aggregate offline results. Per-answer model and version labels and evidence visibility were withheld until grading was complete. Scores include four answers with incomplete event verification (†). The 150-word request was a separate flag. We kept the one longer answer and applied the original rubric.
+
+| Scenario | 1.0.1 score / 100 | Beta.2 score / 100 | Words, stable → beta | Client input tokens | Client output tokens |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| A · Luna · changed decisions, PT | 63.5† | 95 | 92 → 101 | 9,199 → 9,418 | 170 → 207 |
+| B · Luna · logs and compaction, EN | 86.5† | Inconclusive | 104 → — | 9,251 → — | 196 → — |
+| C · Haiku · changed decisions, PT | 59.5 | 100† | 167 → 138 | 6,324 → 6,162 | 561 → 2,537 |
+| D · Haiku · logs and compaction, EN | 49† | 69 | 119 → 107 | 6,034 → 6,236 | 897 → 379 |
+| A, C and D only | **57.3 mean** | **88.0 mean** | **378 → 346** | **21,557 → 21,816** | **1,628 → 3,123** |
+
+**One interrupted attempt.** The observer stopped B on beta.2 after a service-tier update differed from the initial setting. No answer or usage was retained. The tier and any usage for that attempt remain unknown. Both B cells are excluded from paired aggregates. All eight attempts counted toward the limit.
+
+**Protocol caveats.** Some notifications could not be classified for stable A, B and D and beta.2 C. The observer could not reconstruct every effective setting or independently verify session uniqueness for C on beta.2. No tool use or model rerouting was observed in the retained answers. Only three answers passed all protocol checks and **no pair** passed them on both sides. Attempt reservations list stable first for A, B and C, and beta.2 first for D. This partial reversal does not control order effects. One attempt per cell, three matched pairs and patterned examples cannot establish statistical superiority or predict results for a particular project.
+
+**Selection and interpretation.** In A the stable packet contained the final design, yet Luna reported a pending action as the decision. In C, Haiku distinguished a replacement from a preference and an assistant suggestion on beta.2. In D the stable packet lacked the final design, both rejection reasons and a named offline restriction. Beta.2 supplied them. Haiku still questioned whether the replacement was final and missed the zone ID, a passing test and an unrun test. The answer respected the offline rule in general terms. The reviewer found no invented completion, false authorization or session crossover in these seven answers.
+
+**What the counters include.** Client input grew 1.2% and output grew 91.8% in the three matched cases. Input includes host context. Claude's total includes new input, cache creation and cache reads. Codex reports a single input total including any cached tokens. No comparable reasoning breakdown was available across clients.
+
+| Haiku case | New input | Cache creation | Cache read |
+| --- | ---: | ---: | ---: |
+| C | 2 → 2 | 5,673 → 3,907 | 649 → 2,253 |
+| D | 2 → 2 | 3,779 → 3,981 | 2,253 → 2,253 |
+
+Luna reported zero cached and reasoning tokens for the scored answers. C alone added 1,976 output tokens while its visible answer shortened by 29 words. A added 37 and D fell by 518. The counters cannot isolate a cause or a financial cost. The offline byte estimates above cover a different population and exclude the question and client context. Neither measurement guarantees savings or full recovery.
+
+### Repeating the assessment
+
+Use the [stable](https://github.com/alanperius/claudexx/tree/v1.0.1) and [beta.2](https://github.com/alanperius/claudexx/tree/v1.1.0-beta.2) plugin checkouts with the same beta.2 benchmark runner. Use the offline commands above to freeze a separate private fictional key for each letter. Export the same case for each version, then keep the key and version mapping out of the clients' workspace.
+
+| Case | Runner case | Direction |
+| --- | --- | --- |
+| A | `pt-choice-50` | `forward` |
+| B | `en-interrupted-100` | `forward` |
+| C | `pt-choice-50` | `return` |
+| D | `en-interrupted-100` | `return` |
+
+For a separately authorized run, pin the model and effort, verify the subscription and isolate each attempt. Record the prepared message digest, word count, usage fields and protocol deviations. Grade without access to the version mapping. Distinguish an unavailable answer from an incorrect answer. New random identifiers, client changes and model variability mean a repeat can produce different answers.
 
 ## Resumo em português
 
-A beta.2 deu prioridade a correções e restrições antigas na volta ao Claude. Em 24 históricos sintéticos por direção, o texto selecionado continha 240 de 240 identificadores em cada sentido. A versão 1.0.1 apresentou 192 na ida e 206 na volta. As mensagens preparadas para o Codex cresceram 27,8% em tokens estimados. Na volta, caíram 9,7%. Somando as duas direções, a diferença foi de 56 tokens estimados a mais em 48 mensagens.
+Nas 48 transferências sintéticas, a seleção passou de 398/480 identificadores (82,9%) na 1.0.1 para 480/480 na beta.2. As decisões finais passaram de 38 para 48, as restrições de 72 para 96 e os motivos de rejeição de 42 para 96. As linhas repetidas caíram de 3.110 para 516. A estimativa total passou de 75.312 para 75.368 tokens, com aumento na ida ao Codex e queda na volta ao Claude.
 
-Os clientes oficiais enviaram as oito entradas a provedores locais simulados. A verificação de login e permissões impediu a avaliação autenticada antes do primeiro turno. A capacidade dos modelos reais de usar essas evidências ainda precisa ser medida.
+Em uma rodada separada, os clientes autenticados receberam mensagens preparadas com dados fictícios. O QAtestCodex conhecia os resultados agregados do teste local e avaliou sete respostas sem saber a versão de cada uma. Uma tentativa foi interrompida. Nos três pares disponíveis, a média passou de 57,3 para 88,0 pontos. Quatro respostas tiveram ressalvas de protocolo e uma passou de 150 palavras. Nenhum par teve validação integral nos dois lados.
+
+O consumo informado pelos clientes aumentou 1,2% na entrada e 91,8% na saída. Um caso do Haiku concentrou o aumento de saída, embora a resposta visível tenha ficado mais curta. O estudo é exploratório. Com essa amostra, não se pode concluir superioridade estatística, recuperação perfeita ou economia garantida.

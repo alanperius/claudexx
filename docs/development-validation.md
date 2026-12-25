@@ -1,6 +1,8 @@
 # Development validation
 
-## 1.1.0-beta.2 candidate
+## 1.1.0-beta.2 pre-release
+
+[The release check](https://github.com/alanperius/claudexx/actions/runs/51864332481) exercised `dc133df3` on macOS 26.7.3 ARM64. Both plugin caches matched the published ZIP. Native clients with a simulated provider covered automatic startup, the copied command, ten paired transfers, ten concurrent sessions and recovery. QAtestCodex reviewed both first-use guides and the installation instructions. The release notes clarified the shell prompt, manual copy if clipboard verification fails, the session directory and hook review before Push. The [authenticated study](real-context.md#authenticated-exploratory-results) measured a different path using prepared messages.
 
 Run the [context continuity benchmark](real-context.md) in disposable profiles. It measures the selected material independently of an optional, blinded model assessment. Never put credentials, user conversations, answer keys or native session logs in a PR. Keep the two-tab workflow, permissions and marketplace rollback checks separate.
 

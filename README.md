@@ -67,7 +67,7 @@ The plugins copy the resume command when the clipboard is available. The [closed
 
 Use `/to-codex --preview` to see the size and scope before sending. The candidate adds short references to decisions and failures, flags possible overlapping edits, and offers `/to-codex --doctor` for local checks. The usual two-tab transfer stays the same. See [candidate features and rollback](docs/continuity.md).
 
-In beta.2, a long test log is less likely to crowd out an earlier constraint. See [what the benchmark checks](docs/real-context.md).
+The [beta.2 pre-release](https://github.com/alanperius/claudexx/releases/tag/v1.1.0-beta.2) gives earlier constraints priority over repetitive logs. See [what reached each client and how the models answered](docs/real-context.md).
 
 ## Commands and context
 
