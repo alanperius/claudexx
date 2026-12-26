@@ -1,4 +1,4 @@
-# Claudexx 1.1.0-beta.2 pre-release
+# Claudexx 1.1.0-beta.3 candidate
 
 ## Try a transfer
 
@@ -22,6 +22,14 @@ In a plain exchange the receiving agent can get just the selected excerpts. When
 
 These are pointers into untrusted history. Use the existing history and return-history commands for details. The [experiment and its limits](adaptive-context.md) cover the development branch. The published beta.1 uses the earlier presentation.
 
+### Reading the beta.3 return
+
+When the index includes a choice, a superseded statement, a rejection or a failure, a complete record can identify a user choice next to the original words. A proposal, plan or report by the agent remains distinct from a recorded command. A historical constraint may have been withdrawn. Check the surrounding messages before relying on it.
+
+For example, the user picked Oak for charts and again for cards. After a clear heading for each task, “Replace Oak with Cedar” in the cards discussion leaves the chart choice alone. Informal task changes can escape detection. A repeated title does not establish that work resumed in the same scope. Check the original words if more than one choice appears.
+
+In the same view and turn, a long repeated test output can refer to an already displayed record. Match the number after `same displayed output as` to the corresponding `#` line. The events keep their own IDs, status and exit codes. The [layout study](return-study.md) explains when the original view is used instead.
+
 ## Workspace warnings
 
 The forward transfer compares a bounded snapshot of the primary worktree against the previous one. It can flag unmerged Git entries, branch or HEAD changes, and file changes without clear authorship. Possible overlap needs a changed path and recent editing evidence on both sides. A timestamp or Git status alone cannot identify who edited a file. Sequential edits can be legitimate.
@@ -43,6 +51,10 @@ A preview leaves the clipboard, links, receipts, injected messages and checkpoin
 The forward preview uses offline size assumptions. A fresh transcript over 32 MiB requires a verified, unchanged archive. The actual native window and packaging overhead can change the selection. Estimates round UTF-8 bytes up at three bytes per token. They do not measure usage reported by a provider. New rows can include evidence that does not fit the selection.
 
 Doctor checks for executable names, physical profile directories, versioned cache and hook files, private storage, endpoint metadata and likely clipboard support. It does not open the clipboard, inspect login credentials or test a live server. Review aliases, CLI versions, hook trust and the active plugin lists in your actual tabs. A matching cache can be inactive. A missing endpoint before first use can be normal. The JSON report omits paths, session IDs, conversations and account information. Review it before sharing voluntarily. Nothing is uploaded.
+
+## Roll back to the published beta.2
+
+Finish the active turns in your test profiles. Keep the same environment and bridge state, including pending receipts. In the clean test checkout used for the two local catalogs, verify and select [beta.2](https://github.com/alanperius/claudexx/releases/tag/v1.1.0-beta.2) at `dc133df317285bac3b4b10de4043ed4ce521260d`. Follow the [Claude](marketplace.md#update-or-roll-back) and [Codex](codex-plugin.md#update-or-roll-back) steps. Confirm both active versions before reopening the same linked sessions. The saved receipt format stays the same. A previously delivered overview remains in the agent's own conversation. Never resend a pending update just because you switched packages.
 
 ## Roll back to 1.0.1
 

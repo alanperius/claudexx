@@ -6,6 +6,8 @@ A build can bury a short correction. In one synthetic example, the user switched
 
 The forward selector gives short decisions and rejection reasons more weight. The return overview keeps the first user record and three recent records ahead of a bounded priority scan. It considers the first 256 and last 1,024 records, taking at most three short user statements in each of five categories. Labels are hints. Long statements, events outside these windows or insufficient space can leave out an important detail. Repeated adjacent test output or diff lines may collapse into one line and an omission count. The filtered receipt stays readable with the original positions and offsets. See [how to look up evidence](commands.md).
 
+The [beta.3 follow-up](return-study.md) reuses the benchmark and examines the earlier responses. All authenticated results on this page refer to 1.0.1 and beta.2.
+
 ## Offline results
 
 Each direction has 24 histories, two languages, two story lines and six sizes. All variants used the same events and a 7,000-byte selection limit. The earlier beta.2 prototype is the merge of PR #22 at `69332710`. Stable is `f011544c` and beta.1 is `6077bb8a`. The last column below counts estimated tokens per message as UTF-8 bytes divided by three, rounded up, then summed. Bytes include guidance and references, excluding the question.

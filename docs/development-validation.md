@@ -1,5 +1,11 @@
 # Development validation
 
+## 1.1.0-beta.3 candidate
+
+Keep the [two-tab release check](#two-tab-release-check), the existing permissions regression and the installed-cache rollback test. Use the [return study](return-study.md) for controlled comparisons against beta.2. Run `tests/run_regression.py` in the same disposable setup as the POSIX jobs. It discovers the [presentation tests](../tests/test_presentation.py) alongside the existing receipt and workspace checks.
+
+A candidate must preserve the evidence in each admitted record. Review any change to the numbering, budget, first omitted record, handling of unknown intent or historical authority. Test mixed command results, distinct invocations, changed turns, retry and acknowledgement. Do not infer model comprehension from the selector or a simulated provider.
+
 ## 1.1.0-beta.2 pre-release
 
 [The release check](https://github.com/alanperius/claudexx/actions/runs/51864332481) exercised `dc133df3` on macOS 26.7.3 ARM64. Both plugin caches matched the published ZIP. Native clients with a simulated provider covered automatic startup, the copied command, ten paired transfers, ten concurrent sessions and recovery. QAtestCodex reviewed both first-use guides and the installation instructions. The release notes clarified the shell prompt, manual copy if clipboard verification fails, the session directory and hook review before Push. The [authenticated study](real-context.md#authenticated-exploratory-results) measured a different path using prepared messages.

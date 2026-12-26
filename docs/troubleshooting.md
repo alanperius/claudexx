@@ -41,6 +41,14 @@ The skill and hooks must be available to the isolated Claude profile. Check vers
 
 Open `/hooks` and review the Claudexx hook, then submit `$claudexx:to-claude` by itself after the current turn. If you prefer to leave the hook disabled, run `/to-claude` in the original Claude tab instead. A new plugin version can require a new trust review. The Codex plugin beta.1 handles the plain shortcut. Use the Claude beta.2 plugin's `/to-claude --show-receipt` for recovery until you also update Codex to beta.2.
 
+## A decision or test result seems to be missing in Claude
+
+Check the record number in the [return overview](continuity.md#reading-the-beta3-return). In beta.3, `same displayed output as` points to another line in that view. It is still a separate event. An exit code describes the command. Read its output before concluding which tests passed, failed or never ran.
+
+Use the full-evidence command for the same receipt to see more filtered history. Some references can point outside the initial view. If the task changed or a constraint was withdrawn, check the later messages before acting. Avoid acknowledging a receipt just to inspect it.
+
+If two tasks used the same name, look for a user heading between them. The index can preserve both historical choices. An earlier choice can appear uncertain when a [gap between excerpts](privacy.md#checking-a-gap-between-choices) is too large to inspect.
+
 ## Return waits or the receipt remains pending
 
 Wait for the Codex turn to finish. For Push, confirm **Ready for your next message** in Codex and send an ordinary message in the original Claude tab. For Pull, run `/to-claude` in that tab and then send your message. Close and reopen the affected tab if it still has the old plugin loaded.

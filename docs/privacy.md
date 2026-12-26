@@ -8,6 +8,14 @@ tool evidence. Structural exclusions and heuristic filters remove recognized
 secret and private content. These filters cover known patterns and can miss
 secrets or sensitive plain text. Review what you choose to transfer.
 
+The [beta.3 return view](return-study.md) rearranges fields of eligible records locally. Labels can identify historical user choices, proposals and reports. They cannot grant permission. The feature makes no network call and sends no extra model request. The receiving agent can still send the selected context to its configured provider on your next turn. Repeated values remain in the filtered receipt even when the initial view includes only one copy.
+
+### Checking a gap between choices
+
+Before marking a choice as superseded, the forward index can check for a change of task in user entries omitted between two excerpts. It uses only the same filtered session archive. It ignores other branches and messages from assistants or tools. Those omitted words and row numbers stay out of the index and transfer. They can prevent a match.
+
+Each reconstruction checks at most 2,048 intervening positions. It opens at most 16 omitted user entries and reads at most 16 KiB of their serialized bodies in total. These are limits on data requested by the program. SQLite also reads database pages and metadata. The index uses [read-only incremental access in Python 3.11 and later](https://docs.python.org/3/library/sqlite3.html#sqlite3.Connection.blobopen). If it cannot check a gap safely, including on an older runtime, the affected earlier reference can appear as uncertain. You can still review its original evidence.
+
 ## What stays on disk
 
 The default state directory on macOS is

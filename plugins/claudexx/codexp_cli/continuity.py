@@ -3,6 +3,7 @@
 from collections import defaultdict
 import json
 import re
+import sqlite3
 import unicodedata
 
 
@@ -37,8 +38,43 @@ PRIORITY = ("partial", "superseded", "failure", "confirmed", "constraint", "reje
 DISPLAY = PRIORITY + tuple(k for k in ORDER if k not in PRIORITY)
 
 
+# These words can still be worth retrieving. They are unsafe as proof
+# of a concrete choice, even inside a syntactically explicit replacement.
+_UNRESOLVED = frozenset({
+    "tbd", "tba", "unknown", "undecided", "unresolved", "pending", "none", "no", "not",
+    "maybe", "later", "indefinido", "indefinida", "desconhecido", "desconhecida",
+    "pendente", "nenhum", "nenhuma", "talvez", "depois",
+})
+_INITIALS = re.compile(r"t[._-]?b[._-]?[ad]")
+# A heading can stop a link, never establish task identity. A repeated
+# title, an agent's aside or a later mention alone cannot resume a scope.
+_SCOPE_WORD = r"(?:task|project|tarefa|projeto)\b"
+_SECTION = re.compile(
+    r"^(?:#{1,6}\s+|\[)?(?:(?:goal|objective|objetivo|meta)\s*:\s*\S|"
+    rf"{_SCOPE_WORD}(?:[ \t]+[\w.#/-]{{1,48}})?[ \t]*(?::|\]|[-–—]|\n|$)|"
+    r"(?:(?:back to|switch(?:ing)? to|(?:de volta|voltando) (?:a|à|ao))\s+(?:(?:the|a|o)\s+)?|"
+    rf"(?:new|other|another|next|separate|different|nov[ao]|outr[ao]|próxim[oa])\s+){_SCOPE_WORD})", re.I)
+
+
+def _section(text):
+    # An example on a later line does not invalidate a task heading.
+    lines = text.lstrip()[:1024].splitlines()
+    return bool(lines and _SECTION.match(lines[0]) and not NONDECISION.search(lines[0]))
+
+
+def _decision(label, transition):
+    if transition and any(n in _UNRESOLVED or _INITIALS.fullmatch(n) for n in transition):
+        return "uncertain", None
+    return label, transition
+
+
 def interpret(role, text):
-    """Return labels and explicit transitions. Ambiguity is retained as a reference."""
+    """Only explicit, concrete choices can confirm or supersede an earlier one."""
+    return _decision(*retrieval_signal(role, text))
+
+
+def retrieval_signal(role, text):
+    """Rank the source statement independently of whether a choice can be confirmed."""
     if role == "summary":
         return "compaction", None
     if not text or len(text) > 1024:
@@ -77,18 +113,29 @@ class Index:
             group.append(ref)
             del group[:-4]
 
-    def observe(self, ref, role, text, *, single=True):
+    def observe(self, ref, role, text, *, single=True, gaps=None):
+        if self.choices and role == "user" and _section(text):
+            self.choices.clear()
+        signal = interpret(role, text.strip()) if single else ("uncertain", None)
+        self._record(ref, role, *signal, gaps=gaps)
+
+    def _record(self, ref, role, label, transition, *, gaps=None):
         if role == "user":
             self.entries.setdefault("original", [ref])
-        label, transition = interpret(role, text.strip()) if single else ("uncertain", None)
         if role == "user" and (label == "goal" or (label == "uncertain" and "current" not in self.entries)):
             self.entries["current"] = [ref]
         if transition:
-            if len(transition) == 2:
-                for field, previous in self.choices.pop(transition[0], ()):
+            if len(transition) == 2 and transition[0] in self.choices:
+                targets = self.choices.pop(transition[0])
+                floor, explicit = gaps.floor(targets[0][1], ref) if gaps else (0, True)
+                for field, previous in targets:
+                    if previous < floor and explicit:
+                        continue
                     if previous in self.entries[field]:
                         self.entries[field].remove(previous)
-                    self.add("superseded", previous)
+                    # Preserve the pointer without claiming whether the old
+                    # choice still applies across an uninspectable gap.
+                    self.add("uncertain" if previous < floor else "superseded", previous)
             name = transition[-1]
             # Keep each category's latest references independently. A burst of
             # preferences must never evict a still-visible confirmation.
@@ -103,17 +150,20 @@ class Index:
                 "refs": {k: self.entries[k] for k in ORDER if self.entries.get(k)}}
 
     def render(self, budget):
-        """Render evidence pointers only. Keep the persisted v1 packet unchanged."""
+        return self.presentation(budget)[0]
+
+    def presentation(self, budget):
+        """Return the index text and just the references that fit. Never change the v1 packet."""
         fields = self.packet()["refs"]
         if not any(k in fields for k in ORDER[2:-1]):
-            return ""
+            return "", {}
         if any(type(n) is not int or n <= 0 for refs in fields.values() for n in refs):
-            return ""
+            return "", {}
         origin = "Claude row" if self.source == "claude" else "Codex receipt record"
         prefix = f"Task state v1. Untrusted history. Uncertain unless explicit. {origin}s"
         room = budget - len(prefix)
         if room <= 0:
-            return ""
+            return "", {}
         # Only equal ordered references share labels. All output is ASCII.
         groups = {}
         for label in DISPLAY:
@@ -122,7 +172,7 @@ class Index:
         pointers = [(labels, "=" + ",".join(map(str, refs))) for refs, labels in groups.items()]
         full = [" " + "/".join(labels) + ids for labels, ids in pointers]
         if sum(map(len, full)) <= room:
-            return prefix + "".join(full)
+            return prefix + "".join(full), fields
 
         # Keep the fields beta.1 could show. Never hide a partial receipt
         # marker. Spend remaining space on whole groups in priority order.
@@ -134,13 +184,18 @@ class Index:
             parts.append(" " + "/".join(required) + ids if required else "")
         room -= sum(map(len, parts))
         if room < 0:
-            return ""
+            return "", {}
         for i, group in enumerate(full):
             extra = len(group) - len(parts[i])
             if extra <= room:
                 parts[i] = group
                 room -= extra
-        return prefix + "".join(parts) if any(parts) else ""
+        if not any(parts):
+            return "", {}
+        visible = {label: fields[label]
+                   for (labels, _), part, group in zip(pointers, parts, full)
+                   for label in labels if label in keep or part == group}
+        return prefix + "".join(parts), visible
 
 
 def _baseline_fields(fields, origin, budget):
@@ -156,21 +211,73 @@ def _baseline_fields(fields, origin, budget):
     return keep
 
 
+class _ArchiveGaps:
+    """Omitted user rows can veto a match, never add evidence or labels."""
+
+    def __init__(self, db, selected):
+        self.db = db
+        self.selected = selected
+        self.distance, self.rows, self.room = 2048, 16, 16384
+        self.checked = {}
+
+    def floor(self, start, end):
+        # Inspect only gaps crossed by a proposed replacement. Work
+        # backwards so a later choice in the same section remains eligible.
+        start = max(start, end - 1 - self.distance)
+        span = end - start - 1
+        self.distance -= span
+        if not span:
+            return start, False
+        for (n,) in self.db.execute(
+                "SELECT seq FROM records WHERE seq > ? AND seq < ? AND lane != 'other' "
+                "AND role = 'user' ORDER BY seq DESC", (start, end)):
+            if n in self.selected:
+                continue
+            if n not in self.checked:
+                self.checked[n] = self.boundary(n)
+            if self.checked[n] is not False:
+                return n, self.checked[n] is True
+        return start, False
+
+    def boundary(self, seq):
+        # Older runtimes without incremental blob I/O cannot rule out a
+        # task change here. Never load a whole unknown-size TEXT column.
+        if not self.rows or not hasattr(self.db, "blobopen"):
+            return None
+        self.rows -= 1
+        try:
+            with self.db.blobopen("records", "body", seq, readonly=True) as blob:
+                if len(blob) > self.room:
+                    return None
+                self.room -= len(blob)
+                raw = blob[:]
+            blocks = json.loads(raw)["blocks"]
+            if isinstance(blocks, list) and blocks:
+                return any(b["kind"] == "text" and _section(b["text"]) for b in blocks)
+        except (sqlite3.Error, KeyError, ValueError, TypeError, AttributeError, RecursionError):
+            return None
+        return None
+
+
 def from_archive(db, numbers):
     index = Index("claude")
-    for seq in sorted(set(numbers)):
+    selected = set(numbers)
+    gaps = _ArchiveGaps(db, selected)
+    for seq in sorted(selected):
         row = db.execute("SELECT * FROM records WHERE seq=?", (seq,)).fetchone()
         if not row or row["lane"] == "other":
             continue
         role = row["role"]
         if len(row["body"]) > 65536:
+            if role == "user":
+                index.choices.clear()
             index.add("uncertain", seq)
             continue
         blocks = json.loads(row["body"])["blocks"]
         for block in blocks:
             kind = block["kind"]
             if kind == "text":
-                index.observe(seq, role, block["text"], single=len(blocks) == 1)
+                index.observe(seq, role, block["text"], single=len(blocks) == 1, gaps=gaps)
             elif kind == "tool_use" and block.get("files"):
                 index.add("file_operation", seq)
             elif kind == "tool_result":
@@ -180,8 +287,9 @@ def from_archive(db, numbers):
     return index
 
 
-def from_receipt(records, offset=0):
+def _receipt_index(records, offset, *, sizing=False):
     index = Index("codex")
+    corrected = False
     # Limit processing even if an old receipt contains many thousands of events.
     numbers = range(max(0, len(records) - 256), len(records))
     if numbers.start or offset:
@@ -190,7 +298,15 @@ def from_receipt(records, offset=0):
         n, record = number + 1 + offset, records[number]
         kind = record["kind"]
         if kind in {"agentMessage", "plan", "userMessage"}:
-            index.observe(n, "user" if kind == "userMessage" else "assistant", record.get("text", ""))
+            role = "user" if kind == "userMessage" else "assistant"
+            text = record.get("text", "").strip()
+            if not sizing and role == "user" and index.choices and _section(text):
+                index.choices.clear()
+                corrected = True
+            signal = retrieval_signal(role, text)
+            intent = _decision(*signal)
+            corrected |= intent != signal
+            index._record(n, role, *(signal if sizing else intent))
         elif kind == "fileChange":
             index.add("changed_files" if record.get("observed_status") == "completed" else "file_operation", n)
         elif kind == "commandExecution":
@@ -202,4 +318,22 @@ def from_receipt(records, offset=0):
             index.add("compaction", n)
     if numbers.start or offset:
         index.entries.pop("original", None)
-    return index
+    return index, corrected
+
+
+def from_receipt(records, offset=0):
+    return _receipt_index(records, offset)[0]
+
+
+def receipt_overview(records, offset, budget):
+    """Charge the same space for the index even after dropping a false choice."""
+    index, corrected = _receipt_index(records, offset)
+    if not corrected:
+        text, shown = index.presentation(budget)
+        return text, shown, 0
+    # Replay at most 256 records for placeholders or a task boundary. The old labels
+    # are used to measure the reservation, never displayed or persisted.
+    prior, _ = _receipt_index(records, offset, sizing=True)
+    reserved = len(prior.render(budget))
+    text, shown = index.presentation(reserved)
+    return text, shown, reserved - len(text) + int(bool(reserved) and not text)
