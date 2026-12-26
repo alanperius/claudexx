@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1.0-beta.3 (unreleased candidate)
+
+- Show a user choice next to the quoted record in focused return views. Keep suggestions, plans and reports separate from command results.
+- Reference an identical, already displayed test output within one turn while retaining distinct events and full receipt history.
+- Keep common placeholders such as `T.B.D.` from superseding a real choice. Escape Unicode line and paragraph separators in the initial return view.
+- Stop a replacement from displacing an unrelated choice across a recognized task heading. Flag unresolved links across gaps conservatively.
+- Compare [five layouts and their limits](docs/return-study.md) on synthetic data. No new authenticated model scores.
+
 ## [1.1.0-beta.2](https://github.com/alanperius/claudexx/releases/tag/v1.1.0-beta.2) (pre-release)
 
 - Give short user decisions and rejection reasons more weight on the way to Codex.

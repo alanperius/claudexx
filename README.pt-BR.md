@@ -69,6 +69,8 @@ Use `/to-codex --preview` para conferir o tamanho e o que pode ser enviado. A ca
 
 A [prévia beta.2](https://github.com/alanperius/claudexx/releases/tag/v1.1.0-beta.2) dá prioridade a restrições antigas diante de logs repetitivos. Veja [o que chegou a cada cliente e como os modelos responderam](docs/real-context.md#resumo-em-português).
 
+Na [candidata beta.3, ainda sem publicação](docs/return-study.md#resumo-em-português), o Claude pode identificar uma escolha do usuário junto ao trecho original. Se duas execuções de teste gerarem a mesma saída, a segunda ocorrência na prévia pode apontar para a primeira. Cada execução conserva o próprio resultado. O fluxo continua com duas abas, sem comando extra nem nova chamada ao modelo.
+
 ## Comandos e contexto
 
 | Comando | O que faz |

@@ -636,6 +636,41 @@ class DevelopTest(unittest.TestCase):
                 previous_turns = list(server.turns)
                 self.state = json.loads(self.state_path.read_bytes())
 
+    def test_incremental_choice_survives_compaction_push_pull_and_failed_delivery(self):
+        first = native_turn("first", message("a", "userMessage", "Decision: use Juniper."))
+        with self.return_fixture([first]) as server:
+            pushed = c.prepare_return(self.tid, "fixture-claude", hook_turn="push-a", source_id=self.sid)
+            self.assertEqual(pushed["command"], f"fixture-claude --resume {self.sid}")
+            self.assertIn('"user choice":"Decision: use Juniper."',
+                          self.return_event()["hookSpecificOutput"]["additionalContext"])
+            self.acknowledge(pushed["receipt_id"])
+            server.turns.extend([
+                native_turn("boundary", {"id": "b", "type": "contextCompaction"}),
+                native_turn("second", message("c", "userMessage", "Replace Juniper with Cedar."),
+                            message("d", "agentMessage", "I suggest Ash."))])
+            self.assertTrue(self.return_event(pull=True)["current_session"])
+            binding = json.loads(self.state_path.read_bytes())
+            rid = binding["return_pending"]["receipt"]
+            self.assertNotEqual(rid, pushed["receipt_id"])
+            prompt = str(uuid.uuid4())
+            delivered = self.return_event(prompt_id=prompt)["hookSpecificOutput"]["additionalContext"]
+            self.assertNotIn("Decision: use Juniper.", delivered)
+            self.assertIn("compaction", delivered)
+            self.assertIn('"user choice":"Replace Juniper with Cedar."', delivered)
+            self.assertIn('"agent proposal":"I suggest Ash."', delivered)
+            self.return_event("StopFailure", prompt_id=prompt, error="rate_limit")
+            self.assertEqual(self.return_event(), {"systemMessage": c.RETURN_INTERRUPTED})
+            self.assertIsNone(self.return_event())
+            self.assertTrue(self.return_event(pull=True, command_args="--retry")["current_session"])
+            self.assertEqual(self.return_event()["hookSpecificOutput"]["additionalContext"], delivered)
+            self.acknowledge(rid)
+            state = json.loads(self.state_path.read_bytes())
+            self.assertEqual((state["uuid"], state["thread_id"], state["origin_profile"]),
+                             (self.sid, self.tid, str(self.profile)))
+            self.assertEqual(state["return_checkpoint"]["last_receipt"], rid)
+            self.assertIsNone(self.return_event())
+            self.assertTrue(c.prepare_return(self.tid, None, hook_turn="push-empty", source_id=self.sid)["empty"])
+
     def test_late_stop_keeps_only_the_suffix_of_a_concurrent_push(self):
         first, second, third = (uuid.uuid4().hex for _ in range(3))
         with self.return_fixture([native_turn("first", message("a", "userMessage", first))]) as server:

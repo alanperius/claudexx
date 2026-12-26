@@ -170,7 +170,7 @@ codex plugin marketplace add "$PWD"
 codex plugin add claudexx@claudexx-local
 ```
 
-Confirm that both plugin lists show `1.1.0-beta.2` in fresh tabs. Recheck hook trust when prompted. The optional `/to-codex --doctor` command works inside Claude without a standalone launcher. See [previews and rollback](continuity.md).
+For the unpublished beta.3 candidate, confirm that both plugin lists show `1.1.0-beta.3` in fresh tabs. If you chose the [published beta.2](https://github.com/alanperius/claudexx/releases/tag/v1.1.0-beta.2), expect `1.1.0-beta.2` instead. Stop before transferring if the versions differ. Recheck hook trust when prompted. The optional `/to-codex --doctor` command works inside Claude without a standalone launcher. See [previews and rollback](continuity.md).
 
 ## Standalone installer
 

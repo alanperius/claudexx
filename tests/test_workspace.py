@@ -7,7 +7,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from codexp_cli import codexp, history, workspace as ws
+from codexp_cli import bridge, codexp, history, workspace as ws
+from presentation_cases import case, user
 
 
 class Workspace(unittest.TestCase):
@@ -138,4 +139,21 @@ class Workspace(unittest.TestCase):
         self.assertEqual(sum(p["unstaged"] for p in projects), 1)
         self.assertEqual(ws.capture(self.root, projects[0], snapshots[str(self.root)])
                          ["files"]["renamed.txt"][2], "sample.txt")
+        # Separate receipts in two worktrees of one repository. A role cue
+        # must not bring a decision or a Git observation from the other tree.
+        choices = {str(self.root): "Quartz", str(sibling): "Slate"}
+        observed = {p["root"]: p for p in projects}
+        self.assertTrue(set(choices) <= observed.keys())
+        for path, choice in choices.items():
+            packet = case("map-" + choice, [user(f"Decision: use {choice}.")]).packet
+            packet["verified_projects"] = [observed[path]]
+            rendered = bridge.render(packet, initial=True, launcher="/synthetic/codexp")
+            self.assertIn(f'"user choice":"Decision: use {choice}."', rendered)
+            header = json.loads(rendered.split("\n")[1])
+            self.assertEqual(header["verified_projects"], bridge.project_evidence([observed[path]]))
+            self.assertEqual(header["verified_projects"][0]["root"], path)
+            for outside, other_choice in choices.items():
+                if outside != path:
+                    self.assertNotIn(other_choice, rendered)
+                    self.assertNotIn(outside, rendered)
         self.assertEqual(before, (self.root / ".git/index").read_bytes())
