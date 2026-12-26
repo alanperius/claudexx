@@ -63,6 +63,14 @@ The plugins copy the resume command when the clipboard is available. The [closed
 - **Incremental transfer.** Bring new decisions and eligible changes into the existing link.
 - **Selective history.** Transfer excerpts within the destination’s budget and look up earlier details in the filtered local archive.
 
+### 1.1 candidate
+
+Use `/to-codex --preview` to see the size and scope before sending. The candidate adds short references to decisions and failures, flags possible overlapping edits, and offers `/to-codex --doctor` for local checks. The usual two-tab transfer stays the same. See [candidate features and rollback](docs/continuity.md).
+
+The [beta.2 pre-release](https://github.com/alanperius/claudexx/releases/tag/v1.1.0-beta.2) gives earlier constraints priority over repetitive logs. See [what reached each client and how the models answered](docs/real-context.md).
+
+In the [unreleased beta.3 candidate](docs/return-study.md), Claude can see a user's choice next to the original words. Repeated test outputs can point to an earlier line in the same view. Each run keeps its own result. No extra command or model call is required.
+
 ## Commands and context
 
 | Command | What it does |

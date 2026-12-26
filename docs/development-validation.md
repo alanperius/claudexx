@@ -1,5 +1,21 @@
 # Development validation
 
+## 1.1.0-beta.3 candidate
+
+Keep the [two-tab release check](#two-tab-release-check), the existing permissions regression and the installed-cache rollback test. Use the [return study](return-study.md) for controlled comparisons against beta.2. Run `tests/run_regression.py` in the same disposable setup as the POSIX jobs. It discovers the [presentation tests](../tests/test_presentation.py) alongside the existing receipt and workspace checks.
+
+A candidate must preserve the evidence in each admitted record. Review any change to the numbering, budget, first omitted record, handling of unknown intent or historical authority. Test mixed command results, distinct invocations, changed turns, retry and acknowledgement. Do not infer model comprehension from the selector or a simulated provider.
+
+## 1.1.0-beta.2 pre-release
+
+[The release check](https://github.com/alanperius/claudexx/actions/runs/51864332481) exercised `dc133df3` on macOS 26.7.3 ARM64. Both plugin caches matched the published ZIP. Native clients with a simulated provider covered automatic startup, the copied command, ten paired transfers, ten concurrent sessions and recovery. QAtestCodex reviewed both first-use guides and the installation instructions. The release notes clarified the shell prompt, manual copy if clipboard verification fails, the session directory and hook review before Push. The [authenticated study](real-context.md#authenticated-exploratory-results) measured a different path using prepared messages.
+
+Run the [context continuity benchmark](real-context.md) in disposable profiles. It measures the selected material independently of an optional, blinded model assessment. Never put credentials, user conversations, answer keys or native session logs in a PR. Keep the two-tab workflow, permissions and marketplace rollback checks separate.
+
+## 1.1.0-beta.1 candidate
+
+See [context, permissions and compaction validation](context-validation.md). Run the existing two-tab regression before changing transfer UX. Investigate any extra manual startup or configuration requirement with independent evidence and obtain explicit maintainer approval before shipping it.
+
 ## Version 1.0.1 two-tab checks
 
 The [Apple Silicon run](https://github.com/alanperius/claudexx/actions/runs/51327086082)
@@ -672,3 +688,9 @@ The private clipboard exercises the copied line without touching a user's
 clipboard. The two terminal clients run under pseudoterminals. The checks
 cover delivery and request contents using local providers. They make no
 claim about a hosted model's answers.
+
+## Apple Silicon runner selection
+
+The required two-tab job uses the standard `macos-26` ARM64 image. PRs and manual runs execute the same native checks, followed by the POSIX suite. For an additional compatibility check, dispatch the workflow with the `xcode-27` image. Both choices verify the architecture and the corresponding macOS and Darwin versions. The workflow on the default branch must exist before a dispatch is available. Verify the selected branch, the checked-out SHA and the tested tree. A PR checks the proposed merge. A manual run checks the selected ref and cannot make a failed PR check pass.
+
+If GitHub cancels a job before assigning a machine, check the job annotations and [GitHub Status](https://www.githubstatus.com/) before a limited, spaced retry. Preserve the cancelled result. It supplies no product evidence and does not change the setup for users.

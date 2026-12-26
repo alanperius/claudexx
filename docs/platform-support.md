@@ -1,5 +1,17 @@
 # Platform support
 
+## 1.1.0-beta.3 candidate
+
+The [layout measurements](return-study.md) used local synthetic data on Apple Silicon. They measure selection and rendering. Consult the checks for the exact proposed commit for native two-tab, Linux loopback, macOS Intel and Windows results. Previous platform results below belong to their original versions. No beta.3 authenticated model evaluation has been run.
+
+## 1.1.0-beta.2 pre-release
+
+The [two-tab release run](https://github.com/alanperius/claudexx/actions/runs/51864332481) used the exact release commit on macOS 26.7.3 ARM64 with native CLIs and a simulated provider. Checks on the [reviewed tree](https://github.com/alanperius/claudexx/pull/23) also covered Linux x64 native loopback, macOS Intel POSIX and Windows NTFS and command handling on x64 and ARM64. WSL2 and Linux ARM64 were not requalified for this release.
+
+The [beta.2 benchmark](real-context.md) uses synthetic histories on Apple Silicon. See each PR for the tested commit and the separate platform jobs. An offline context score cannot establish native platform support.
+
+[Beta.1 validation](context-validation.md) separates local tests, native clients with a simulated provider and CI. The earlier releases below describe the exact packages tested. The 1.0.1 two-tab flow remains required on Apple Silicon.
+
 ## Claudexx 1.0
 
 Use matching versions in both clients. Close the affected tabs after active

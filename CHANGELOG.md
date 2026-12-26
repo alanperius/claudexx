@@ -1,6 +1,29 @@
 # Changelog
 
-## 1.0.1 (unreleased)
+## 1.1.0-beta.3 (unreleased candidate)
+
+- Show a user choice next to the quoted record in focused return views. Keep suggestions, plans and reports separate from command results.
+- Reference an identical, already displayed test output within one turn while retaining distinct events and full receipt history.
+- Keep common placeholders such as `T.B.D.` from superseding a real choice. Escape Unicode line and paragraph separators in the initial return view.
+- Stop a replacement from displacing an unrelated choice across a recognized task heading. Flag unresolved links across gaps conservatively.
+- Compare [five layouts and their limits](docs/return-study.md) on synthetic data. No new authenticated model scores.
+
+## [1.1.0-beta.2](https://github.com/alanperius/claudexx/releases/tag/v1.1.0-beta.2) (pre-release)
+
+- Give short user decisions and rejection reasons more weight on the way to Codex.
+- Reserve a place for earlier corrections and constraints in the return overview after recent updates. Fold repeated test and diff lines while keeping the original filtered receipt readable.
+- Add a [reproducible benchmark](docs/real-context.md) in English and Portuguese, including synthetic compactions and a second session in the same folder.
+- Group task labels that point to the same evidence. The [adaptive index experiment](docs/adaptive-context.md) keeps existing profiles, storage and transfer commands.
+- Reserve space for return navigation and make the smallest history page advance safely through UTF-8 text.
+
+## 1.1.0-beta.1 (pre-release)
+
+- Added a bounded, local [task index and worktree checks](docs/continuity.md) for the existing two-tab handoff.
+- Added optional transfer previews and local Doctor checks in Claude. Return previews also work in Codex with the trusted hook.
+- Improved selection of diagnostic lines and reuse of pending return history. The [validation notes](docs/context-validation.md) include CPU, storage and selection trade-offs.
+- Preserved both native agents' permission controls and the independent Push and Pull workflows.
+
+## 1.0.1
 
 - Restore the two-tab Apple Silicon guide. Run `/to-codex` and paste the result in the other tab.
 - Show the command first and verify macOS clipboard readback. Add [one-time recovery](docs/troubleshooting.md#codex-cannot-start-on-macos) for restricted terminals.

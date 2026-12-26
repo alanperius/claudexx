@@ -29,6 +29,20 @@ With the marketplace, configure the existing aliases through the plugin options 
 
 `sessions` and `status` use the selected isolated profile. Set `--profile-dir <physical-path>` if the CLI has no existing profile configuration. Both accept `--json`. `status` without an ID lists links and preserved archives. Source growth is a metadata signal and is verified at the next transfer. Opening location, last confirmed Codex working directory, and confirmed sync are reported separately. An archived source remains selectable even if preparation stopped before creating the first link. Titles and timestamps are shown when recorded by an agent or the bridge.
 
+The [beta.3 candidate](continuity.md#reading-the-beta3-return) changes how some return records are displayed. The same Push and Pull commands work independently. On a repeated test result, the number after `same displayed output as` identifies another visible record in that receipt.
+
+## Additional commands in the 1.1 candidate
+
+| Action | Command |
+| --- | --- |
+| Inspect a forward selection offline | `/to-codex --preview` |
+| Preview a return in Claude | `/to-claude --preview` |
+| Preview a return with the trusted Codex hook | `$to-claude --preview` or `$claudexx:to-claude --preview` |
+| Inspect the local installation | `/to-codex --doctor` in Claude, or `codexp doctor` in the shell |
+| Produce a local diagnostic report | `codexp doctor --json` |
+
+Preview and Doctor are optional. [Review what the figures mean](continuity.md#preview-and-doctor). Normal transfers count newly selected excerpts and show an estimate when text is prepared. Review the original evidence before acting on a task reference or workspace warning.
+
 ## Link the Claude and Codex tabs
 
 In Claude, run `/to-codex` and paste the generated line into a second terminal tab. Use the [two-tab guide](install.md#two-tabs-on-apple-silicon) for macOS. Once the Codex turn finishes, choose how to send the update back.

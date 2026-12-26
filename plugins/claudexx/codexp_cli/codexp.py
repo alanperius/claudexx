@@ -22,6 +22,7 @@ import time
 from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from . import continuity, insights, workspace
 from . import bridge, delivery, history as h, picker, platform_paths, retrieval, runtime, selection, storage, transport
 from .provenance import CLAUDE_EVIDENCE
 from .progress import CLOCK, Progress, elapsed, size_text
@@ -187,10 +188,16 @@ def local_failure_message(error, fallback):
 def mod_command(profile, plugin_launcher):
     try:
         payload = json.load(sys.stdin)
+        if (payload.get("command_args") or "").strip() == "--doctor":
+            print(json.dumps({"inspection": insights.doctor(profile)}))
+            return 0
         profile = plugin_profile(profile)
         args = native_arguments(payload, plugin_launcher)
         configure(profile=profile)
         h.validate_source(args.transcript_path, args.from_claude, h.profile_projects())
+        if getattr(args, "preview", False):
+            print(json.dumps({"inspection": insights.forward(args)}))
+            return 0
         configure(profile=profile, write=True)
         args.privacy_notice = lambda message: print(json.dumps({"progress": message}), flush=True)
         summary = io.StringIO()
@@ -278,6 +285,8 @@ def parse_hook_args(value, *, marketplace=False, native=False):
     arguments = set(flags)
     modes = [name for name in MODES if f"--{name}" in arguments]
     display = ("--quiet", "--verbose", "--timings", "--offer-return", "--copy-return")
+    if native:
+        display += ("--preview",)
     if native and sys.platform == "darwin":
         display += ("--no-daemon",)
     copy = "--copy" in arguments or (marketplace and "--no-copy" not in arguments)
@@ -560,14 +569,38 @@ def run_git(root, *args):
     if not executable:
         return None
     env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    # Do not let a large status listing exhaust memory. The reader stops at
+    # the first excess byte, even on platforms without selectable pipes.
+    command = [executable, "--no-optional-locks", "-c", "core.fsmonitor=false",
+               "-c", "core.untrackedCache=false", *args]
     try:
-        return subprocess.check_output(
-            [executable, "--no-optional-locks", "-c", "core.fsmonitor=false",
-             "-c", "core.untrackedCache=false", *args], cwd=root,
-            stderr=subprocess.DEVNULL, timeout=7, env={**env, "GIT_OPTIONAL_LOCKS": "0"},
-        )
+        process = subprocess.Popen(command, cwd=root, stdin=subprocess.DEVNULL,
+                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                   env={**env, "GIT_OPTIONAL_LOCKS": "0"})
+    except OSError:
+        return None
+    data = []
+
+    def read():
+        try:
+            with process.stdout as stream:
+                data.append(stream.read(256_001))
+        except OSError:
+            pass
+
+    worker = threading.Thread(target=read, daemon=True)
+    try:
+        worker.start()
+        worker.join(timeout=7)
+        if not data or len(data[0]) > 256_000 or process.wait(timeout=1):
+            return None
+        return data[0]
     except (OSError, subprocess.SubprocessError):
         return None
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=2)
 
 
 def actual_dir(value):
@@ -589,14 +622,14 @@ def actual_dir(value):
     return None
 
 
-def worktrees(db, report):
+def worktrees(db, report, *, statuses=None):
     rows = db.execute("""SELECT cwd,paths,count(*) AS appearances FROM records
                          WHERE lane != 'other' AND (cwd IS NOT NULL OR paths != '[]')
                          GROUP BY cwd,paths""")
-    return project_state(report["opening"], rows)
+    return project_state(report["opening"], rows, statuses=statuses)
 
 
-def project_state(directory, rows):
+def project_state(directory, rows, *, statuses=None):
     opening = actual_dir(directory)
     checked = {}
     resolved = {}
@@ -635,6 +668,8 @@ def project_state(directory, rows):
     for path in ranked:
         data = run_git(path, "status", "--porcelain=v1", "--untracked-files=normal",
                        "--ignore-submodules=all", "-z")
+        if statuses is not None and path == primary:
+            statuses[str(path)] = data
         staged, unstaged, untracked = 0, 0, 0
         items = iter((data or b"").split(b"\0"))
         for item in items:
@@ -946,6 +981,7 @@ def mod_return(profile):
         parser.add_argument("--copy-return", action="store_true")
         parser.add_argument("--show-receipt", action="store_true")
         parser.add_argument("--retry", action="store_true")
+        parser.add_argument("--preview", action="store_true")
         args, remaining = parser.parse_known_args(shlex.split(payload.get("command_args") or ""))
         if remaining:
             raise h.TransferError("Use /to-claude [Codex UUID] [--claude-alias ALIAS] [--copy-return] [--show-receipt] [--retry].")
@@ -961,6 +997,11 @@ def mod_return(profile):
         if not path.exists() and not path.is_symlink():
             raise h.TransferError("This Claude conversation has no linked Codex session. Run /to-codex first.")
         path = binding_directory(sid) / "binding.json"
+        if args.preview:
+            if args.alias or args.retry or args.show_receipt or args.copy_return or sid != current:
+                raise h.TransferError("Use /to-claude --preview in the linked conversation.")
+            print(json.dumps({"inspection": insights.reverse(sid, requested)}))
+            return 0
         with h.locked(path.parent, wait=8):
             thread = load_binding(path, sid, requested).get("thread_id")
             if not thread:
@@ -1182,6 +1223,20 @@ def confirm_return(profile, *, plugin=False):
             return 0
         receipt = bridge.reviewed_receipt(payload.get("last_assistant_message"))
         if receipt is None:
+            # This is not a delivery acknowledgement. Do not advance the receipt,
+            # its checkpoint, or its retry state based on a normal model answer.
+            if prompt := h.identifier(payload.get("prompt_id")):
+                sid, directory = current_hook_binding(payload, profile, plugin=plugin)
+                path = directory / "binding.json"
+                with h.locked(directory, wait=1):
+                    state = load_binding(path, sid, None)
+                    attempt = state.get("return_attempt") or {}
+                    if (state.get("codex_paths_v1") and not state.get("return_failure")
+                            and attempt.get("prompt") == prompt and attempt.get("receipt")
+                            and attempt["receipt"] == (state.get("return_pending") or {}).get("receipt")
+                            and state.get("workspace_stop_v1") != prompt):
+                        state["workspace_stop_v1"] = prompt
+                        h.atomic_json(path, state)
             return 0
         sid, directory = current_hook_binding(payload, profile, plugin=plugin)
         path = directory / "binding.json"
@@ -1276,6 +1331,9 @@ def refresh_context(args, progress):
             with h.read_archive(archive) as db:
                 detected, projects = worktrees(db, report)
             primary = detected or primary
+        if state.get("cwd") == str(directory / "conversation") and primary == directory:
+            primary = directory / "conversation"
+        workspace.guard(state, primary)
         changed = state.get("archive_classification", 1) != report["classification"]
         target = linked_codex_home(state)
         selected, context, bound, known = inject(
@@ -1378,9 +1436,25 @@ def prepare_and_launch(args, progress):
         progress.stage("Checking project state")
         with progress.measure("Project state"):
             with h.read_archive(archive) as db:
-                primary, projects = worktrees(db, report)
-            if primary is None:
-                primary = h.private_dir(directory / "conversation")
+                statuses = {}
+                primary, projects = worktrees(db, report, statuses=statuses)
+                if primary is None:
+                    primary = h.private_dir(directory / "conversation")
+                workspace.guard(state, primary)
+                edits = workspace.operation_paths(primary, db, state.get("last_seq", 0))
+            previous = state.get("workspace_v1")
+            changes = workspace.shared_paths(state)
+            current = workspace.capture(primary, projects[0] if projects else {}, statuses.get(str(primary)),
+                                        previous, edits.union(changes))
+            observation = workspace.compare(previous, current, claude=edits, codex=changes)
+            if observation:
+                progress.notice(workspace.notice(observation), warning=True)
+            args.workspace_report = workspace.evidence(observation)
+            if previous is None:
+                state["cwd"] = str(primary)
+                state["initial_workspace_v1"] = current
+                state["workspace_v1"] = current
+            args.workspace_snapshot = current
         opening = actual_dir(report.get("opening"))
         if opening:
             state["opening"] = str(opening)
@@ -1453,6 +1527,7 @@ def prepare_and_launch(args, progress):
                     "claude_alias_source": claude_alias_source, "thread_id": thread_id, "mode": args.mode,
                     "copy": args.copy, "offer_return": offer_return,
                     "transfer": transfer_type, "excerpt_count": len(selected), "prior_delivery_uncertain": uncertain,
+                    "estimated_tokens": context[1] if context else 0, "workspace_notice": workspace.notice(observation),
                     "instructions_refreshed": bool(had_context and progress.counts["instruction_refresh"])}
         save_commands(state_path, state, claude=claude_command, codex=requested_codex)
         if args.summarize and (selected or state.get("synthesis") != "completed"):
@@ -1520,6 +1595,7 @@ def load_binding(path, sid, retry, *, allow_pending=False):
                 or state.get("profile_id", h.ROOT.name) != h.ROOT.name
                 or not profile_matches(state.get("origin_profile", str(h.PROFILE)))):
             raise h.TransferError("The binding does not match the selected Claude session and profile.")
+        workspace.guard(state, state.get("cwd"))
         if state.get("pending_injection") and not allow_pending:
             raise h.TransferError("A previous transfer is unconfirmed. Its context was not sent again. "
                                   "Use --recover-injection --preview to review recovery.")
@@ -1582,6 +1658,7 @@ def inject(args, progress, binary, env, archive, report, state, state_path,
     refresh = getattr(args, "refresh_context", False)
     preview = getattr(args, "preview", False)
     native = getattr(args, "native_resume", False)
+    workspace.guard(state, primary)
     use_daemon = native or bool(state.get("native_reference"))
     progress.stage("Initializing Codex App Server",
                    pending=("Preparing Codex context", "Injecting context",
@@ -1622,6 +1699,8 @@ def inject(args, progress, binary, env, archive, report, state, state_path,
         seen = set(state.get("injected", [])) | {int(seq) for seq in uncertain}
         header = CLAUDE_EVIDENCE + " Historical evidence. Current Git state (ownership not inferred): "
         header += json.dumps(bridge.project_evidence(projects), ensure_ascii=False)
+        if getattr(args, "workspace_report", None):
+            header += "\nWorkspace observations (authorship unknown): " + json.dumps(args.workspace_report)
         prep_prompt = FIRST_PROMPT if args.summarize else ""
         native_launcher = args.history_launcher if native else None
         if not native and use_daemon:
@@ -1650,6 +1729,15 @@ def inject(args, progress, binary, env, archive, report, state, state_path,
         if update_instructions:
             items.append({"item": item("developer", instruction), "retention": "alwaysInThread"})
         if selected:
+            prior = state.get("task_state_v1", {}).get("refs", {})
+            numbers = set(selected)
+            for refs in prior.values():
+                numbers.update(n for n in refs if str(n) in state.get("delivered", {}))
+            index = continuity.from_archive(db, numbers)
+            room = byte_limit - overhead + 250 - len(excerpts.encode())
+            summary = index.render(min(512, room))
+            if summary:
+                header += "\n" + summary
             items.append(item("assistant", header + "\n\n" + excerpts))
         if not selected and not state.get("revision"):
             raise h.TransferError("The configured budget cannot fit the initial context.")
@@ -1679,6 +1767,10 @@ def inject(args, progress, binary, env, archive, report, state, state_path,
         plan = delivery.make_plan(report, thread_id, fingerprints,
                                   INSTRUCTIONS_VERSION if update_instructions else None,
                                   scope if refresh else None, bridge.stable_digest(items) if items else None)
+        if selected:
+            plan["task_state_v1"] = index.packet()
+        if getattr(args, "workspace_snapshot", None):
+            plan["workspace_v1"] = args.workspace_snapshot
         if items:
             state["pending_injection"] = plan
             with progress.measure("Transfer state persistence"):
@@ -1889,6 +1981,9 @@ def main(argv=None, *, plugin_launcher=None):
     profile_flags = argparse.ArgumentParser(add_help=False)
     profile_flags.add_argument("--profile-dir")
     overrides, argv = profile_flags.parse_known_args(argv)
+    if argv in (["doctor"], ["doctor", "--json"]):
+        print(insights.doctor(overrides.profile_dir, as_json=len(argv) == 2))
+        return 0
     if argv == ["_hook"]:
         return hook(overrides.profile_dir)
     if argv == ["_return-hook"]:

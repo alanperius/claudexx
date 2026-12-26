@@ -63,6 +63,14 @@ Os plugins copiam o comando de retomada quando a área de transferência está d
 - **Transferência incremental.** Acrescente novas decisões e mudanças elegíveis ao vínculo existente.
 - **Histórico seletivo.** Transfira trechos dentro do limite do destino e consulte detalhes anteriores no arquivo filtrado local.
 
+### Candidata 1.1
+
+Use `/to-codex --preview` para conferir o tamanho e o que pode ser enviado. A candidata inclui referências a decisões e falhas, avisa sobre possíveis edições sobrepostas e oferece `/to-codex --doctor` para conferir a instalação. O fluxo habitual continua com duas abas. Para conferir a volta antes de enviar, use `/to-claude --preview` no Claude ou `$to-claude --preview` no Codex. [Recursos da candidata e como voltar à versão estável](docs/continuity.md).
+
+A [prévia beta.2](https://github.com/alanperius/claudexx/releases/tag/v1.1.0-beta.2) dá prioridade a restrições antigas diante de logs repetitivos. Veja [o que chegou a cada cliente e como os modelos responderam](docs/real-context.md#resumo-em-português).
+
+Na [candidata beta.3, ainda sem publicação](docs/return-study.md#resumo-em-português), o Claude pode identificar uma escolha do usuário junto ao trecho original. Se duas execuções de teste gerarem a mesma saída, a segunda ocorrência na prévia pode apontar para a primeira. Cada execução conserva o próprio resultado. O fluxo continua com duas abas, sem comando extra nem nova chamada ao modelo.
+
 ## Comandos e contexto
 
 | Comando | O que faz |

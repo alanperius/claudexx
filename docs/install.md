@@ -150,6 +150,28 @@ in fresh tabs after an update. For updates, removal and rollback from a plugin
 marketplace, see the [Claude guide](marketplace.md#update-or-roll-back) and
 [Codex guide](codex-plugin.md#update-or-roll-back).
 
+### Checking a 1.1 candidate installation
+
+The commands above track stable `main`. For a test installation, copy the **full 40-character commit SHA** from the reviewed candidate PR. Use a new directory and separate test profiles. Replace `REVIEWED_SHA` with that value in the checkout command below.
+
+```sh
+git clone --config core.autocrlf=false --config core.eol=lf --no-checkout https://github.com/alanperius/claudexx.git claudexx-candidate
+git -C claudexx-candidate checkout --detach REVIEWED_SHA
+git -C claudexx-candidate rev-parse HEAD
+```
+
+Compare the printed SHA with the one from the PR. Stop if they differ. From the same directory where you ran the clone command, register the checkout with both clients using the intended test profiles.
+
+```sh
+cd claudexx-candidate
+claude plugin marketplace add "$PWD"
+claude plugin install claudexx@claudexx-marketplace
+codex plugin marketplace add "$PWD"
+codex plugin add claudexx@claudexx-local
+```
+
+For the unpublished beta.3 candidate, confirm that both plugin lists show `1.1.0-beta.3` in fresh tabs. If you chose the [published beta.2](https://github.com/alanperius/claudexx/releases/tag/v1.1.0-beta.2), expect `1.1.0-beta.2` instead. Stop before transferring if the versions differ. Recheck hook trust when prompted. The optional `/to-codex --doctor` command works inside Claude without a standalone launcher. See [previews and rollback](continuity.md).
+
 ## Standalone installer
 
 The two marketplaces use the same packaged Python bridge. The standalone installer below is an alternative for using the CLI and its managed Claude hooks.

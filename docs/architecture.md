@@ -63,6 +63,10 @@ Bridge protocol envelopes retain their provenance filters. An ordinary model rep
 
 `StopFailure` and `Interrupt` describe a failed or stopped turn. Claude can emit either after transmitting context or beginning a response. The Mod correlates `turn.start` and `turn.complete` with the recorded main-conversation prompt to capture an error or abort for a single recovery notice. The receipt and checkpoint stay intact. Exiting the process can leave only an unconfirmed attempt, which remains visible in status. See the [failure and interruption hook contracts](https://code.claude.com/docs/en/hooks#stopfailure) and [Mod turn events](https://code.claude.com/docs/en/plugins/mods/events#follow-a-turn).
 
+The [beta.3 return presentation](return-study.md) sits between receipt selection and the initial hook response. The index supplies only the labels and positions that fit the current view. JSON values stay quoted inside untrusted history. The renderer charges the ordinary representation before shortening a complete record. It can reuse a displayed command output within the same overview and turn. It never writes those display references into an archive or a checkpoint. Full history pages retain their previous representation and byte offsets.
+
+An explicit user heading for a goal, task or project can end the range in which a replacement applies. Earlier choices retain their own references. The index does not infer a shared task from matching names. In the Claude archive, an omitted user message between two candidate choices can veto a match. The [bounded check](privacy.md#checking-a-gap-between-choices) cannot add a message to the selected evidence.
+
 New cumulative receipts store immutable record suffixes on disk. A retained receipt ID reconstructs its exact checksummed packet through the beta.4 lookup helper. The bridge first durably publishes the delta and the active full JSON, then updates the binding. While preparing a later return, it can retire a redundant full JSON after reconstructing the archived copy and verifying the checksum. Live references retain the format required by older readers, and pre-existing standalone receipts keep their full JSON. Keep the receipt’s beta.4 lookup helper available to open archived beta.4 receipts after a plugin rollback. Collection still rereads unacknowledged turns to verify the evidence prefix before accepting new records.
 
 Separately, a forward injection on the shared Codex App Server is visible to the next model turn in the same connected Codex TUI. A loaded thread or daemon does not identify a user's open terminal tab.
@@ -109,3 +113,11 @@ lab's foreground setup for everyone. The original short command remained
 in the plugin throughout. The [explicit recovery option](troubleshooting.md#codex-cannot-start-on-macos)
 selects an embedded session for a restricted terminal. It leaves the
 configured sandbox, approvals, authentication and saved command unchanged.
+
+## Continuity in the 1.1 candidate
+
+The [task index](continuity.md) is a versioned, bounded view over selected, filtered evidence. The forward builder revisits indexed references with confirmed delivery fingerprints and combines them with this selection. It keeps up to four references per label and renders whole fields within the remaining budget, up to 512 bytes. State advances through the existing injection confirmation path. The return builder uses one-based positions in the receipt, indexing up to the last 256 records of the offered portion and marking partial views. A successful command alone cannot prove that tests passed.
+
+The primary workspace stores a physical path, device and inode, birth time when available, bounded Git metadata and local metadata fingerprints. A new snapshot is compared before sending. Legacy links can validate their saved path but cannot prove a historical inode until a snapshot exists. The bridge inspects up to 128 relevant paths and bounds Git status output to 256,000 bytes. It avoids traversing file links and reading file contents for fingerprints. Git itself may inspect files to calculate status. Snapshots can miss edits, particularly outside Git or between observations.
+
+A matching Claude Stop can separate observed edit intervals. Receipt acknowledgement remains a separate operation. Return revisions reuse prior segments in shorter chains, retaining checksums and the existing reader format. Filtering, indexing, selection, injection confirmation and provider usage are distinct stages.
