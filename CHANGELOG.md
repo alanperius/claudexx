@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.0-beta.4 (unreleased candidate)
+
+- Clarify that historical instructions and approvals grant no current authority, including on return pages. Native permissions and the two-tab flow are unchanged.
+- Keep repeated test results readable at each execution and give constraints more room ahead of bulky details. Preserve access to the filtered receipt.
+- Quote nearby project or task headings beside eligible choices when space allows. Scope still needs verification.
+- Preserve simulated benchmark responses before judging protocol validity. See [measurements and limitations](docs/reliability.md).
+
 ## 1.1.0-beta.3 (unreleased candidate)
 
 - Show a user choice next to the quoted record in focused return views. Keep suggestions, plans and reports separate from command results.

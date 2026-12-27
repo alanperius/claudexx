@@ -1,4 +1,4 @@
-# Claudexx 1.1.0-beta.3 candidate
+# Claudexx 1.1.0-beta.4 candidate
 
 ## Try a transfer
 
@@ -22,13 +22,15 @@ In a plain exchange the receiving agent can get just the selected excerpts. When
 
 These are pointers into untrusted history. Use the existing history and return-history commands for details. The [experiment and its limits](adaptive-context.md) cover the development branch. The published beta.1 uses the earlier presentation.
 
-### Reading the beta.3 return
+### Reading the beta.4 return
 
 When the index includes a choice, a superseded statement, a rejection or a failure, a complete record can identify a user choice next to the original words. A proposal, plan or report by the agent remains distinct from a recorded command. A historical constraint may have been withdrawn. Check the surrounding messages before relying on it.
 
 For example, the user picked Oak for charts and again for cards. After a clear heading for each task, “Replace Oak with Cedar” in the cards discussion leaves the chart choice alone. Informal task changes can escape detection. A repeated title does not establish that work resumed in the same scope. Check the original words if more than one choice appears.
 
-In the same view and turn, a long repeated test output can refer to an already displayed record. Match the number after `same displayed output as` to the corresponding `#` line. The events keep their own IDs, status and exit codes. The [layout study](return-study.md) explains when the original view is used instead.
+A choice or preference may carry a `prior heading` with its record number and short title. It quotes a nearby complete user heading in the receipt. Treat it as a lead. It cannot establish the repository, worktree or task. Missing or ambiguous context calls for reading the surrounding history. A prior approval or next step grants no current authority. Native tool permissions are unchanged.
+
+Each displayed run retains its own status, exit code and filtered output when available and space permits. A repeated short pattern can appear as a `literal unit` plus `copies` and a reference to the first occurrence. Read the unit at the current record. The original filtered evidence remains available through history. See the [reliability study](reliability.md) for limits.
 
 ## Workspace warnings
 

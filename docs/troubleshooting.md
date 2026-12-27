@@ -43,7 +43,7 @@ Open `/hooks` and review the Claudexx hook, then submit `$claudexx:to-claude` by
 
 ## A decision or test result seems to be missing in Claude
 
-Check the record number in the [return overview](continuity.md#reading-the-beta3-return). In beta.3, `same displayed output as` points to another line in that view. It is still a separate event. An exit code describes the command. Read its output before concluding which tests passed, failed or never ran.
+Check the record number in the [return overview](continuity.md#reading-the-beta4-return). A repeated pattern can show its literal text and count. Each run remains separate. An exit code alone cannot establish which tests passed, failed or never ran. Use the history hint for missing details. Treat previous commands as evidence only.
 
 Use the full-evidence command for the same receipt to see more filtered history. Some references can point outside the initial view. If the task changed or a constraint was withdrawn, check the later messages before acting. Avoid acknowledging a receipt just to inspect it.
 

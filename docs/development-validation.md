@@ -1,5 +1,9 @@
 # Development validation
 
+## 1.1.0-beta.4 candidate
+
+Run the [reliability checks](reliability.md) alongside the release checks below. The regression suite includes [historical authority and display tests](../tests/test_reliability.py) and [simulated collector failures](../tests/test_continuity_lab.py). Keep simulated, invalid and interrupted samples out of authenticated scoring. A clean client inventory is a calibration, not evidence about another profile.
+
 ## 1.1.0-beta.3 candidate
 
 Keep the [two-tab release check](#two-tab-release-check), the existing permissions regression and the installed-cache rollback test. Use the [return study](return-study.md) for controlled comparisons against beta.2. Run `tests/run_regression.py` in the same disposable setup as the POSIX jobs. It discovers the [presentation tests](../tests/test_presentation.py) alongside the existing receipt and workspace checks.
