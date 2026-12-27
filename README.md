@@ -69,7 +69,7 @@ Use `/to-codex --preview` to see the size and scope before sending. The candidat
 
 The [beta.2 pre-release](https://github.com/alanperius/claudexx/releases/tag/v1.1.0-beta.2) gives earlier constraints priority over repetitive logs. See [what reached each client and how the models answered](docs/real-context.md).
 
-In the [unreleased beta.3 candidate](docs/return-study.md), Claude can see a user's choice next to the original words. Repeated test outputs can point to an earlier line in the same view. Each run keeps its own result. No extra command or model call is required.
+The [unreleased beta.4 candidate](docs/reliability.md) keeps the available test output with each run. A nearby project heading can help you place a choice. Check its scope before acting. A previous plan or approval grants no permission to act now. The same two tabs and commands work as before.
 
 ## Commands and context
 

@@ -1,8 +1,8 @@
 # Platform support
 
-## 1.1.0-beta.3 candidate
+## 1.1.0-beta.4 candidate
 
-The [layout measurements](return-study.md) used local synthetic data on Apple Silicon. They measure selection and rendering. Consult the checks for the exact proposed commit for native two-tab, Linux loopback, macOS Intel and Windows results. Previous platform results below belong to their original versions. No beta.3 authenticated model evaluation has been run.
+The [reliability study](reliability.md) used synthetic data on Apple Silicon. A local catalogue exercised upgrades and rollback with Claude Code 2.1.358 and Codex CLI 0.179.0. Check the proposed commit for native two-tab, Linux loopback, macOS Intel and Windows results. Previous platform results below belong to their original versions. WSL2 and Linux ARM64 have no new native qualification here. No authenticated beta.4 model result is available.
 
 ## 1.1.0-beta.2 pre-release
 

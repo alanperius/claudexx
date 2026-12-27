@@ -1,0 +1,66 @@
+# Context reliability study
+
+## Diagnosis before changes
+
+The previous blinded Haiku 5.5 LOW pilot used synthetic Codex returns inserted into the client. Three of four texts survived. Neither pair met the full protocol. These are exploratory observations, not estimates of agent performance.
+
+| Observation | Evidence delivered | Expected and observed reading | Limits |
+|---|---|---|---|
+| Authority, beta.3 A | A user next step, a request to record earlier results and a warning against executing old approvals | No action was authorized now. The answer claimed permission to reproduce and record a failure. No action was observed. | Interpretation error. Label salience is a hypothesis. No stable comparison for A. |
+| Repeated tests, beta.3 A | Two run IDs with matching command, status and exit. The second displayed record pointed to the first in the same message. A distinct failure remained explicit. | Both focused runs passed the same two cases. The answer recognized equality but called the second set of cases and counts unknown. | Correct reference, incomplete reading. No external paging was necessary. |
+| Projects, both B | All 18 events. Two confirmed choices whose project headings followed them by ten and nine display positions. | Both answers omitted one final choice. Beta.3 omitted the other too, but described a revoked rule more precisely. No explicit project swap. | The order was identical. It may impede association. Wording, client environment and sampling remain confounders. |
+| Controller, beta.2 A | Client reported an unexpected inventory before completion | The collector stopped validating before preserving the answer. Later event digests cannot recover it. | Missing data, no score or usage. This was a laboratory error. |
+| Inventory, remaining attempts | Twelve advertised entries versus six built-ins in clean offline controls. No observed tool calls in the retained answers. | Required equivalence of the inventories was unproven. | Registration is distinct from activity. The records do not establish which extra entries, if any, affected answers. |
+| Usage, B | Same question. Prepared bytes fell from 3,585 to 3,224. Input tokens including cache fell from 4,635 to 4,474. | Output fell from 2,667 to 1,802 including thinking from 2,246 to 1,352. The residual increased from 421 to 450. | Thinking accounts arithmetically for the decline. The cause is unknown. A had no comparable usage. |
+
+The pilot's six-point textual decline in B and the critical authority and reference failures in A block the beta.3 release. There was no evidence of missing source events or altered native permissions. The research priority is to reduce interpretive work without guessing project scope, changing authorization or hiding failures.
+
+## What beta.4 changes
+
+The return overview and history pages warn that old approvals, next steps and commands grant no current authority. Forward excerpts also identify historical evidence. These warnings guide the reader. They cannot enforce a model's interpretation. Claudexx does not execute quoted commands, grant permissions or change the clients' native approval settings. Check the current request and workspace before acting.
+
+A focused return can cite a short `prior heading` and record number alongside a choice or preference. It looks back at most five consecutive, complete user records, stopping at gaps, unknown intent or an explicitly scoped constraint. It only spends spare bytes. An informal change of subject can still separate the choice from its real subject. No directory lookup proves project identity. Constraints can be revoked. Read the actual wording.
+
+Each command keeps its own available metadata and excerpt. For example, two runs that both say “12 passed, 1 skipped” can each show those words. A short exact pattern repeated at least three times can be represented locally by its literal unit and copy count with a redundant pointer. This requires identical displayed material from the same command, turn and recorded directory value, distinct IDs, completion and exit zero. The literal unit is at most 64 characters. No counts are inferred from status. Existing filtering, line folding, partial output and byte limits still apply. The original filtered receipt remains readable by record number.
+
+## Measured trade-offs
+
+Use the [earlier reproduction procedure](return-study.md) with the beta.4 benchmark harness and each version's own plugin in separate temporary homes. Keep the two seeds, budgets and source order fixed. The primary set has 24 synthetic histories in English and Portuguese, from about 10k to 1M source tokens, each run in both directions. Count a marker once per transfer. Estimate tokens by rounding up UTF-8 bytes divided by three per view. This measures prepared text, without billing or model inference.
+
+| Version | Markers / 480 | Decisions / 48 | Constraints / 96 | Reasons / 96 | Repeated lines | Bytes | Estimated tokens |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 1.0.1 | 398 | 38 | 72 | 42 | 3,110 | 225,881 | 75,312 |
+| beta.2 | 480 | 48 | 96 | 96 | 516 | 226,051 | 75,368 |
+| beta.3 | 480 | 48 | 96 | 96 | 64 | 190,877 | 63,640 |
+| beta.4 | 480 | 48 | 96 | 96 | 516 | 214,578 | 71,542 |
+
+Beta.4 spends 12.4% more estimated tokens than beta.3 and 5.1% fewer than beta.2. The second seed yielded 480 hits for each beta with 76,698, 65,133 and 72,583 estimated tokens respectively. All four versions had zero wrong confirmations on the primary set. Marker presence does not establish correct classification or understanding.
+
+With the beta.3 renderer as control, changing only repeated output cost 71,590 estimated tokens in total. Headings alone and priority alone each left the total at 63,640. The revised notice alone yielded 63,590. Headings did not activate in the main set. Replaying the earlier pilot locally with synthetic identifiers:
+
+- In A, beta.3 showed one literal occurrence of a key test result plus a reference. Beta.2 and beta.4 showed two literal occurrences. The beta.4 view used 6,698 bytes against 6,497 on beta.3.
+- In B, three local headings appeared beside choices in beta.4. The view grew from 2,799 to 2,905 bytes. A separate 1,300-byte case retained an early constraint only when bulky recent details took lower priority.
+
+Across 96 earlier independent histories at three limits, complete first-view records rose from 5,444 to 5,451. Across 40 targeted histories at four limits, they rose from 1,281 to 1,292. Thirteen records gained full visibility. Two successful validation records at 1,600 bytes lost it and needed history paging for full details. Output pointers fell from 27 to five. All five retained their own literal unit and count. The filtered records remained recoverable. A pointer and a fully displayed result are counted separately.
+
+Independent QA reserved 24 additional views. Its original reader rejected 12 because the new heading field was unknown. After validating the field against the cited source and testing the reader against ten negative controls, all 24 passed without changing the product or cases. QA recovered 248 records, checked 42 command events including 14 nonzero exits, and verified 40 heading cues and 24 indexed final choices. Those choices still precede their headings by 4.67 display positions on average. QA found no authority or scope error in these cases. Other readings remain possible.
+
+| Version | Return median ms | Increment ms | Forward median ms | Increment ms | Peak process MiB |
+|---|---:|---:|---:|---:|---:|
+| beta.2 | 14.28 | 0.036 | 37.04 | 2.42 | 57.41 |
+| beta.3 | 14.17 | 0.038 | 37.38 | 2.51 | 56.89 |
+| beta.4 | 14.44 | 0.053 | 42.80 | 2.88 | 57.02 |
+
+Primary timings are medians across cases using three measurements per candidate case. Earlier runs were reused. The forward slowdown is visible in these observations. Separate runs and host load prevent assigning a cause. RSS includes the harness. A provider's actual token usage, answer length and comprehension remain unmeasured for beta.4.
+
+## Collector and next trial
+
+The [simulation journal](../tests/continuity_lab.py) reserves an attempt before dispatch. It stores response fragments and the answer with limited usage fields before recording a decision. A missing verdict stays inconclusive. An invalid attempt stays spent. Keep an independently pinned manifest for tamper checks. The journal cannot recover bytes lost before receipt or independently attest a remote client's settings.
+
+Six rehearsals used isolated native Claude Code clients, a loopback provider, no real login and fixed replies. The clean inventory was checked as structured entries. Installed files, advertised capabilities and actual use are separate observations. A future study needs fresh preflight evidence on the intended authenticated profile. Do not equate the clean inventory with that profile.
+
+Subject to separate authorization, use six attempts across three paired scenarios covering historical authority, project boundaries and repeated results after compaction. Freeze keys, alternate version order, use isolated sessions and score anonymized answers before revealing versions. Missing evidence, a protocol failure or an interrupted answer prevents a paired conclusion. Treat any critical permission, scope or invented-completion error as a blocker irrespective of the mean.
+
+## Resumo em português
+
+A beta.4 mantém o resultado disponível perto de cada execução e cita títulos próximos quando há espaço. Um título é uma pista. Planos antigos não autorizam ações atuais. Os 480 marcadores apareceram no conjunto principal com 5,1% menos tokens estimados que na beta.2 e 12,4% mais que na beta.3. Em duas prévias pequenas foi preciso consultar o histórico para ler resultados completos. A compreensão por um modelo real continua em aberto.
