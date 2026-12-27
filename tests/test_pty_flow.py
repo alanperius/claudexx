@@ -10,7 +10,6 @@ from pathlib import Path
 import pty
 import selectors
 import signal
-import shutil
 import sqlite3
 import struct
 import subprocess
@@ -19,14 +18,13 @@ import tempfile
 import termios
 import time
 from types import SimpleNamespace
-from unittest.mock import patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "plugins" / "claudexx"))
 from codexp_cli import codexp as c
 from codexp_cli import bridge, history as h
 from memory_archive import MemoryArchive
-from test_overnight import row,line
+from fixture_rows import line, row
 from database_guard import fail_database
 
 
@@ -99,6 +97,29 @@ for raw in sys.stdin:
 '''
 
 
+# Keep test framework startup out of this fresh, timed process. The timer
+# still covers Python startup, all product imports and real progress output.
+@contextlib.contextmanager
+def temporary(obj, name, value):
+    original = getattr(obj, name)
+    try:
+        setattr(obj, name, value)
+        yield
+    finally:
+        setattr(obj, name, original)
+
+
+@contextlib.contextmanager
+def isolated_environment(local):
+    original = os.environ.copy()
+    try:
+        os.environ.update(CODEXP_HOME=str(local), CODEXP_CLAUDE_COMMAND="")
+        yield
+    finally:
+        os.environ.clear()
+        os.environ.update(original)
+
+
 def child():
     base=Path(os.environ["CODEXP_PTY_FIXTURE"])
     profile=base/".isolated-claude-fixture"
@@ -130,16 +151,19 @@ def child():
         if path.name=="history.sqlite3":
             return SimpleNamespace(st_size=0)  # Simulated archive byte count.
         return actual_stat(path,*args,**kwargs)
-    with (patch.object(sqlite3,"connect",fail_database),
-          patch.object(c,"configure"),patch.object(h,"PROFILE",profile),patch.object(h,"ROOT",local),patch.object(h,"find_source",lambda sid:actual(sid,profile)),
-          patch.object(h,"ingest",side_effect=load),
-          patch.object(h,"read_archive",side_effect=lambda *_:contextlib.nullcontext(archive)),
-          patch.object(c,"codex_home",return_value=base/"codex-state"),
-          patch.object(c,"cached_window",return_value=None),
-          patch.object(c,"worktrees",return_value=(base,[])),
-          patch.object(Path,"stat",stat_without_database),
-          patch.dict(os.environ,{"CODEXP_HOME":str(local),"CODEXP_CLAUDE_COMMAND":""}),
-          patch.object(sys,"argv",["codexp","--from-claude",SID,"--max","--timings","--verbose"])):
+    with (temporary(sqlite3, "connect", fail_database),
+          temporary(c, "configure", lambda **kw: None),
+          temporary(h, "PROFILE", profile),
+          temporary(h, "ROOT", local),
+          temporary(h, "find_source", lambda sid: actual(sid, profile)),
+          temporary(h, "ingest", load),
+          temporary(h, "read_archive", lambda *_: contextlib.nullcontext(archive)),
+          temporary(c, "codex_home", lambda *_: base/"codex-state"),
+          temporary(c, "cached_window", lambda *_: None),
+          temporary(c, "worktrees", lambda *a, **kw: (base, [])),
+          temporary(Path, "stat", stat_without_database),
+          isolated_environment(local),
+          temporary(sys, "argv", ["codexp","--from-claude",SID,"--max","--timings","--verbose"])):
         first=c.main()
         if first or abort:
             return first
@@ -163,7 +187,7 @@ def child():
         payload={"hook_event_name":"UserPromptSubmit","session_id":SID,
                  "transcript_path":str(selected),"prompt":prompt,
                  "prompt_id":"fixture-recovery"}
-        with patch.object(sys,"stdin",io.StringIO(json.dumps(payload))), contextlib.redirect_stdout(io.StringIO()) as out:
+        with temporary(sys,"stdin",io.StringIO(json.dumps(payload))), contextlib.redirect_stdout(io.StringIO()) as out:
             assert c.main(["_return-hook"])==0
         message=json.loads(out.getvalue())["hookSpecificOutput"]["additionalContext"]
         assert "synthetic-codex-decision-63" in message and SENTINEL not in message
@@ -171,7 +195,7 @@ def child():
         assert review.startswith(bridge.review_marker(received) + " ")
         reply = review + "\nsynthetic-codex-decision-63"
         completed = dict(payload, hook_event_name="Stop", last_assistant_message=reply)
-        with patch.object(sys,"stdin",io.StringIO(json.dumps(completed))):
+        with temporary(sys,"stdin",io.StringIO(json.dumps(completed))):
             assert c.main(["_return-stop"])==0
         with selected.open("ab") as file:
             file.write(line(row(SID,"receipt","user",prompt,"b")))
