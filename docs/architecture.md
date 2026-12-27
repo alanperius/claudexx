@@ -67,7 +67,7 @@ The [beta.3 return presentation](return-study.md) sits between receipt selection
 
 An explicit user heading for a goal, task or project can end the range in which a replacement applies. Earlier choices retain their own references. The index does not infer a shared task from matching names. In the Claude archive, an omitted user message between two candidate choices can veto a match. The [bounded check](privacy.md#checking-a-gap-between-choices) cannot add a message to the selected evidence.
 
-New cumulative receipts store immutable record suffixes on disk. A retained receipt ID reconstructs its exact checksummed packet through the beta.4 lookup helper. The bridge first durably publishes the delta and the active full JSON, then updates the binding. While preparing a later return, it can retire a redundant full JSON after reconstructing the archived copy and verifying the checksum. Live references retain the format required by older readers, and pre-existing standalone receipts keep their full JSON. Keep the receipt’s beta.4 lookup helper available to open archived beta.4 receipts after a plugin rollback. Collection still rereads unacknowledged turns to verify the evidence prefix before accepting new records.
+New cumulative receipts store immutable record suffixes on disk. A retained receipt ID reconstructs its exact checksummed packet through the receipt lookup helper. The bridge first durably publishes the delta and the active full JSON, then updates the binding. While preparing a later return, it can retire a redundant full JSON after reconstructing the archived copy and verifying the checksum. Live references retain the format required by older readers, and pre-existing standalone receipts keep their full JSON. Keep the receipt’s lookup helper available to open archived receipts after a plugin rollback. Collection still rereads unacknowledged turns to verify the evidence prefix before accepting new records.
 
 Separately, a forward injection on the shared Codex App Server is visible to the next model turn in the same connected Codex TUI. A loaded thread or daemon does not identify a user's open terminal tab.
 
@@ -114,7 +114,7 @@ in the plugin throughout. The [explicit recovery option](troubleshooting.md#code
 selects an embedded session for a restricted terminal. It leaves the
 configured sandbox, approvals, authentication and saved command unchanged.
 
-## Continuity in the 1.1 candidate
+## Continuity in 1.1.0
 
 The [task index](continuity.md) is a versioned, bounded view over selected, filtered evidence. The forward builder revisits indexed references with confirmed delivery fingerprints and combines them with this selection. It keeps up to four references per label and renders whole fields within the remaining budget, up to 512 bytes. State advances through the existing injection confirmation path. The return builder uses one-based positions in the receipt, indexing up to the last 256 records of the offered portion and marking partial views. A successful command alone cannot prove that tests passed.
 

@@ -1,8 +1,10 @@
 # Platform support
 
-## 1.1.0-beta.4 candidate
+## 1.1.0
 
-The [reliability study](reliability.md) used synthetic data on Apple Silicon. A local catalogue exercised upgrades and rollback with Claude Code 2.1.358 and Codex CLI 0.179.0. Check the proposed commit for native two-tab, Linux loopback, macOS Intel and Windows results. Previous platform results below belong to their original versions. WSL2 and Linux ARM64 have no new native qualification here. No authenticated beta.4 model result is available.
+See the [integration checks](https://github.com/alanperius/claudexx/pull/21/checks) and [release commit runs](https://github.com/alanperius/claudexx/actions?query=branch%3Amain). Apple Silicon and Linux x64 exercise native clients with simulated providers. macOS Intel exercises the POSIX suite. Windows x64 and ARM64 run package and runtime checks. Linux ARM64 POSIX tests and WSL2 regression coverage are distinct from native end-to-end qualification. Use the version-specific results below for earlier native tests.
+
+The [reliability study](reliability.md) covers an earlier 1.1.0 candidate, including a local catalogue upgrade and rollback with Claude Code 2.1.358 and Codex CLI 0.179.0. Its authenticated results do not evaluate the final preference display change.
 
 ## 1.1.0-beta.2 pre-release
 

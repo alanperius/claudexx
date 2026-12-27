@@ -755,6 +755,9 @@ def _prior_heading(records, index, complete, offset):
         if match and not continuity.NONDECISION.search(text):
             return [offset + pos + 1, match[1] + " " + match[2]]
         label = continuity.interpret("user", text)[0]
+        # Free-form constraints may refer to another project without naming it.
+        if kind == "preference" and label == "constraint":
+            break
         if label == "constraint" and re.search(r"\b(?:project|projeto|task|tarefa|worktree)\b", text, re.I):
             break
         if label not in ("confirmed", "constraint", "preference"):
@@ -797,6 +800,7 @@ def render(value, *, initial=False, start=0, offset=0, limit=OVERVIEW_BYTES, lau
         focus = bool(shown.keys() & {"confirmed", "superseded", "rejected", "failure"})
         outputs = {}
         positions = []
+        preferences = []
         if summary:
             header += "\n" + summary
     hint = ""
@@ -857,9 +861,11 @@ def render(value, *, initial=False, start=0, offset=0, limit=OVERVIEW_BYTES, lau
                 complete.add(index)
             if focus:
                 excerpt = _present(record, records[index], number, shown, outputs, excerpt)
-                if (record["kind"] == "userMessage" and "prior heading" not in record
-                        and any(number in shown.get(k, ()) for k in ("confirmed", "superseded"))):
-                    positions.append((index, len(lines)))
+                if record["kind"] == "userMessage" and "prior heading" not in record:
+                    if any(number in shown.get(k, ()) for k in ("confirmed", "superseded")):
+                        positions.append((index, len(lines)))
+                    elif number in shown.get("preference", ()):
+                        preferences.append((index, len(lines)))
         lines.append(prefix + excerpt)
         if not initial and len(excerpt.encode()) + cursor < len(raw):
             lines.append(f"Continue with --start {number} --offset {cursor + len(excerpt.encode())}.")
@@ -871,6 +877,7 @@ def render(value, *, initial=False, start=0, offset=0, limit=OVERVIEW_BYTES, lau
         lines.append(f"Continue with --start {record_offset + first + 1} --offset 0.")
     if hint:
         lines.append(hint)
-    if initial and positions:
-        _headings(lines, records, positions, complete, record_offset, limit)
+    if initial and (positions or preferences):
+        # Never take space already available for confirmed or superseded choices.
+        _headings(lines, records, positions + preferences, complete, record_offset, limit)
     return "\n".join(lines)

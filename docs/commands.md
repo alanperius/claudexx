@@ -29,9 +29,9 @@ With the marketplace, configure the existing aliases through the plugin options 
 
 `sessions` and `status` use the selected isolated profile. Set `--profile-dir <physical-path>` if the CLI has no existing profile configuration. Both accept `--json`. `status` without an ID lists links and preserved archives. Source growth is a metadata signal and is verified at the next transfer. Opening location, last confirmed Codex working directory, and confirmed sync are reported separately. An archived source remains selectable even if preparation stopped before creating the first link. Titles and timestamps are shown when recorded by an agent or the bridge.
 
-Push and Pull remain independent in the [beta.4 candidate](continuity.md#reading-the-beta4-return). Read test results alongside each run. If a record is cut short, follow the history hint before drawing conclusions.
+Push and Pull remain independent in the [return overview](continuity.md#reading-the-return-overview). Read test results alongside each run. If a record is cut short, follow the history hint before drawing conclusions.
 
-## Additional commands in the 1.1 candidate
+## Additional commands in 1.1.0
 
 | Action | Command |
 | --- | --- |

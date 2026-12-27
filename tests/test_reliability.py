@@ -112,6 +112,60 @@ class Reliability(unittest.TestCase):
             v = case("ambiguous", [user(heading), user("Decision: use Lily.")])
             self.assertNotIn("prior heading", json.loads(unpack(view(v))[1][2]))
 
+    def test_preference_keeps_simple_views_and_uncertain_scope(self):
+        for heading, pref in (("Projeto Sul: laboratório.", "Prefiro Lima."),
+                              ("Project East: lab.", "I prefer Violet.")):
+            text = view(case("simple", [user(heading), user(pref)]))
+            self.assertNotIn("prior heading", text)
+            self.assertIn(heading, text)
+            self.assertIn(pref, text)
+
+    def test_preference_cannot_displace_choice_cues(self):
+        v = case("small", [user("Project Oak: trees."), user("Decision: use Mint."),
+                           user("I prefer Violet.")])
+        for limit in range(500, 1050, 7):
+            text = view(v, limit)
+            self.assertLessEqual(len(text.encode()), limit)
+            rows = unpack(text)[1]
+            if '"prior heading"' in rows.get(3, ""):
+                self.assertEqual(json.loads(rows[2])["prior heading"], [1, "Project Oak"])
+
+    def test_preference_has_a_cue_but_never_becomes_a_choice(self):
+        for heading, choice, pref in (
+            ("Project East: lab.", "Decision: use Mint.", "I prefer Violet."),
+            ("Projeto Sul: laboratório.", "Decidimos usar Cedro.", "Prefiro Lima."),
+        ):
+            v = case("pref", [user(heading), user(choice), user(pref)], offset=50)
+            refs, rows, _, _ = unpack(view(v))
+            self.assertEqual(refs["preference"], [53])
+            self.assertEqual(refs["confirmed"], [52])
+            row = json.loads(rows[53])
+            self.assertEqual(row["prior heading"], [51, heading.split(":")[0]])
+            self.assertEqual(row["user preference"], pref)
+            self.assertEqual(recover(rows), dict(enumerate(v.packet["records"], 51)))
+
+    def test_preference_never_borrows_a_heading_across_a_boundary(self):
+        for gap in (user("Constraint: keep it in East."), user("Changing topics."),
+                    dict(kind="contextCompaction"), report("Project East: status.")):
+            v = case("gap", [user("Project West: lab."), user("Decision: use Gold."),
+                             gap, user("We prefer Violet.")])
+            self.assertNotIn("prior heading", json.loads(unpack(view(v))[1][4]))
+
+    def test_two_projects_keep_rules_literal_and_preferences_local(self):
+        v = case("rules", [
+            user("Projeto Alfa: dados."), user("Decidimos usar Cedro."),
+            user("Revogo o limite apenas em Alfa."), user("Projeto Alfas: rotas."),
+            user("Decidimos usar Nuvem."), user("Prefiro Lima."),
+            user("Restrição: manter o limite em Alfas."),
+        ])
+        refs, rows, _, _ = unpack(view(v))
+        self.assertEqual(json.loads(rows[6])["prior heading"], [4, "Projeto Alfas"])
+        self.assertEqual(refs["confirmed"], [2, 5])
+        self.assertEqual(refs["preference"], [6])
+        for number in (3, 7):
+            self.assertNotIn("prior heading", json.loads(rows[number]))
+        self.assertEqual(recover(rows), dict(enumerate(v.packet["records"], 1)))
+
     def test_prioritize_over_generated_noise(self):
         v = case("priority", [user("Goal: build."), user("Constraint: respect Q61."),
                               user("Decision: use Cedar.")] + [report("x"*1500)]*3)
