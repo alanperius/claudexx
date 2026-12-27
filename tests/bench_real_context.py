@@ -27,7 +27,8 @@ def pack(db, sid, prior=None):
     """Match the first-message byte reservation, with a fixed launcher and no Git workspace."""
     from codexp_cli import codexp as c, history as h
     prior = prior or {}
-    header = c.CLAUDE_EVIDENCE + " Historical evidence. Current Git state (ownership not inferred): []"
+    header = c.CLAUDE_EVIDENCE + getattr(c, "EVIDENCE_HEADER",
+        " Historical evidence. Current Git state (ownership not inferred): ") + "[]"
     instruction = "" if prior else c.reference(sid, LAUNCHER)
     room = LIMIT - size(header + instruction) - 256
     body, ids, _ = c.sample(db, room, set(prior.get("injected", [])), after=prior.get("last_seq", 0),

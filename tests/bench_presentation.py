@@ -130,7 +130,10 @@ def recover(rows):
         if "same displayed output as" in row:
             prior = result[row.pop("same displayed output as")]
             assert prior["turn"] == row["turn"] and prior["item"] != row["item"]
+            if "literal unit" in row:
+                assert row.pop("literal unit") * row.pop("copies") == prior["observed_test_output"]
             row["observed_test_output"] = prior["observed_test_output"]
+        row.pop("prior heading", None)
         if "kind" not in row:
             tag, = CUES.keys() & row.keys()
             row["kind"] = CUES[tag]
