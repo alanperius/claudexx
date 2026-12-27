@@ -111,9 +111,16 @@ class NativeWindowsArchive(unittest.TestCase):
         state = {"uuid": self.session, "thread_id": thread}
         binding = self.directory / "binding.json"
         evidence = [{"kind": "userMessage", "text": "fictional recorded marker"}]
-        older = bridge.prepare(self.directory, state, binding, evidence, (None, []), [], push=True)
+        first = bridge.prepare(self.directory, state, binding, evidence, (None, []), [], push=True)
         evidence = evidence + [{"kind": "userMessage", "text": "second fictional marker"}]
+        older = bridge.prepare(self.directory, state, binding, evidence, (None, []), [], push=True)
+        # Two one-record segments coalesce. A third record references that
+        # two-record base, so the verified read must still span two files.
+        evidence = evidence + [{"kind": "userMessage", "text": "third fictional marker"}]
         current = bridge.prepare(self.directory, state, binding, evidence, (None, []), [], push=True)
+        self.assertIsNone(bridge.read_delta(self.directory, older["receipt"])["base"])
+        self.assertEqual(bridge.read_delta(self.directory, current["receipt"])["base"], older["receipt"])
+        self.assertEqual(bridge.archived_packet(self.directory, self.session, first["receipt"]), first)
         rename_destination = self.directory.with_name("Temporary rename target")
         read = bridge.read_windows_delta
         seen = []

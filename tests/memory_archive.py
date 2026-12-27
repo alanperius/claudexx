@@ -108,7 +108,22 @@ class MemoryArchive:
         else:
             raise AssertionError("unknown archive batch in test adapter")
 
+    @contextmanager
+    def blobopen(self, table, column, rowid, *, readonly):
+        if (table, column, readonly) != ("records", "body", True):
+            raise AssertionError("unexpected archive access")
+        yield self.rows[rowid]["body"].encode()
+
     def execute(self, operation, args=()):
+        if operation == ("SELECT seq FROM records WHERE seq > ? AND seq < ? AND lane != 'other' "
+                          "AND role = 'user' ORDER BY seq DESC"):
+            return Result((seq,) for seq in range(args[1] - 1, args[0], -1) if seq in self.rows
+                          and self.rows[seq]["lane"] != "other" and self.rows[seq]["role"] == "user")
+        if operation.startswith("SELECT cwd,body FROM records WHERE seq>?"):
+            matches = [(r["cwd"], r["body"]) for r in reversed(tuple(self.rows.values()))
+                       if r["seq"] > args[0] and r["lane"] != "other"
+                       and r["role"] == "assistant" and r["paths"] != "[]"]
+            return Result(matches[:128])
         if operation.startswith("SELECT seq,role,lane,digest,substr(body,1,3072) AS preview"):
             return Result(dict(seq=row["seq"],role=row["role"],lane=row["lane"],digest=row["digest"],
                                preview=row["body"][:3072]) for seq,row in self.rows.items()

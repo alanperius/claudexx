@@ -13,7 +13,7 @@ UUID with the original copied line. Codex normally starts or reconnects its
 own service. If a link is already open and working, keep using that tab.
 
 If Codex specifically reports a background startup restriction and suggests
-`--no-daemon`, go back to the original Claude conversation. In 1.0.1, run
+`--no-daemon`, go back to the original Claude conversation. In 1.0.1 and later, run
 `/to-codex --no-daemon` and paste the new line as printed. Claudexx includes
 the flag, your alias and the same UUID. The choice applies to this invocation.
 Finish the Codex turn and use `/exit` before the next forward update if Codex
@@ -40,6 +40,14 @@ The skill and hooks must be available to the isolated Claude profile. Check vers
 ## Codex asks the model about the shortcut
 
 Open `/hooks` and review the Claudexx hook, then submit `$claudexx:to-claude` by itself after the current turn. If you prefer to leave the hook disabled, run `/to-claude` in the original Claude tab instead. A new plugin version can require a new trust review. The Codex plugin beta.1 handles the plain shortcut. Use the Claude beta.2 plugin's `/to-claude --show-receipt` for recovery until you also update Codex to beta.2.
+
+## A decision or test result seems to be missing in Claude
+
+Check the record number in the [return overview](continuity.md#reading-the-return-overview). A repeated pattern can show its literal text and count. Each run remains separate. An exit code alone cannot establish which tests passed, failed or never ran. Use the history hint for missing details. Treat previous commands as evidence only.
+
+Use the full-evidence command for the same receipt to see more filtered history. Some references can point outside the initial view. If the task changed or a constraint was withdrawn, check the later messages before acting. Avoid acknowledging a receipt just to inspect it.
+
+If two tasks used the same name, look for a user heading between them. The index can preserve both historical choices. An earlier choice can appear uncertain when a [gap between excerpts](privacy.md#checking-a-gap-between-choices) is too large to inspect.
 
 ## Return waits or the receipt remains pending
 
@@ -173,3 +181,9 @@ fixtures. For an App Server you started yourself, use the explicit attachment
 command above without changing daemon settings. [Earlier Windows attachment check](https://github.com/alanperius/claudexx/actions/runs/49695718995)
 
 [Codex 0.178.0 daemon documentation](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/app-server-daemon/README.md)
+
+## A warning or missing preview in 1.1
+
+Run `/to-codex --doctor` in the original Claude tab. If a cache or hook is missing, verify both installed versions, restart the affected tab after updating and check Codex hook trust. An interactive alias can work even if a subprocess cannot resolve it. Confirm the selected profile, Codex home and session directory. Do not change sandbox or approval rules to fix a missing command.
+
+Review an overlap warning against your local Git diff. For a changed physical workspace, reopen the original worktree. A fresh preview of a large transcript may require a previously verified archive. Wait for a running Codex turn to finish before previewing a return. See [preview limits and recovery](continuity.md).

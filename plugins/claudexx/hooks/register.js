@@ -85,6 +85,7 @@ async function transfer($, event) {
       default_codex_alias: options?.codex_alias,
       default_codex_home: options?.codex_home,
     });
+    if (typeof details.inspection === "string") return display(details.inspection);
     if (typeof details.alias !== "string" || !COMMAND_NAME.test(details.alias) ||
         !ALIAS_SOURCES.includes(details.alias_source) || !ALIAS_SOURCES.includes(details.claude_alias_source) ||
         (details.claude_alias !== null && (typeof details.claude_alias !== "string" || !COMMAND_NAME.test(details.claude_alias))) ||
@@ -124,6 +125,8 @@ async function transfer($, event) {
       "Direction: Claude → Codex",
       `Transfer: ${TRANSFERS[details.transfer]}`,
       `${details.transfer === "initial" ? "Excerpts transferred" : "New excerpts"}: ${details.excerpt_count}`,
+      ...(details.estimated_tokens > 0 ? ["Estimated context: ~" + details.estimated_tokens + " tokens"] : []),
+      ...(details.workspace_notice ? [details.workspace_notice] : []),
       ...(details.prior_delivery_uncertain
         ? ["Warning: a previous delivery is unconfirmed. Its excerpts were not resent."] : []),
       ...(details.instructions_refreshed ? ["Continuity instructions refreshed."] : []),
@@ -158,6 +161,7 @@ async function returnToClaude($, event) {
     });
     const details = JSON.parse(result.stdout);
     if (result.exitCode !== 0 || details.error) return display(`Claudexx: ${details.error || "could not prepare the return."}`);
+    if (typeof details.inspection === "string") return display(details.inspection);
     if (details.empty) return display("Claudexx — No new eligible Codex evidence.");
     const copied = details.command && await copyCommand($, details.command, details.copy_return);
     return display([
@@ -202,7 +206,7 @@ async function startSession($, event, next) {
     await $.command.register({
       name: "to-codex",
       description: "Transfer this conversation to a linked Codex tab or open it in a new terminal.",
-      argumentHint: "[--codex-alias alias] [--claude-alias alias] [--deep | --standard | --light | --max]",
+      argumentHint: "[--codex-alias alias] [--claude-alias alias] [--deep | --standard | --light | --max] [--preview] or --doctor",
       isTerminalOnly: true,
     });
   } catch {
@@ -210,7 +214,7 @@ async function startSession($, event, next) {
   }
   try {
     await $.command.register({ name: "to-claude", description: "Receive the latest updates from your linked Codex session.",
-      argumentHint: "[Codex UUID] [--copy-return] [--show-receipt] [--retry]", isTerminalOnly: true });
+      argumentHint: "[Codex UUID] [--copy-return] [--show-receipt] [--retry] [--preview]", isTerminalOnly: true });
   } catch {
     $.ui.log("Claudexx could not register /to-claude. Check whether another component owns the name.");
   }

@@ -2,7 +2,7 @@
 
 **Já usa o Claude Code e o Codex?** Mantenha seus terminais, suas sessões e seu fluxo de trabalho. O Claudexx conecta os dois.
 
-Transfira o contexto selecionado nos dois sentidos entre as conversas vinculadas, mesmo com as duas abas abertas.
+Quando atingir o limite de uso de um agente ou quiser trocar de modelo, continue no outro com trechos do histórico da mesma tarefa. Para voltar, use a aba original.
 
 [Versões publicadas](https://github.com/alanperius/claudexx/releases) · [![Licença MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-blue.svg)](LICENSE) · [Instalação](#instalação) · [Primeira transferência](#primeira-transferência) · [English](README.md)
 
@@ -62,6 +62,14 @@ Os plugins copiam o comando de retomada quando a área de transferência está d
 - **Sessões vinculadas.** A conversa escolhida é usada mesmo quando várias sessões compartilham a mesma pasta.
 - **Transferência incremental.** Acrescente novas decisões e mudanças elegíveis ao vínculo existente.
 - **Histórico seletivo.** Transfira trechos dentro do limite do destino e consulte detalhes anteriores no arquivo filtrado local.
+
+### Novidades da 1.1.0
+
+Confira a transferência com `/to-codex --preview`. Para conferir a volta, use `/to-claude --preview` no Claude ou `$to-claude --preview` no Codex. Para diagnosticar problemas de instalação, execute `/to-codex --doctor` no Claude.
+
+O Claudexx destaca decisões, restrições, possíveis edições sobrepostas e resultados de testes registrados. Um título próximo é uma pista. Os modelos ainda podem confundir projetos semelhantes ou deixar passar uma mudança de regra. Confira os registros originais antes de agir. Planos e aprovações anteriores não dão permissão para agir agora.
+
+[Atualização da 1.0.1](docs/install.md#update-from-101) · [Continuidade e retorno à versão anterior](docs/continuity.md) · [Resultados e limites](docs/reliability.md#resumo-em-português)
 
 ## Comandos e contexto
 

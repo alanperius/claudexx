@@ -40,6 +40,11 @@ def apply(state, plan, *, uncertain=False):
             "instructions_version": plan["instructions_version"],
         })
     else:
+        if "task_state_v1" in plan:
+            state["task_state_v1"] = plan["task_state_v1"]
+        if "workspace_v1" in plan:
+            state["workspace_v1"] = plan["workspace_v1"]
+            state.pop("codex_paths_v1", None)
         state.setdefault("delivered", {}).update(markers)
         state["injected"] = sorted(set(state.get("injected", [])) | {int(seq) for seq in markers})
         if plan["payload"]:

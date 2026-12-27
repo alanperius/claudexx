@@ -1,5 +1,19 @@
 # Platform support
 
+## 1.1.0
+
+See the [integration checks](https://github.com/alanperius/claudexx/pull/21/checks) and [release commit runs](https://github.com/alanperius/claudexx/actions?query=branch%3Amain). Apple Silicon and Linux x64 exercise native clients with simulated providers. macOS Intel exercises the POSIX suite. Windows x64 and ARM64 run package and runtime checks. Linux ARM64 POSIX tests and WSL2 regression coverage are distinct from native end-to-end qualification. Use the version-specific results below for earlier native tests.
+
+The [reliability study](reliability.md) covers an earlier 1.1.0 candidate, including a local catalogue upgrade and rollback with Claude Code 2.1.358 and Codex CLI 0.179.0. Its authenticated results do not evaluate the final preference display change.
+
+## 1.1.0-beta.2 pre-release
+
+The [two-tab release run](https://github.com/alanperius/claudexx/actions/runs/51864332481) used the exact release commit on macOS 26.7.3 ARM64 with native CLIs and a simulated provider. Checks on the [reviewed tree](https://github.com/alanperius/claudexx/pull/23) also covered Linux x64 native loopback, macOS Intel POSIX and Windows NTFS and command handling on x64 and ARM64. WSL2 and Linux ARM64 were not requalified for this release.
+
+The [beta.2 benchmark](real-context.md) uses synthetic histories on Apple Silicon. See each PR for the tested commit and the separate platform jobs. An offline context score cannot establish native platform support.
+
+[Beta.1 validation](context-validation.md) separates local tests, native clients with a simulated provider and CI. The earlier releases below describe the exact packages tested. The 1.0.1 two-tab flow remains required on Apple Silicon.
+
 ## Claudexx 1.0
 
 Use matching versions in both clients. Close the affected tabs after active

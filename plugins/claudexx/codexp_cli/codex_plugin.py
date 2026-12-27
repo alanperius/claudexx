@@ -57,6 +57,8 @@ def outcome(event, *, copy, show_receipt=False):
     home = codexp.codex_home()
     profile, source = bound_origin(thread, home)
     codexp.configure(profile=profile)
+    if event.get("prompt", "").strip() in {"$to-claude --preview", "$claudexx:to-claude --preview"}:
+        return codexp.insights.reverse(source, thread, hook_turn=turn, expected_home=home, deadline=deadline)
     packet = codexp.prepare_return(thread, None, hook_turn=turn, expected_home=home, deadline=deadline,
                                    source_id=source)
     if packet.get("empty"):

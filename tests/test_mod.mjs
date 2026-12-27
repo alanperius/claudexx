@@ -435,3 +435,27 @@ test("recovery is per request, preserves aliases and never edits the binding's U
   assert.ok((await run("to-codex")).text.split("\n").includes(plain));
   assert.deepEqual(taps.copies.map(copy => copy.text), [plain, embedded, plain]);
 });
+
+test("preview and Doctor are local, display-only and leave no binding, thread or clipboard", async (t) => {
+  const { run, taps, home } = harness(t);
+  const initial = readdirSync(home, { recursive: true }).sort();
+  const report = await run("to-codex", "--preview");
+  assert.match(report.text, /Offline sample: 1 excerpts/);
+  assert.match(report.text, /No context transferred/);
+  assert.ok(report.isTextDisplayOnly);
+  const doctor = await run("to-codex", "--doctor");
+  assert.match(doctor.text, /Claudexx Doctor/);
+  for (const result of [report, doctor]) {
+    assert.ok(!result.text.includes(home));
+    assert.ok(!result.text.includes("synthetic fixture"));
+    assert.ok(!result.text.includes(sid));
+  }
+  assert.equal(taps.copies.length, 0);
+  assert.equal(taps.next, 0);
+  assert.deepEqual(readdirSync(home, { recursive: true }).sort(), initial);
+  await run("to-codex", "--no-copy");
+  const second = await run("to-codex", "--preview");
+  assert.match(second.text, /Existing link/);
+  assert.match(second.text, /New visible rows: 0/);
+  assert.equal(taps.copies.length, 0);
+});

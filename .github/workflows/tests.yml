@@ -125,6 +125,115 @@ jobs:
         shell: bash
         run: python -B tools/check_distribution.py --committed
 
+  wsl-regression:
+    name: POSIX regression on WSL2 ext4
+    if: github.repository == 'alanperius/claudexx' && github.event_name == 'workflow_dispatch'
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Run the offline suite in a disposable Ubuntu distribution
+        shell: pwsh
+        env:
+          CLAUDEXX_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          if ($env:GITHUB_ACTIONS -cne 'true' -or
+              $env:GITHUB_REPOSITORY -cne 'alanperius/claudexx' -or
+              $env:GITHUB_REPOSITORY_ID -ne '1496798655' -or
+              $env:GITHUB_EVENT_NAME -cne 'workflow_dispatch' -or
+              $env:CLAUDEXX_RUNNER_ENVIRONMENT -cne 'github-hosted' -or
+              $env:RUNNER_OS -cne 'Windows' -or $env:RUNNER_ARCH -cne 'X64') {
+            throw 'The probe requires the designated GitHub-hosted Windows runner.'
+          }
+          $PSNativeCommandUseErrorActionPreference = $false
+          $env:WSLENV = ''
+          $wsl = Join-Path $env:SystemRoot 'System32\wsl.exe'
+          if (!(Test-Path -LiteralPath $wsl -PathType Leaf)) {
+            throw 'The Windows image does not contain wsl.exe.'
+          }
+          $name = 'ClaudexxFixture' + [guid]::NewGuid().ToString('N')
+          $registry = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss'
+          if (Test-Path -LiteralPath $registry) {
+            foreach ($key in Get-ChildItem -LiteralPath $registry) {
+              $metadata = Get-ItemProperty -LiteralPath $key.PSPath
+              if ($metadata.DistributionName -ieq $name) {
+                throw 'The generated distribution name is already in use.'
+              }
+            }
+          }
+          $fixture = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) $name
+          New-Item -ItemType Directory -Path $fixture | Out-Null
+          $image = Join-Path $fixture 'ubuntu-base.tar.gz'
+          $location = Join-Path $fixture 'root'
+          $attempted = $false
+          $registered = $false
+          $cleanupFailed = $false
+          try {
+            Invoke-WebRequest -TimeoutSec 120 -Uri 'https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/ubuntu-base-24.04.5-base-amd64.tar.gz' -OutFile $image
+            $expected = 'e77b6f10c2590cef872b33ee9f635a0e3fd1f57fb074c0e52b5c7f56147a0c86'
+            if ((Get-FileHash -LiteralPath $image -Algorithm SHA256).Hash -ine $expected) {
+              throw 'The Canonical Ubuntu Base checksum did not match.'
+            }
+            $attempted = $true
+            & $wsl --import $name $location $image --version 2 *> $null
+            if ($LASTEXITCODE -ne 0) {
+              throw "The preinstalled WSL runtime rejected the version 2 import (exit $LASTEXITCODE)."
+            }
+            $registered = $true
+            $inventory = ((& $wsl --list --verbose 2>$null) -join "`n") -replace '\x00', ''
+            if ($LASTEXITCODE -ne 0 -or
+                $inventory -notmatch "(?m)^[ \t]*(?:\*[ \t]*)?${name}[ \t]+[^\r\n]+[ \t]+2[ \t]*\r?$") {
+              throw 'The imported distribution was not listed with version 2.'
+            }
+            $check = 'export PATH=/usr/bin:/bin; test "$(uname -m)" = x86_64; grep -qi microsoft-standard-wsl2 /proc/sys/kernel/osrelease; . /etc/os-release; test "$ID" = ubuntu; test "$VERSION_ID" = 24.04'
+            & $wsl --distribution $name --user root --cd / --exec /bin/sh -eu -c $check *> $null
+            if ($LASTEXITCODE -ne 0) {
+              throw 'The guest did not verify Ubuntu 24.04 x86_64 and a WSL2 kernel.'
+            }
+            Write-Output 'Ubuntu 24.04 x86_64 booted with a WSL2 kernel and registered version 2.'
+            $source = Join-Path $fixture 'source.tar'
+            $sha = git rev-parse HEAD
+            if ($LASTEXITCODE -ne 0 -or $sha -cne $env:GITHUB_SHA) { throw 'Unexpected checkout.' }
+            $expectedBlob = git rev-parse HEAD:tests/wsl_regression.sh
+            if ($LASTEXITCODE -ne 0) { throw 'WSL script is missing.' }
+            $blob = git hash-object --no-filters tests/wsl_regression.sh
+            if ($LASTEXITCODE -ne 0 -or $blob -cne $expectedBlob) { throw 'WSL script differs from Git.' }
+            $scriptHash = (Get-FileHash -LiteralPath 'tests/wsl_regression.sh' -Algorithm SHA256).Hash.ToLowerInvariant()
+            git -c core.autocrlf=false archive --format=tar --output=$source HEAD
+            if ($LASTEXITCODE -ne 0) { throw 'Could not archive the test revision.' }
+            $digest = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash.ToLowerInvariant()
+            $guest = ((& $wsl --distribution $name --user root --cd / --exec /usr/bin/wslpath -a -u $source 2>$null) -join "`n").Trim()
+            if ($LASTEXITCODE -ne 0 -or $guest -cnotmatch '^/mnt/[a-z]/[^\r\n]+/source\.tar$') {
+              throw 'Invalid transfer path.'
+            }
+            $bootstrap = 'set -eu; umask 077; cd /root; cp "$1" source.tar; echo "$2  source.tar" | sha256sum --check; tar -xf source.tar tests/wsl_regression.sh; echo "$3  tests/wsl_regression.sh" | sha256sum --check; exec /bin/sh -eu tests/wsl_regression.sh'
+            & $wsl --distribution $name --user root --cd /root --exec /usr/bin/env -i HOME=/root PATH=/usr/sbin:/usr/bin:/bin /bin/sh -eu -c $bootstrap sh $guest $digest $scriptHash
+            if ($LASTEXITCODE -ne 0) { throw 'The isolated guest tests failed.' }
+          } finally {
+            if ($registered) {
+              & $wsl --unregister $name *> $null
+              $cleanupFailed = $LASTEXITCODE -ne 0
+              if ($cleanupFailed) {
+                Write-Warning 'The disposable distribution could not be unregistered. Its files are left for runner teardown.'
+              }
+            }
+            if ((!$attempted -or $registered) -and !$cleanupFailed) {
+              try {
+                Remove-Item -LiteralPath $fixture -Recurse -Force -ErrorAction Stop
+              } catch {
+                $cleanupFailed = $true
+                Write-Warning 'The temporary files are left for runner teardown.'
+              }
+            }
+          }
+          if ($cleanupFailed) {
+            throw 'The WSL2 fixture did not clean up successfully.'
+          }
+
   benchmark:
     if: github.event_name == 'workflow_dispatch' && inputs.benchmarks
     name: Synthetic archive benchmark
