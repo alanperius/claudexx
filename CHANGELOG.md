@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.1.0
+
+- Keep the two-tab workflow and the usual commands. Preview either direction and check local setup with Doctor.
+- Bring earlier decisions, corrections, constraints and recorded failures into a bounded task index. Keep filtered history available for follow-up after compaction.
+- Warn about possible workspace overlaps without editing files or inferring authorship.
+- Show available test results per execution and distinguish historical plans from current authorization.
+- In focused returns, show nearby user headings for eligible preferences after decisions have had priority. Models may still confuse scope or revoked rules. See the [reliability study](docs/reliability.md).
+- [Update both plugins](docs/install.md#update-from-101) or [return to 1.0.1](docs/continuity.md#roll-back-to-101).
+
 ## 1.1.0-beta.4 (unreleased candidate)
 
 - Clarify that historical instructions and approvals grant no current authority, including on return pages. Native permissions and the two-tab flow are unchanged.

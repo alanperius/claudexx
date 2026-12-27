@@ -2,7 +2,7 @@
 
 **Already using Claude Code and Codex?** Keep your terminals, your sessions, and your workflow. Claudexx connects them.
 
-Transfer selected context in either direction between linked conversations, even when both tabs are already open.
+When you hit a usage limit or want a different model, continue in the other agent with selected history from the same task. Switch back in the original tab when you’re ready.
 
 [Releases](https://github.com/alanperius/claudexx/releases) · [![MIT license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE) · [Install both plugins](#installation) · [Quick start](#quick-start) · [Português do Brasil](README.pt-BR.md)
 
@@ -63,13 +63,13 @@ The plugins copy the resume command when the clipboard is available. The [closed
 - **Incremental transfer.** Bring new decisions and eligible changes into the existing link.
 - **Selective history.** Transfer excerpts within the destination’s budget and look up earlier details in the filtered local archive.
 
-### 1.1 candidate
+### What’s new in 1.1.0
 
-Use `/to-codex --preview` to see the size and scope before sending. The candidate adds short references to decisions and failures, flags possible overlapping edits, and offers `/to-codex --doctor` for local checks. The usual two-tab transfer stays the same. See [candidate features and rollback](docs/continuity.md).
+Check the transfer first with `/to-codex --preview`. For the return, use `/to-claude --preview` in Claude or `$to-claude --preview` in Codex. Run `/to-codex --doctor` in Claude to diagnose local setup issues.
 
-The [beta.2 pre-release](https://github.com/alanperius/claudexx/releases/tag/v1.1.0-beta.2) gives earlier constraints priority over repetitive logs. See [what reached each client and how the models answered](docs/real-context.md).
+Claudexx highlights decisions, constraints, possible overlapping edits and recorded test results. A nearby project title is a clue. Models can still confuse similar projects or miss a change of rules. Check the original records before acting. Historical plans and approvals grant no current permission.
 
-The [unreleased beta.4 candidate](docs/reliability.md) keeps the available test output with each run. A nearby project heading can help you place a choice. Check its scope before acting. A previous plan or approval grants no permission to act now. The same two tabs and commands work as before.
+[Update from 1.0.1](docs/install.md#update-from-101) · [Continuity and rollback](docs/continuity.md) · [Test results and limits](docs/reliability.md)
 
 ## Commands and context
 

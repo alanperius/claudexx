@@ -1,6 +1,8 @@
 # Development validation
 
-## 1.1.0-beta.4 candidate
+## Version 1.1.0
+
+Check the [two-tab release run](#two-tab-release-check) on the exact commit, both marketplace caches and rollback to 1.0.1. Focused returns prioritize choice headings before preference headings. Verify the budget, quoted text, numbering, boundaries and recovery independently of model answers. Treat wrong plugin labels, lost evidence, incorrect permissions and cross-session contamination as release blockers. Investigate an incorrect model answer against the actual packet and client events before assigning cause.
 
 Run the [reliability checks](reliability.md) alongside the release checks below. The regression suite includes [historical authority and display tests](../tests/test_reliability.py) and [simulated collector failures](../tests/test_continuity_lab.py). Keep simulated, invalid and interrupted samples out of authenticated scoring. A clean client inventory is a calibration, not evidence about another profile.
 

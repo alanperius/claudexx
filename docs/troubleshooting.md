@@ -13,7 +13,7 @@ UUID with the original copied line. Codex normally starts or reconnects its
 own service. If a link is already open and working, keep using that tab.
 
 If Codex specifically reports a background startup restriction and suggests
-`--no-daemon`, go back to the original Claude conversation. In 1.0.1, run
+`--no-daemon`, go back to the original Claude conversation. In 1.0.1 and later, run
 `/to-codex --no-daemon` and paste the new line as printed. Claudexx includes
 the flag, your alias and the same UUID. The choice applies to this invocation.
 Finish the Codex turn and use `/exit` before the next forward update if Codex
@@ -43,7 +43,7 @@ Open `/hooks` and review the Claudexx hook, then submit `$claudexx:to-claude` by
 
 ## A decision or test result seems to be missing in Claude
 
-Check the record number in the [return overview](continuity.md#reading-the-beta4-return). A repeated pattern can show its literal text and count. Each run remains separate. An exit code alone cannot establish which tests passed, failed or never ran. Use the history hint for missing details. Treat previous commands as evidence only.
+Check the record number in the [return overview](continuity.md#reading-the-return-overview). A repeated pattern can show its literal text and count. Each run remains separate. An exit code alone cannot establish which tests passed, failed or never ran. Use the history hint for missing details. Treat previous commands as evidence only.
 
 Use the full-evidence command for the same receipt to see more filtered history. Some references can point outside the initial view. If the task changed or a constraint was withdrawn, check the later messages before acting. Avoid acknowledging a receipt just to inspect it.
 

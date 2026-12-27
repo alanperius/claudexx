@@ -2,7 +2,7 @@
 
 **Já usa o Claude Code e o Codex?** Mantenha seus terminais, suas sessões e seu fluxo de trabalho. O Claudexx conecta os dois.
 
-Transfira o contexto selecionado nos dois sentidos entre as conversas vinculadas, mesmo com as duas abas abertas.
+Quando atingir o limite de uso de um agente ou quiser trocar de modelo, continue no outro com trechos do histórico da mesma tarefa. Para voltar, use a aba original.
 
 [Versões publicadas](https://github.com/alanperius/claudexx/releases) · [![Licença MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-blue.svg)](LICENSE) · [Instalação](#instalação) · [Primeira transferência](#primeira-transferência) · [English](README.md)
 
@@ -63,13 +63,13 @@ Os plugins copiam o comando de retomada quando a área de transferência está d
 - **Transferência incremental.** Acrescente novas decisões e mudanças elegíveis ao vínculo existente.
 - **Histórico seletivo.** Transfira trechos dentro do limite do destino e consulte detalhes anteriores no arquivo filtrado local.
 
-### Candidata 1.1
+### Novidades da 1.1.0
 
-Use `/to-codex --preview` para conferir o tamanho e o que pode ser enviado. A candidata inclui referências a decisões e falhas, avisa sobre possíveis edições sobrepostas e oferece `/to-codex --doctor` para conferir a instalação. O fluxo habitual continua com duas abas. Para conferir a volta antes de enviar, use `/to-claude --preview` no Claude ou `$to-claude --preview` no Codex. [Recursos da candidata e como voltar à versão estável](docs/continuity.md).
+Confira a transferência com `/to-codex --preview`. Para conferir a volta, use `/to-claude --preview` no Claude ou `$to-claude --preview` no Codex. Para diagnosticar problemas de instalação, execute `/to-codex --doctor` no Claude.
 
-A [prévia beta.2](https://github.com/alanperius/claudexx/releases/tag/v1.1.0-beta.2) dá prioridade a restrições antigas diante de logs repetitivos. Veja [o que chegou a cada cliente e como os modelos responderam](docs/real-context.md#resumo-em-português).
+O Claudexx destaca decisões, restrições, possíveis edições sobrepostas e resultados de testes registrados. Um título próximo é uma pista. Os modelos ainda podem confundir projetos semelhantes ou deixar passar uma mudança de regra. Confira os registros originais antes de agir. Planos e aprovações anteriores não dão permissão para agir agora.
 
-A [candidata beta.4, ainda sem publicação](docs/reliability.md#resumo-em-português), mostra o trecho disponível do resultado junto a cada execução. Um título próximo ajuda a localizar uma escolha. Confira a qual projeto ela se aplica. Planos e aprovações anteriores não dão permissão para agir agora. Você continua usando as mesmas duas abas e os mesmos comandos.
+[Atualização da 1.0.1](docs/install.md#update-from-101) · [Continuidade e retorno à versão anterior](docs/continuity.md) · [Resultados e limites](docs/reliability.md#resumo-em-português)
 
 ## Comandos e contexto
 

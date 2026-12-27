@@ -50,7 +50,7 @@ attached to them, have their own storage and retention. Removing a local bridge
 copy does not remove copies in the agent or model provider.
 
 New superseded return receipts may be stored as private, checksummed JSON
-deltas. The beta.4 lookup helper resolves the original receipt IDs. Keep the
+deltas. The lookup helper resolves the original receipt IDs. Keep the
 delta files when backing up the Claudexx state.
 
 New standalone installs record the managed hooks and how to undo them.
@@ -106,7 +106,7 @@ details, read [storage and retention](commands.md#local-storage-and-retention)
 and [uninstallation](install.md#check-versions-update-or-uninstall). Native
 agent history and any provider copies follow the agent’s own controls.
 
-## Continuity metadata in the candidate
+## Continuity metadata in 1.1.0
 
 The private binding can retain task references, worktree identity, branch, revision, relevant relative paths and file metadata fingerprints. The overlap warning adds aggregate counts and change indicators to historical evidence. Existing conversation excerpts, project metadata and file operations may still contain paths. Keep the state directory private. Removal of a plugin does not erase it.
 

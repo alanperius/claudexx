@@ -1,8 +1,8 @@
-# Claudexx 1.1.0-beta.4 candidate
+# Claudexx 1.1.0
 
 ## Try a transfer
 
-Follow the [pre-release installation steps](install.md#checking-a-11-candidate-installation) in separate test profiles for both clients. The default installation tracks stable releases. Keep using your Claude and Codex tabs. No manual service, extra account or model call is required for these checks.
+[Install the two plugins](install.md#install-the-plugins) or [update both](install.md#update-from-101). Keep using your Claude and Codex tabs. No manual service, extra account or model call is required for these checks.
 
 1. In the Claude conversation you want to continue, run `/to-codex --preview` if you want to inspect the proposed transfer first.
 2. Run `/to-codex`. Check any workspace warning. Paste the displayed resume command in the second tab, or continue in the already linked Codex session when supported. Keep the same profiles and Codex home. Follow [the two-tab instructions](install.md#two-tabs-on-apple-silicon) on Apple Silicon.
@@ -10,7 +10,7 @@ Follow the [pre-release installation steps](install.md#checking-a-11-candidate-i
 
 ## Reading the evidence
 
-When a long build log separates a correction from the most recent messages, the beta.2 return overview gives short user decisions and constraints a chance to appear before the log. It also marks folded runs of identical lines. Use the printed return-history command to read the original filtered records. A short overview can still miss a correction. The [continuity benchmark](real-context.md) describes the limits.
+When a long build log separates a correction from the most recent messages, the return overview gives short user decisions and constraints a chance to appear before the log. It also marks folded runs of identical lines. Use the printed return-history command to read the original filtered records. A short overview can still miss a correction. The [continuity benchmark](real-context.md) describes the limits.
 
 A short task index can accompany selected excerpts. References point to Claude archive row numbers or positions in one Codex receipt. They help the recipient locate the original words, including earlier choices, observed failures, constraints and proposed next steps. A reference can point to an older delivery. Use the [history and receipt commands](commands.md) to check details. Filtered material that was never archived cannot be recovered there.
 
@@ -22,13 +22,13 @@ In a plain exchange the receiving agent can get just the selected excerpts. When
 
 These are pointers into untrusted history. Use the existing history and return-history commands for details. The [experiment and its limits](adaptive-context.md) cover the development branch. The published beta.1 uses the earlier presentation.
 
-### Reading the beta.4 return
+### Reading the return overview
 
 When the index includes a choice, a superseded statement, a rejection or a failure, a complete record can identify a user choice next to the original words. A proposal, plan or report by the agent remains distinct from a recorded command. A historical constraint may have been withdrawn. Check the surrounding messages before relying on it.
 
 For example, the user picked Oak for charts and again for cards. After a clear heading for each task, “Replace Oak with Cedar” in the cards discussion leaves the chart choice alone. Informal task changes can escape detection. A repeated title does not establish that work resumed in the same scope. Check the original words if more than one choice appears.
 
-A choice or preference may carry a `prior heading` with its record number and short title. It quotes a nearby complete user heading in the receipt. Treat it as a lead. It cannot establish the repository, worktree or task. Missing or ambiguous context calls for reading the surrounding history. A prior approval or next step grants no current authority. Native tool permissions are unchanged.
+When there is room, a choice or preference may carry a `prior heading` with its record number and short title. It quotes a nearby complete user heading in the receipt. Choices have priority over preferences. Simple views keep the original text without extra headings. A restriction can apply to just one project. Check where it was withdrawn and where it still applies. Treat it as a lead. It cannot establish the repository, worktree or task. Missing or ambiguous context calls for reading the surrounding history. A prior approval or next step grants no current authority. Native tool permissions are unchanged.
 
 Each displayed run retains its own status, exit code and filtered output when available and space permits. A repeated short pattern can appear as a `literal unit` plus `copies` and a reference to the first occurrence. Read the unit at the current record. The original filtered evidence remains available through history. See the [reliability study](reliability.md) for limits.
 
@@ -60,4 +60,4 @@ Finish the active turns in your test profiles. Keep the same environment and bri
 
 ## Roll back to 1.0.1
 
-Finish active turns. Check for uncertain delivery before updating either plugin and preserve local history. Use the [Claude](marketplace.md#update-or-roll-back) and [Codex](codex-plugin.md#update-or-roll-back) instructions with a separate, clean checkout of the [1.0.1 release](https://github.com/alanperius/claudexx/releases/tag/v1.0.1). Reopen both tabs with their original profile settings and check both active versions. The stable reader can read the original receipt format. Older releases do not enforce the new workspace checks or offer the new previews. Avoid resending a pending return automatically.
+Finish active turns. Check for uncertain delivery before updating either plugin and preserve local history. Use the [Claude](marketplace.md#update-or-roll-back) and [Codex](codex-plugin.md#update-or-roll-back) instructions with a separate, clean checkout of the [1.0.1 release](https://github.com/alanperius/claudexx/releases/tag/v1.0.1). Reopen both tabs with their original profile settings and check both active versions. The 1.0.1 reader can read the original receipt format. Older releases do not enforce the new workspace checks or offer the new previews. Avoid resending a pending return automatically.

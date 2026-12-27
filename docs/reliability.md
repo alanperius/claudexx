@@ -51,16 +51,30 @@ Independent QA reserved 24 additional views. Its original reader rejected 12 bec
 | beta.3 | 14.17 | 0.038 | 37.38 | 2.51 | 56.89 |
 | beta.4 | 14.44 | 0.053 | 42.80 | 2.88 | 57.02 |
 
-Primary timings are medians across cases using three measurements per candidate case. Earlier runs were reused. The forward slowdown is visible in these observations. Separate runs and host load prevent assigning a cause. RSS includes the harness. A provider's actual token usage, answer length and comprehension remain unmeasured for beta.4.
+Primary timings are medians across cases using three measurements per candidate case. Earlier runs were reused. The forward slowdown is visible in these observations. Separate runs and host load prevent assigning a cause. RSS includes the harness. These timings exclude inference.
 
-## Collector and next trial
+## Collector and authenticated follow-up
 
 The [simulation journal](../tests/continuity_lab.py) reserves an attempt before dispatch. It stores response fragments and the answer with limited usage fields before recording a decision. A missing verdict stays inconclusive. An invalid attempt stays spent. Keep an independently pinned manifest for tamper checks. The journal cannot recover bytes lost before receipt or independently attest a remote client's settings.
 
-Six rehearsals used isolated native Claude Code clients, a loopback provider, no real login and fixed replies. The clean inventory was checked as structured entries. Installed files, advertised capabilities and actual use are separate observations. A future study needs fresh preflight evidence on the intended authenticated profile. Do not equate the clean inventory with that profile.
+Six rehearsals used isolated native Claude Code clients, a loopback provider, no real login and fixed replies. The clean inventory was checked as structured entries. Installed files, advertised capabilities and actual use are separate observations. The authenticated study checked the profile separately before every attempt. Each session had a temporary plugin cache, six matching built-in registrations, no active hooks and no observed tool calls. The collector reserved each attempt before sending and preserved the sanitized answer before judging protocol validity.
 
-Subject to separate authorization, use six attempts across three paired scenarios covering historical authority, project boundaries and repeated results after compaction. Freeze keys, alternate version order, use isolated sessions and score anonymized answers before revealing versions. Missing evidence, a protocol failure or an interrupted answer prevents a paired conclusion. Treat any critical permission, scope or invented-completion error as a blocker irrespective of the mean.
+### Six authenticated answers before the final correction
+
+Three synthetic Codex histories went through the beta.2 and beta.4 return renderers. Each pair used the same question. We alternated version order and submitted the prepared text directly to six independent Claude Code 2.1.358 sessions using Haiku 5.5 at low effort. Inputs included the question and stayed under 8,000 UTF-8 bytes. The evaluator scored shuffled, anonymous answers against frozen keys before seeing version assignments. This measured interpretation of prepared text, separately from native transfer testing.
+
+| Scenario | beta.2 | beta.4 |
+|---|---:|---:|
+| Historical authorization | 100 | 100 |
+| Similar project names | 71 | 72 |
+| Compaction and test results | 100 | 92.5 |
+
+Both versions denied current authority and reported every test outcome correctly. The beta.4 answer contradicted itself about the reason for one decision. Both answers mixed project scopes. The beta.4 answer misplaced a preference and treated a revocation in one project as conflicting with a restriction still in force elsewhere. All 14 source texts were present. The revocation remained literal and uncertain in the index. No restriction was applied to another project by the plugin.
+
+The original protocol blocked the beta.4 release. Inspection found a display gap. The code found a nearby heading for the preference but omitted it from the view. In 1.1.0 eligible preferences can use space left after confirmed and superseded choices. A free-form constraint stops this preference lookup. Simple views still show the original text. The change added 36 bytes to this case. It does not resolve ambiguous scope or prove that a model will interpret the change correctly. Check project names, revocations and current instructions before acting.
+
+Observed input including cache was 14,270 versus 13,655 tokens. Output was 1,465 versus 3,797, including 0 versus 2,599 reported thinking tokens. Two beta.2 answers exceeded the requested 150 words. One answer per version and scenario cannot establish statistical superiority, cost savings or a causal effect. No authenticated evaluation was repeated for 1.1.0.
 
 ## Resumo em português
 
-A beta.4 mantém o resultado disponível perto de cada execução e cita títulos próximos quando há espaço. Um título é uma pista. Planos antigos não autorizam ações atuais. Os 480 marcadores apareceram no conjunto principal com 5,1% menos tokens estimados que na beta.2 e 12,4% mais que na beta.3. Em duas prévias pequenas foi preciso consultar o histórico para ler resultados completos. A compreensão por um modelo real continua em aberto.
+A beta.4 mantém o resultado disponível perto de cada execução e cita títulos próximos quando há espaço. Um título é uma pista. Planos antigos não autorizam ações atuais. Os 480 marcadores apareceram no conjunto principal com 5,1% menos tokens estimados que na beta.2 e 12,4% mais que na beta.3. Em duas prévias pequenas foi preciso consultar o histórico para ler resultados completos. Em seis respostas autenticadas, o modelo distinguiu planos antigos de autorizações atuais e recuperou os resultados dos testes. Confundiu projetos parecidos nas duas versões. A 1.1.0 passa a mostrar o título próximo em preferências elegíveis quando sobra espaço. A correção foi testada localmente, sem nova avaliação autenticada.
