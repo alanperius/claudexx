@@ -459,3 +459,104 @@ test("preview and Doctor are local, display-only and leave no binding, thread or
   assert.match(second.text, /New visible rows: 0/);
   assert.equal(taps.copies.length, 0);
 });
+
+test("a fork keeps the old verified resume line without forwarding or moving the link", async (t) => {
+  const options = {};
+  const { run, taps, paths, home } = harness(t, options);
+  const command = "team-codex resume " + destination;
+  forkRecord(paths[0], "first");
+  assert.ok((await run("to-codex", "--codex-alias team-codex --no-copy")).text.includes(command));
+  const profiles = join(home, "state", "profiles");
+  const link = join(profiles, readdirSync(profiles)[0], "sessions", sid, "binding.json");
+  const thread = join(home, "codex", "fake-thread.json");
+  const saved = [link, thread].map(path => readFileSync(path));
+  forkRecord(paths[0], "other");
+  const { text } = await run("to-codex");
+  assert.match(text, /active conversation branch changed/);
+  assert.match(text, /Previous session available/);
+  assert.match(text, /No new context was sent/);
+  assert.doesNotMatch(text, /Transfer ready|Fictional path/);
+  assert.ok(text.split("\n").includes(command));
+  assert.deepEqual(taps.copies.map(copy => copy.text), [command]);
+  const again = await run("claudexx:to-codex", "--no-copy");
+  assert.ok(again.text.split("\n").includes(command));
+  assert.match(again.text, /Clipboard: Skipped/);
+  assert.doesNotMatch((await run("to-codex", "--codex-alias unrelated")).text, / resume /);
+  options.unverified = true;
+  assert.doesNotMatch((await run("to-codex")).text, / resume /);
+  assert.equal(taps.copies.length, 1);
+  assert.deepEqual([link, thread].map(path => readFileSync(path)), saved);
+});
+
+function forkRecord(path, uuid) {
+  appendFileSync(path, JSON.stringify({ sessionId: sid, type: "user", uuid, parentUuid: "start",
+    message: { role: "user", content: "Fictional path " + uuid } }) + "\n");
+}
+
+test("replaced history cannot offer the previous UUID", async (t) => {
+  const { run, taps, paths } = harness(t, { copy: "deny" });
+  await run("to-codex", "--no-copy");
+  writeFileSync(paths[0], readFileSync(paths[0], "utf8").replace("fixture 0", "fixture 1"));
+  const { text } = await run("to-codex");
+  assert.match(text, /source no longer matches preserved history/);
+  assert.doesNotMatch(text, / resume /);
+  assert.equal(taps.copies.length, 0);
+});
+
+test("a verified fork keeps the previous UUID visible even if copying fails", async (t) => {
+  const { run, taps, paths } = harness(t, { copy: "deny" });
+  forkRecord(paths[0], "old");
+  await run("to-codex", "--no-copy");
+  forkRecord(paths[0], "new");
+  const { text } = await run("to-codex");
+  assert.match(text, /No new context was sent/);
+  assert.match(text, /Clipboard: Manual copy needed/);
+  assert.ok(text.split("\n").includes("codex resume " + destination));
+  assert.equal(taps.copies.length, 1);
+});
+
+test("recovery requires the same home, task, profile, unique link and intact delivery state", async (t) => {
+  const { run, taps, paths, home } = harness(t);
+  forkRecord(paths[0], "old");
+  await run("to-codex", "--no-copy");
+  const profiles = join(home, "state", "profiles");
+  const sessions = join(profiles, readdirSync(profiles)[0], "sessions");
+  const binding = join(sessions, sid, "binding.json");
+  const saved = JSON.parse(readFileSync(binding));
+  forkRecord(paths[0], "new");
+  assert.match((await run("to-codex", "--no-copy")).text, /Previous session available/);
+  for (const change of [{ task_id: destination }, { origin_profile: home }, { thread_id: sid },
+    { codex_home: join(home, "other") }, { pending_injection: { uncertain: true } }]) {
+    writeFileSync(binding, JSON.stringify({ ...saved, ...change }));
+    assert.doesNotMatch((await run("to-codex")).text, / resume /);
+  }
+  writeFileSync(binding, JSON.stringify(saved));
+  const other = "c0000000-0000-4000-8000-000000000001";
+  mkdirSync(join(sessions, other), { mode: 0o700 });
+  writeFileSync(join(sessions, other, "binding.json"), JSON.stringify({ ...saved, uuid: other }), { mode: 0o600 });
+  assert.doesNotMatch((await run("to-codex")).text, / resume /);
+  assert.equal(taps.copies.length, 0);
+});
+
+test("Pull shows the linked Claude command even for an empty or divergent return and only copies on request", async (t) => {
+  const command = "my-claude --resume " + destination;
+  for (const extra of [{ empty: true }, { resume_only: true, error: "History changed" },
+    { current_session: true, record_count: 2 }]) {
+    for (const copy_return of [true, false]) {
+      const response = { ...extra, command, claude_id: destination, copy_return };
+      const { run, taps } = harness(t, { returnResult: { exitCode: extra.error ? 1 : 0, stdout: JSON.stringify(response) } });
+      const { text } = await run("to-claude", destination);
+      assert.ok(text.split("\n").includes(command));
+      if (extra.error) assert.match(text, /History changed.*No new update was queued/);
+      assert.deepEqual(taps.copies.map(copy => copy.text), copy_return ? [command] : []);
+    }
+  }
+});
+
+test("Pull never copies an unexpected command with another Claude ID", async (t) => {
+  const response = { resume_only: true, error: "History changed", copy_return: true,
+    claude_id: destination, command: "my-claude --resume " + sid };
+  const { run, taps } = harness(t, { returnResult: { exitCode: 1, stdout: JSON.stringify(response) } });
+  assert.doesNotMatch((await run("to-claude")).text, /--resume/);
+  assert.equal(taps.copies.length, 0);
+});

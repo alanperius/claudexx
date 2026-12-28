@@ -61,8 +61,18 @@ def outcome(event, *, copy, show_receipt=False):
         return codexp.insights.reverse(source, thread, hook_turn=turn, expected_home=home, deadline=deadline)
     packet = codexp.prepare_return(thread, None, hook_turn=turn, expected_home=home, deadline=deadline,
                                    source_id=source)
-    if packet.get("empty"):
-        return "Claudexx — No new Codex evidence to send. Only finalized turns are eligible."
+    if packet.get("resume_only") or packet.get("empty"):
+        status = (packet["error"] + " No new update was queued." if packet.get("resume_only")
+                  else "No new Codex evidence to send. Only finalized turns are eligible.")
+        lines = ["Claudexx — " + status]
+        command = packet.get("command")
+        if command:
+            if copy:
+                lines.append("Clipboard: Copied" if codexp.copy_launch_command(command) else "Clipboard: Manual copy needed")
+            lines += ["", command]
+        elif packet.get("claude_id"):
+            lines.append("Claude session: " + packet["claude_id"])
+        return "\n".join(lines)
     if not packet["available"]:
         return ("Claudexx — The linked Claude transcript is unavailable. The update remains in the private archive."
                 + ("\n\nRecovery receipt:\n" + packet["receipt"] if show_receipt else ""))
@@ -83,7 +93,7 @@ def outcome(event, *, copy, show_receipt=False):
                   ("The earlier update remains available for recovery." if pending_only
                    else "Send your next message in the resumed Claude session to receive the update.")]
     else:
-        lines += ["", "Claude closed? Open the linked conversation with Claude Code's session picker.",
+        lines += ["Claude session: " + packet["claude_id"], "", "Claude closed? Open the linked conversation with Claude Code's session picker.",
                   "Set a resume alias with /to-codex --claude-alias in that conversation for future transfers."]
     if unresolved:
         lines += ["", "In the linked Claude conversation, run /to-claude --retry if you need to resend earlier updates."]

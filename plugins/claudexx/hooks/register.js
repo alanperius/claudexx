@@ -86,15 +86,20 @@ async function transfer($, event) {
       default_codex_home: options?.codex_home,
     });
     if (typeof details.inspection === "string") return display(details.inspection);
+    const resumeOnly = details.resume_only === true && typeof details.error === "string" && details.error.length > 0;
     if (typeof details.alias !== "string" || !COMMAND_NAME.test(details.alias) ||
-        !ALIAS_SOURCES.includes(details.alias_source) || !ALIAS_SOURCES.includes(details.claude_alias_source) ||
-        (details.claude_alias !== null && (typeof details.claude_alias !== "string" || !COMMAND_NAME.test(details.claude_alias))) ||
+        typeof details.thread_id !== "string" || !UUID.test(details.thread_id) || details.thread_id === sessionId ||
+        typeof details.copy !== "boolean" ||
         (details.no_daemon !== undefined && typeof details.no_daemon !== "boolean") ||
-        typeof details.thread_id !== "string" || !UUID.test(details.thread_id) || details.thread_id === sessionId || !Object.hasOwn(MODES, details.mode) ||
-        typeof details.offer_return !== "boolean" || typeof details.copy !== "boolean" ||
+        (details.resume_only !== undefined && !resumeOnly)) {
+      return display(`Claudexx: ${typeof details.error === "string" ? details.error : "could not verify the session."}`);
+    }
+    if (!resumeOnly && (!ALIAS_SOURCES.includes(details.alias_source) || !ALIAS_SOURCES.includes(details.claude_alias_source) ||
+        (details.claude_alias !== null && (typeof details.claude_alias !== "string" || !COMMAND_NAME.test(details.claude_alias))) ||
+        !Object.hasOwn(MODES, details.mode) || typeof details.offer_return !== "boolean" ||
         !Object.hasOwn(TRANSFERS, details.transfer) || !Number.isSafeInteger(details.excerpt_count) ||
         details.excerpt_count < 0 ||
-        details.error) {
+        details.error)) {
       return display(`Claudexx: ${typeof details.error === "string" ? details.error : "could not prepare the transfer."}`);
     }
     const flag = details.no_daemon ? " --no-daemon" : "";
@@ -103,6 +108,14 @@ async function transfer($, event) {
       ? details.clipboard_copied
       : await copyCommand($, command, true));
     const clipboard = copied ? "Copied" : details.copy ? "Manual copy needed" : "Skipped";
+    if (resumeOnly) {
+      return display([
+        "Claudexx — Previous session available", details.error,
+        "No new context was sent. This command reopens the previous Codex session.",
+        `Clipboard: ${clipboard}`, "", command,
+        ...(!copied ? ["", "Copy the full line above before pasting it."] : []),
+      ].join("\n"));
+    }
     let heading = "✓ Claudexx — Transfer ready";
     if (details.prior_delivery_uncertain) {
       heading = "Claudexx — Previous transfer unconfirmed";
@@ -160,10 +173,28 @@ async function returnToClaude($, event) {
       timeoutMs: 120000,
     });
     const details = JSON.parse(result.stdout);
-    if (result.exitCode !== 0 || details.error) return display(`Claudexx: ${details.error || "could not prepare the return."}`);
+    const resumeOnly = result.exitCode === 1 && details.resume_only === true && typeof details.error === "string";
+    if (!resumeOnly && (result.exitCode !== 0 || details.error)) {
+      return display(`Claudexx: ${details.error || "could not prepare the return."}`);
+    }
     if (typeof details.inspection === "string") return display(details.inspection);
-    if (details.empty) return display("Claudexx — No new eligible Codex evidence.");
-    const copied = details.command && await copyCommand($, details.command, details.copy_return);
+    const id = details.claude_id;
+    const alias = typeof details.command === "string" ? details.command.split(" ")[0] : "";
+    if (details.command && (typeof id !== "string" || !UUID.test(id) ||
+        !COMMAND_NAME.test(alias) || details.command !== `${alias} --resume ${id}`)) {
+      return display("Claudexx: could not verify the Claude resume command.");
+    }
+    const copied = details.command && await copyCommand($, details.command, details.copy_return === true);
+    const resume = details.command
+      ? ["", ...(details.copy_return
+        ? [copied ? "Resume command copied." : "Clipboard unavailable. Copy the resume command manually."] : []),
+        details.command]
+      : typeof id === "string" && UUID.test(id) ? ["", `Claude session: ${id}`] : [];
+    if (resumeOnly || details.empty) {
+      const status = resumeOnly ? `Claudexx — ${details.error} No new update was queued.`
+        : "Claudexx — No new eligible Codex evidence.";
+      return display([status, ...resume].join("\n"));
+    }
     return display([
       details.delivery_uncertain && !details.record_count ? "Claudexx — Earlier updates still unconfirmed"
         : details.current_session ? "✓ Claudexx — Updates ready for your next message" : "✓ Claudexx — Updates prepared for the linked conversation",
@@ -173,11 +204,7 @@ async function returnToClaude($, event) {
         : "Already open? Switch to the linked Claude tab."] : []),
       ...(details.delivery_interrupted ? ["The previous turn stopped. Run /to-claude --retry in the linked conversation to recover the update."]
         : details.delivery_uncertain ? ["Use /to-claude --retry in the linked conversation if you need to resend the earlier updates."] : []),
-      ...(details.command && (details.copy_return || !details.current_session)
-        ? ["", ...(details.copy_return
-          ? [copied ? "Resume command copied." : "Clipboard unavailable. Copy the resume command manually."] : []),
-        details.command]
-        : []),
+      ...resume,
       ...(!details.current_session && !details.command
         ? ["", "Session closed? Open the linked conversation with Claude Code's session picker.",
           "Set a resume alias with /to-codex --claude-alias in that conversation for future transfers."]

@@ -31,6 +31,10 @@ With the marketplace, configure the existing aliases through the plugin options 
 
 Push and Pull remain independent in the [return overview](continuity.md#reading-the-return-overview). Read test results alongside each run. If a record is cut short, follow the history hint before drawing conclusions.
 
+## Reopen a linked tab
+
+Use `/to-codex` in the original Claude conversation to retrieve the linked Codex command. Use `$to-claude` in Codex for the reverse direction, or `/to-claude` in Claude for Pull. Pull shows the Claude resume command when the alias is known. Add `--copy-return` to request copying it. Push copies by default unless you use `--no-copy`. Even without new evidence, the verified session can be reopened. A [divergence warning](troubleshooting.md#previous-session-available) means the new context was not synchronized.
+
 ## Additional commands in 1.1.0
 
 | Action | Command |

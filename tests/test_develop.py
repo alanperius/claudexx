@@ -1007,6 +1007,75 @@ class DevelopTest(unittest.TestCase):
         self.assertNotIn("next_prompt_receipt", state)
         self.assertFalse((self.sessions / other).exists())
 
+    def test_return_history_divergence_preserves_link_and_only_offers_verified_claude_resume(self):
+        self.state.update(claude_command="fictional-claude", codex_home=str(self.root),
+                          return_checkpoint={"anchor": {"id": "known", "digest": "prior"}})
+        payload = {"session_id": self.sid, "transcript_path": str(self.source), "command_args": "--copy-return"}
+
+        def pull():
+            with (patch.object(c.sys, "stdin", io.StringIO(json.dumps(payload))),
+                  contextlib.redirect_stdout(io.StringIO()) as output):
+                self.assertEqual(c.mod_return(self.profile), 1)
+            return json.loads(output.getvalue())
+
+        with self.return_fixture() as server, patch.object(bridge, "prepare", side_effect=AssertionError):
+            before = self.state_path.read_bytes()
+            for turns in ([], [native_turn("known", message("item", "userMessage", "New branch"))]):
+                server.turns = turns
+                result = pull()
+                self.assertIn("last acknowledged", result["error"])
+                self.assertTrue(result["resume_only"] and result["copy_return"])
+                self.assertEqual(result["command"], "fictional-claude --resume " + self.sid)
+                self.assertEqual(result["claude_id"], self.sid)
+                self.assertNotIn("receipt", result)
+                self.assertEqual(self.state_path.read_bytes(), before)
+            server.status = "active"
+            self.assertNotIn("command", pull())
+            server.status = "idle"
+            server.rollout = str(self.root.parent / "other" / "session.jsonl")
+            self.assertNotIn("command", pull())
+            server.rollout = None
+            duplicate = self.group.parent / "duplicate"
+            duplicate.mkdir()
+            (duplicate / self.source.name).touch()
+            self.assertNotIn("command", pull())
+            self.assertEqual(self.state_path.read_bytes(), before)
+
+    def test_empty_return_offers_only_known_alias_and_no_receipt(self):
+        self.state.update(codex_home=str(self.root))
+        with self.return_fixture(), patch.object(c, "saved_settings", return_value={}):
+            result = self.return_event(pull=True)
+            self.assertTrue(result["empty"])
+            self.assertIsNone(result["command"])
+            self.assertEqual(result["claude_id"], self.sid)
+            result = self.return_event(pull=True, command_args="--claude-alias fictional-claude")
+            self.assertEqual(result["command"], "fictional-claude --resume " + self.sid)
+            self.assertFalse(result["copy_return"])
+            self.assertNotIn("return_pending", json.loads(self.state_path.read_bytes()))
+
+    def test_push_resumes_on_missing_anchor_without_using_a_missing_transcript(self):
+        from codexp_cli import codex_plugin
+        self.state.update(claude_command="test-claude", codex_home=str(self.root),
+                          return_checkpoint={"anchor": {"id": "previous", "digest": "prior"}})
+        event = {"session_id": self.tid, "turn_id": "current"}
+        with (self.return_fixture() as server, patch.object(c, "codex_home", return_value=self.root),
+              patch.object(codex_plugin, "bound_origin", return_value=(self.profile, self.sid)),
+              patch.object(c, "copy_launch_command", return_value=True) as copied):
+            server.status = "active"
+            original = self.state_path.read_bytes()
+            command = "test-claude --resume " + self.sid
+            for copy in (False, True):
+                result = codex_plugin.hook_result(event, copy=copy)
+                self.assertFalse(result["continue"])
+                self.assertIn(command, result["systemMessage"].splitlines())
+                self.assertIn("No new update was queued", result["systemMessage"])
+                self.assertNotIn("Transfer ready", result["systemMessage"])
+                self.assertEqual(copied.call_count, int(copy))
+            self.source.unlink()
+            self.assertNotIn("--resume", codex_plugin.hook_result(event, copy=True)["systemMessage"])
+            copied.assert_called_once_with(command)
+            self.assertEqual(self.state_path.read_bytes(), original)
+
     def test_return_does_not_arm_a_receipt_that_appears_after_preparation(self):
         chosen = str(uuid.uuid4())
         payload = {"session_id": self.sid, "transcript_path": str(self.source), "command_args": "--show-receipt"}

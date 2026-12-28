@@ -53,7 +53,7 @@ To send new decisions to Codex, run `/to-codex` in Claude and switch back to the
 ### Resuming closed sessions
 
 - **Claude closed.** In the previously linked Codex session, wait for the turn to finish and submit `$claudexx:to-claude` by itself to prepare the return. In another terminal tab, run the displayed command, for example, `claude --resume <CLAUDE_UUID>`, using the linked profile with the plugin enabled. If there is no saved alias, open the linked conversation in Claude Code’s session picker. Resuming queues the update. Ask your question in the resumed conversation.
-- **Codex closed.** Repeat the resume command from step 2 for the same Codex UUID and connection.
+- **Codex closed.** Run `/to-codex` in the original Claude conversation to get the same resume line again. If you see **Previous session available**, you can reopen the verified session, but the latest Claude changes were **not sent**. [Check what happened](docs/troubleshooting.md#previous-session-available).
 
 The plugins copy the resume command when the clipboard is available. The [closed-tab demo (25s)](docs/assets/claudexx-demo-codex-to-claude.gif) shows a linked profile with `claude` saved as the resume command.
 

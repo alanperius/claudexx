@@ -53,7 +53,7 @@ Para enviar novas decisões ao Codex, execute `/to-codex` no Claude e volte à m
 ### Se uma aba estiver fechada
 
 - **Claude fechado.** Na sessão já vinculada do Codex, aguarde o fim do turno e envie `$claudexx:to-claude` sozinho para preparar o retorno. Em outra aba do terminal, execute o comando exibido, por exemplo, `claude --resume <CLAUDE_UUID>`, com o perfil vinculado e o plugin ativo. Se não houver alias salvo, abra a conversa vinculada pelo seletor do Claude Code. A retomada já prepara a atualização para sua próxima mensagem.
-- **Codex fechado.** Repita o comando do passo 2 com o mesmo UUID e a mesma conexão.
+- **Codex fechado.** Execute `/to-codex` na conversa original do Claude para obter de novo o comando com o mesmo UUID. Se aparecer **Previous session available**, você pode reabrir a sessão verificada, mas as últimas alterações do Claude **não foram enviadas**. [Entenda o aviso](docs/troubleshooting.md#previous-session-available).
 
 Os plugins copiam o comando de retomada quando a área de transferência está disponível. O [GIF de retomada (25 s)](docs/assets/claudexx-demo-codex-to-claude.gif) mostra um perfil que já tem `claude` salvo como comando de retomada.
 
