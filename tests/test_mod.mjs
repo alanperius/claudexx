@@ -27,6 +27,9 @@ rl.on('line', (line) => {
   if (method === 'thread/read' || method === 'thread/resume') {
     if (process.env.FIXTURE_UNVERIFIED || !fs.existsSync(file)) { console.log(JSON.stringify({ id, error: { message: 'Unavailable' } })); return; }
     result = { thread };
+    if (method === 'thread/read' && fs.existsSync(process.env.CODEX_HOME + '/remove-after-read')) {
+      fs.unlinkSync(file);
+    }
   }
   console.log(JSON.stringify({ id, result }));
 });
@@ -558,5 +561,16 @@ test("Pull never copies an unexpected command with another Claude ID", async (t)
     claude_id: destination, command: "my-claude --resume " + sid };
   const { run, taps } = harness(t, { returnResult: { exitCode: 1, stdout: JSON.stringify(response) } });
   assert.doesNotMatch((await run("to-claude")).text, /--resume/);
+  assert.equal(taps.copies.length, 0);
+});
+
+test("a session that disappears during the history check cannot be copied", async (t) => {
+  const { run, taps, paths, home } = harness(t);
+  forkRecord(paths[0], "old");
+  assert.match((await run("to-codex", "--no-copy")).text, /Transfer ready/);
+  forkRecord(paths[0], "new");
+  writeFileSync(join(home, "codex", "remove-after-read"), "");
+  const answer = await run("to-codex");
+  assert.doesNotMatch(answer.text, /Previous session available| resume /);
   assert.equal(taps.copies.length, 0);
 });

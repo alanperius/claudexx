@@ -1431,6 +1431,7 @@ def prepare_and_launch(args, progress):
                   on_wait=lambda: progress.stage("Waiting for the session lock")):
         progress.add_time("Session lock acquisition", CLOCK() - waiting)
         state = load_binding(state_path, sid, retry)
+        original_link = state.copy()
         binary = codex_executable(requested_codex or state.get("codex_command"))
         target = linked_codex_home(state, requested=getattr(args, "codex_home", None),
                                    default=getattr(args, "default_codex_home", None))
@@ -1525,14 +1526,13 @@ def prepare_and_launch(args, progress):
             if not native or not thread_id or destination.get("id") != thread_id:
                 raise
             saved = load_binding(state_path, sid, thread_id)
-            if (not resumable_link(saved, sid, thread_id, target)
-                    or saved.get("delivered") != state.get("delivered")
-                    or saved.get("uncertain_markers") != state.get("uncertain_markers")
+            if (saved != original_link or not resumable_link(saved, sid, thread_id, target)
                     or saved.get("codex_alias") != codex_alias
                     or (target != codex_home() and codex_alias == "codex")
                     or h.find_source(sid) != source):
                 raise
             workspace.guard(saved, primary)
+            confirm_native_thread(binary, primary, env, thread_id, target, require_embedded=embedded)
             if embedded:
                 native_endpoint(target, require_embedded=True)
             return {"error": str(exc), "resume_only": True, "alias": codex_alias,
