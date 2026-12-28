@@ -56,5 +56,23 @@ def apply(state, plan, *, uncertain=False):
     state.pop("pending_injection", None)
 
 
+def sync_label(state):
+    """Display only a canonical timestamp and known direction from the verified link."""
+    sync = state.get("last_sync")
+    if not isinstance(sync, dict):
+        return "Unknown"
+    direction, at = sync.get("direction"), sync.get("at")
+    if direction not in ("claude-to-codex", "codex-to-claude") or not isinstance(at, str) or len(at) != 25:
+        return "Unknown"
+    try:
+        stamp = datetime.fromisoformat(at)
+    except ValueError:
+        return "Unknown"
+    if stamp.tzinfo != timezone.utc or stamp.isoformat(timespec="seconds") != at:
+        return "Unknown"
+    route = "Claude → Codex" if direction == "claude-to-codex" else "Codex → Claude"
+    return f"{route}, {stamp:%Y-%m-%d %H:%M:%S} UTC"
+
+
 def note_sync(state, direction):
     state["last_sync"] = {"direction": direction, "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}

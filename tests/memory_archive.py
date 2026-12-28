@@ -164,8 +164,9 @@ class MemoryArchive:
             return Result([row] if row else [])
         if operation.startswith("SELECT seq,digest FROM records "):
             keys = args or self.rows
+            off_path = "WHERE lane = 'other'" in operation
             return Result((seq, self.rows[seq]["digest"]) for seq in keys
-                          if seq in self.rows and self.rows[seq]["lane"] != "other")
+                          if seq in self.rows and (self.rows[seq]["lane"] == "other") == off_path)
         if operation.startswith(("SELECT seq FROM records WHERE lane", "SELECT min(seq),max(seq) FROM records WHERE lane")):
             return self.legacy_candidate_query(operation, args)
         if operation.startswith(("SELECT * FROM records", "SELECT seq FROM records WHERE seq >= ?",

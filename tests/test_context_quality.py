@@ -1,6 +1,7 @@
 """Exercise the same selection and evidence checks on both archive adapters."""
 import json
 from pathlib import Path
+from unittest.mock import patch
 import tempfile
 import unicodedata
 import unittest
@@ -61,6 +62,27 @@ class Quality(unittest.TestCase):
                                      bench.codexp.continuity.interpret("user", text))
         self.assertEqual(6, selection.ranking("user", r"restri\u00e"))
         self.assertEqual(1, selection.ranking("user", r"\u00e7\u00e3o:"))
+
+    def test_short_project_cues_only_use_spare_excerpt_budget(self):
+        for heading in ("Project: Meadow", "Projeto: Prado", "Task A", "Tarefa B"):
+            sid = str(uuid.uuid4())
+            texts = ["Goal: design a kite.", "Decision: use Ash.", heading, "Constraint: stay offline.",
+                     "Decision: use Pine.", "> Project: quote", "ok", "ok", "ok", "ok", "ok"]
+            events = [bench.row(sid, str(n), "user", text, str(n - 1) if n else None)
+                      for n, text in enumerate(texts)]
+            db, _ = converted(sid, events)
+            for budget in (200, 400, 640, 800, 1200, 8000):
+                with self.subTest(budget=budget, heading=heading):
+                    with patch.object(selection, 'short_heading', return_value=False):
+                        plain = bench.codexp.sample(db, budget, set())[1]
+                    excerpt, selected, charged = bench.codexp.sample(db, budget, set())
+                    self.assertLessEqual(len(excerpt.encode()), charged)
+                    self.assertLessEqual(charged, budget)
+                    self.assertEqual(plain, [n for n in selected if n != 3])
+                    self.assertNotIn(6, selected)
+            self.assertIn(heading, excerpt)
+            self.assertEqual(selected.count(3), 1)
+            self.assertNotIn(3, bench.codexp.sample(db, 8000, set(), after=3)[1])
 
     def test_budget_and_no_room_for_an_index(self):
         for limit in (0, 199, 200, 320, 511, 1024):

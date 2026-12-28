@@ -136,7 +136,7 @@ def forward(args):
         state = c.load_binding(root / "binding.json", sid, None)
     c.linked_codex_home(state, requested=args.codex_home, default=args.default_codex_home)
     with snapshot(args.transcript_path, sid, root) as (db, report):
-        c.verify_delivered(db, state)
+        c.verify_delivered(db, state, report)
         statuses = {}
         primary, projects = c.worktrees(db, report, statuses=statuses)
         risk = ""
@@ -155,7 +155,7 @@ def forward(args):
                                      fingerprints=(*state.get("delivered", {}).values(),
                                                    *state.get("uncertain_markers", {}).values()))
         count, = db.execute("SELECT COUNT(*) FROM records WHERE lane!='other' AND seq>?", (after,)).fetchone()
-        index = continuity.from_archive(db, selected).packet()["refs"]
+        index = continuity.from_archive(db, selected, through=report["preserved"]).packet()["refs"]
         return "\n".join(filter(None, [
             "Claudexx — Transfer preview", "Claude Code → Codex · " + args.mode,
             "Existing link" if state.get("thread_id") else "New link",

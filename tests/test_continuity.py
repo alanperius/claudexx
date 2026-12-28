@@ -150,6 +150,28 @@ class TaskBoundaries(unittest.TestCase):
         self.assertEqual(self.archive(texts), refs)
         return refs
 
+    def test_scope_switch_withholds_stale_current_until_an_explicit_goal(self):
+        for heading in ("Project: Meadow", "Projeto: Prado", "Task B: change.", "Outra tarefa: mapa."):
+            rows = ["Goal: design a kite.", "Decision: use Ash.", heading, "Decision: use Pine.", "ok"]
+            for refs in (self.both(rows), self.archive(rows, (1, 2, 4, 5))):
+                self.assertEqual(refs["goal"], [1])
+                self.assertEqual(refs["confirmed"], [2, 4])
+                self.assertNotIn("current", refs)
+            self.assertEqual([6], self.both(rows + ["Objetivo: desenhar o mapa."])["current"])
+        self.assertNotIn("current", self.both(["ok", "Constraint: stay offline."]))
+        self.assertEqual([1], self.both(["Goal: design.", "> Project: a quote."])["current"])
+
+    def test_an_omitted_trailing_heading_vetoes_a_stale_goal(self):
+        with sqlite3.connect(":memory:") as db:
+            self.addCleanup(db.close)
+            db.row_factory = sqlite3.Row
+            db.execute("CREATE TABLE records(seq INTEGER PRIMARY KEY,role,lane,body)")
+            for n, value in enumerate(("Goal: maps.", "Projeto: Sol"), 1):
+                body = json.dumps({"blocks": [{"kind": "text", "text": value}]})
+                db.execute("INSERT INTO records VALUES (?,?,?,?)", (n, "user", "active", body))
+            refs = c.from_archive(db, [1], through=2).packet()["refs"]
+            self.assertEqual(refs, {"original": [1], "goal": [1]})
+
     def test_change_only_replaces_the_choice_in_the_same_task(self):
         for heading, new, pick, change in (
                 ("Task: charts.", "Task: cards.", "Decision: use Ash.", "Replace Ash with Pine."),

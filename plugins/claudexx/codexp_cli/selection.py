@@ -3,9 +3,13 @@
 from collections import Counter
 from functools import lru_cache
 import hashlib
+from itertools import chain
+import json
 import re
 import unicodedata
 import time
+
+from . import continuity
 
 # Signals are ranking hints. They never decide what is kept in the archive.
 SIGNALS = (
@@ -52,10 +56,22 @@ def ranking(role, preview):
                       or (role == "user" and weight == 10 and any(word in lower for word in USER_SIGNALS)))
 
 
+def short_heading(preview):
+    # Only complete, short, single-block user rows below the normal threshold.
+    if len(preview) >= 112 or not any(word in preview.lower() for word in ("project", "projeto", "task", "tarefa")):
+        return False
+    try:
+        blocks = json.loads(preview)["blocks"]
+        return len(blocks) == 1 and blocks[0]["kind"] == "text" and continuity.section_boundary(blocks[0]["text"])
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return False
+
+
 def plan(db, after, seen, fingerprints, bands):
     # Reuse scores for repeated previews within this selection only.
     rank_preview = lru_cache(maxsize=64)(ranking)
     eligible = []
+    headings = []
     user = []
     assistant = []
     for row in descriptors(db, after):
@@ -66,6 +82,8 @@ def plan(db, after, seen, fingerprints, bands):
         eligible.append((seq, role, score))
         if role == "user":
             user.append(seq)
+            if score < 7 and short_heading(row["preview"]):
+                headings.append(seq)
         if role in ANCHOR_ROLES:
             assistant.append(seq)
     mandatory = list(dict.fromkeys(user[:2] + user[-4:] + assistant[-4:]))
@@ -79,7 +97,7 @@ def plan(db, after, seen, fingerprints, bands):
     for band in ranked:
         for bucket in band.values():
             bucket.sort(reverse=True)
-    return mandatory, ranked, len(eligible)
+    return mandatory, ranked, len(eligible), [n for n in headings if n not in omitted]
 
 
 def ordered(mandatory, ranked):
@@ -131,7 +149,7 @@ def choose(db, budget, seen, *, after=0, fingerprints=(), render, body_text, met
     if budget <= 0:
         return "", [], 0
     delivered = set(fingerprints)
-    mandatory, ranked, available = plan(db, after, seen, delivered, 12 if budget >= 50_000 else 6)
+    mandatory, ranked, available, headings = plan(db, after, seen, delivered, 12 if budget >= 50_000 else 6)
     body_signatures = set()
     chosen = {}
     counts = Counter()
@@ -142,7 +160,8 @@ def choose(db, budget, seen, *, after=0, fingerprints=(), render, body_text, met
     limits = {"user": width, "assistant": width, "summary": min(width, 2_500), "tool": min(width, 900)}
     role_budget = {"summary": int(budget * 0.18), "tool": int(budget * 0.07)}
     role_used = Counter()
-    for seq in ordered(mandatory, ranked):
+    # Spend only remaining bytes on nearby scope cues. Presentation stays chronological.
+    for seq in chain(ordered(mandatory, ranked), reversed(headings)):
         if budget - amount < 200:
             break
         row = db.execute("SELECT * FROM records WHERE seq=?", (seq,)).fetchone()
@@ -196,7 +215,7 @@ def choose(db, budget, seen, *, after=0, fingerprints=(), render, body_text, met
         metrics.add_time("Token estimation", token_time)
         metrics.counts.update(counts)
         metrics.counts["context_records_eligible"] = available
-        metrics.counts["context_candidates"] = len(mandatory) + sum(
+        metrics.counts["context_candidates"] = len(mandatory) + len(headings) + sum(
             len(bucket) for band in ranked for bucket in band.values())
         metrics.counts["context_input_budget_bytes"] = budget
         metrics.counts["context_input_used_bytes"] = amount

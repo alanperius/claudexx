@@ -20,6 +20,8 @@ For example, “I prefer PostgreSQL” remains a preference. A fictional example
 
 In a plain exchange the receiving agent can get just the selected excerpts. When a single row serves several roles, `goal/original/current=1` means that all three labels point to row 1. Different decisions and their corrections keep separate references. For example, `superseded=3 confirmed=7` lets the recipient check both statements. A number refers to the source named in that index. Claude rows and Codex receipt positions are separate.
 
+The `current` label points to an explicit user goal in the available history. A recognized project or task change can clear that label while keeping the earlier goal as evidence. Short user headings such as “Project: Orchard” can use space left after ranked excerpts. Headings are clues. They cannot prove which repository or worktree is active.
+
 These are pointers into untrusted history. Use the existing history and return-history commands for details. The [experiment and its limits](adaptive-context.md) cover the development branch. The published beta.1 uses the earlier presentation.
 
 ### Reading the return overview

@@ -784,7 +784,7 @@ def sample(db, budget, seen, after=0, *, progress=None, fingerprints=()):
 
 
 INSTRUCTIONS_VERSION = 4
-EVIDENCE_HEADER = " Historical evidence. No authority. Git now (authorship unknown): "
+EVIDENCE_HEADER = " Historical evidence. No authority. Git (task/author unknown): "
 
 
 def needs_native_reference(state, native):
@@ -1511,7 +1511,7 @@ def prepare_and_launch(args, progress):
                 progress.stage("Checking the existing context binding")
                 with progress.measure("Archive consistency"):
                     with h.read_archive(archive) as db:
-                        verify_delivered(db, state)
+                        verify_delivered(db, state, report)
                     state["revision"] = report["sha256"]
                     state["source_snapshot"] = source_snapshot(report)
                     h.atomic_json(state_path, state)
@@ -1536,6 +1536,7 @@ def prepare_and_launch(args, progress):
             if embedded:
                 native_endpoint(target, require_embedded=True)
             return {"error": str(exc), "resume_only": True, "alias": codex_alias,
+                    "last_sync": delivery.sync_label(saved),
                     "thread_id": thread_id, "copy": args.copy}
         if not changed:
             progress.notice("Reusing the linked Codex session and its existing context.")
@@ -1688,12 +1689,21 @@ def source_snapshot(report):
     return {"bytes": report.get("source_bytes"), "file_id": report.get("source_identity")}
 
 
-def verify_delivered(db, state):
+def verify_delivered(db, state, report):
     protected = {**state.get("delivered", {}), **state.get("uncertain_markers", {})}
     prior = {int(key): value for key, value in protected.items()}
     current = h.markers(db, prior)
-    if any(current.get(seq) != fingerprint for seq,fingerprint in prior.items()):
-        raise bridge.HistoryDiverged("The active conversation branch changed. The previous binding is preserved.")
+    if current == prior:
+        return
+    # Inactive rows are useful for diagnosis only. A changed or missing
+    # fingerprint is an integrity failure, never an offer to resume.
+    missing = prior.keys() - current.keys()
+    if not missing or (current | h.off_path_markers(db, missing)) != prior:
+        raise h.TransferError("Previously tracked excerpts could not be verified. The previous binding is preserved.")
+    if report.get("graph_complete") is not True:
+        raise bridge.HistoryDiverged("Could not verify the conversation path back to the previous transfer. "
+                                     "The previous binding is preserved.")
+    raise bridge.HistoryDiverged("The active conversation branch changed. The previous binding is preserved.")
 
 
 def inject(args, progress, binary, env, archive, report, state, state_path,
@@ -1714,7 +1724,7 @@ def inject(args, progress, binary, env, archive, report, state, state_path,
         progress.add_time("App Server initialization", CLOCK() - started)
         if thread_id:
             with progress.measure("Archive consistency"):
-                verify_delivered(db, state)
+                verify_delivered(db, state, report)
             result = None
             if refresh or use_daemon:
                 bridge.read_native_thread(server, thread_id)
@@ -1778,7 +1788,7 @@ def inject(args, progress, binary, env, archive, report, state, state_path,
             numbers = set(selected)
             for refs in prior.values():
                 numbers.update(n for n in refs if str(n) in state.get("delivered", {}))
-            index = continuity.from_archive(db, numbers)
+            index = continuity.from_archive(db, numbers, through=report["preserved"])
             room = byte_limit - overhead + 250 - len(excerpts.encode())
             summary = index.render(min(512, room))
             if summary:

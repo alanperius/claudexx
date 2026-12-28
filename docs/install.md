@@ -152,7 +152,7 @@ marketplace, see the [Claude guide](marketplace.md#update-or-roll-back) and
 
 ### Update from 1.0.1
 
-The same steps apply to 1.1.0. Upgrading to 1.1.1 keeps your existing links. If a history check stops an update, [reopen the verified session](troubleshooting.md#previous-session-available) and check what was last shared.
+The same steps apply to 1.1.0 and 1.1.1. Upgrading to 1.1.2 keeps your existing links. If a history check stops an update, [reopen the verified session](troubleshooting.md#previous-session-available) and check what was last shared.
 
 Finish active turns and check any uncertain return before updating. Keep your existing profiles, `CODEX_HOME` and Claudexx state. Close tabs that use the old plugin after saving your work. For both official Git marketplaces tracking `main`, use the same terminal commands you normally use for those profiles. Replace `claude` with your profile alias if applicable.
 
@@ -164,7 +164,7 @@ codex plugin marketplace upgrade claudexx-local
 codex plugin list --marketplace claudexx-local
 ```
 
-Check that both show `1.1.1`. Reopen the linked conversations in fresh tabs. Review the hook again if prompted. For a local checkout or a pinned branch, check the [Claude](marketplace.md#update-or-roll-back) and [Codex](codex-plugin.md#update-or-roll-back) instructions before changing sources. To [roll back both plugins](continuity.md#roll-back-to-101), preserve your history and pending returns. Avoid resending an uncertain update.
+Check that both show `1.1.2`. Reopen the linked conversations in fresh tabs. Review the hook again if prompted. For a local checkout or a pinned branch, check the [Claude](marketplace.md#update-or-roll-back) and [Codex](codex-plugin.md#update-or-roll-back) instructions before changing sources. To [roll back both plugins](continuity.md#roll-back-to-101), preserve your history and pending returns. Avoid resending an uncertain update.
 
 ### Checking a 1.1 candidate installation
 
@@ -186,7 +186,7 @@ codex plugin marketplace add "$PWD"
 codex plugin add claudexx@claudexx-local
 ```
 
-For the 1.1.1 release checkout, confirm that both plugin lists show `1.1.1` in fresh tabs. If you chose the [published beta.2](https://github.com/alanperius/claudexx/releases/tag/v1.1.0-beta.2), expect `1.1.0-beta.2` instead. Stop before transferring if the versions differ. Recheck hook trust when prompted. The optional `/to-codex --doctor` command works inside Claude without a standalone launcher. See [previews and rollback](continuity.md).
+For the 1.1.2 release checkout, confirm that both plugin lists show `1.1.2` in fresh tabs. If you chose the [published beta.2](https://github.com/alanperius/claudexx/releases/tag/v1.1.0-beta.2), expect `1.1.0-beta.2` instead. Stop before transferring if the versions differ. Recheck hook trust when prompted. The optional `/to-codex --doctor` command works inside Claude without a standalone launcher. See [previews and rollback](continuity.md).
 
 ## Standalone installer
 

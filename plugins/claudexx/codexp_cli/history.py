@@ -1011,13 +1011,22 @@ def history_rows(db, *, start, end=None, mid=None, scope="verified", reverse=Fal
 def markers(db, sequences=None):
     if sequences is None:
         return dict(db.execute("SELECT seq,digest FROM records WHERE lane != 'other'"))
+    return _markers(db, sequences, "lane != 'other'")
+
+
+def off_path_markers(db, sequences):
+    """Only for diagnosing a failed comparison. Never authorize a delivery with these."""
+    return _markers(db, sequences, "lane = 'other'")
+
+
+def _markers(db, sequences, lane_filter):
     keys = list(sequences)
     result = {}
     for offset in range(0, len(keys), 500):
         batch = keys[offset:offset + 500]
         placeholders = ",".join("?" for _ in batch)
         result.update(db.execute(
-            f"SELECT seq,digest FROM records WHERE lane != 'other' AND seq IN ({placeholders})", batch))
+            f"SELECT seq,digest FROM records WHERE {lane_filter} AND seq IN ({placeholders})", batch))
     return result
 
 

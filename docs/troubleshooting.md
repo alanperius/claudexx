@@ -4,11 +4,25 @@
 
 If you closed Codex, run `/to-codex` again in the original Claude conversation. If a conversation branch changed, previously sent excerpts may no longer be on the active path. This refers to the conversation history, not a Git branch. Claudexx stops the update to avoid mixing the two histories.
 
+**Could not verify the conversation path** means Claudexx could not trace the connection to previously tracked excerpts. A missing parent after compaction or a circular chain of message IDs can cause this warning. The warning alone cannot establish that you switched conversations. Keep the original transcript and binding. If the missing connection becomes available, `/to-codex` can verify it on the next transfer.
+
 When the previous link and destination still verify, the warning includes the original resume line. Paste that line at the shell prompt in the second tab. If copying failed or you used `--no-copy`, copy it manually. **Reopening does not synchronize the divergent messages.** Check the last shared decision before continuing. To continue syncing the original path, return to that conversation branch and run the transfer again.
+
+**Last recorded sync** shows the last direction and UTC timestamp saved with the link, when available. A Codex → Claude sync tells you when an update went back to Claude. It says nothing about newer Claude messages reaching Codex. The timestamp cannot tell you which individual excerpts fit the transfer.
 
 In the other direction, a changed or missing acknowledged Codex turn also stops the update. A verified Claude conversation can still be reopened with its saved alias and UUID. Without a known alias, use the displayed Claude ID to identify the conversation in the correct profile. An earlier pending return may still be offered on resume.
 
 If the command is missing, do not paste stale clipboard contents or pick the newest session by folder. Check the original profile, Codex home, worktree and session. A replaced transcript, an unverified destination or an uncertain injection requires separate investigation. Keep the existing binding and history.
+
+## Codex mentions another project
+
+First check whether Claude reported **Transfer ready** or **Previous session available**. In the latter case the old Codex conversation still has its earlier context. In a shared workspace, Codex may also load [project instructions](https://developers.openai.com/codex/guides/agents-md/) for the working directory. Mentioning a project in those instructions does not identify it as the subject of your question.
+
+Before acting, check the project and the last decision in the original conversation. For example, ask “For the Orchard project, what was the last decision in the transferred Claude excerpts? If it is missing, say so.” A reminder can clarify scope but cannot recover an unsent update. Keep existing project instructions and permissions in place.
+
+## Plugin registration after an update
+
+If registration fails but Claude still lists the command under Claudexx, restart Claude Code in the same profile to load the updated plugin. Check `/plugin` if errors persist. A registration warning and a conversation path warning concern separate checks. The `--claude-alias` option controls the return command and cannot repair a missing parent.
 
 ## Codex misses a detail from Claude
 
