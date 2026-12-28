@@ -128,6 +128,35 @@ class SQLiteTest(unittest.TestCase):
                     bodies = [history.row_text(record) for record in database.execute("SELECT * FROM records ORDER BY seq")]
                 self.assertEqual(bodies, ["Keep this fictional requirement.", "Fictional marker B."])
 
+    def test_incomplete_ancestry_never_relabels_or_releases_inactive_markers(self):
+        start = row(self.uuid, "one", "user", "A historical checkpoint.")
+        self.source.write_bytes(line(start))
+        self.ingest()
+        with history.read_archive(self.archive) as db:
+            digest = history.markers(db)[1]
+        with self.source.open("ab") as out:
+            out.write(line(row(self.uuid, "loop", "system", subtype="compact_boundary",
+                               logicalParentUuid="two")))
+            out.write(line(row(self.uuid, "two", "user", "A newer checkpoint.", "loop")))
+        report = self.ingest()
+        self.assertFalse(report["graph_complete"])
+        with history.read_archive(self.archive) as db:
+            for field in ("delivered", "uncertain_markers"):
+                with self.assertRaisesRegex(codexp.bridge.HistoryDiverged, "Could not verify the conversation path"):
+                    codexp.verify_delivered(db, {field: {"1": digest}}, report)
+                for broken in ({"1": "0" * 64}, {"1": digest, "29": digest}):
+                    with self.assertRaisesRegex(history.TransferError, "tracked excerpts") as error:
+                        codexp.verify_delivered(db, {field: broken}, report)
+                    self.assertNotIsInstance(error.exception, codexp.bridge.HistoryDiverged)
+            self.assertNotIn(1, history.markers(db))
+
+    def test_sync_display_is_directional_and_never_echoes_arbitrary_link_text(self):
+        sync = {"direction": "codex-to-claude", "at": "2026-03-05T07:09:10+00:00"}
+        self.assertEqual(delivery.sync_label({"last_sync": sync}), "Codex → Claude, 2026-03-05 07:09:10 UTC")
+        for value in (None, {}, [], "invalid", dict(sync, direction="fake"), dict(sync, at="private"),
+                      dict(sync, at="2026-03-05T07:09:10-03:00"), dict(sync, at="2026-03-05\n07:09:10+00:00")):
+            self.assertEqual(delivery.sync_label({"last_sync": value}), "Unknown")
+
     def test_append_across_two_compaction_boundaries_matches_full_archive(self):
         events = [row(self.uuid, "one", "user", "Origin before both compact boundaries"),
                   row(self.uuid, "two", "assistant", "Discard the unstable variant", "one")]

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.2
+
+- Distinguish an incomplete conversation path from a branch change. When reopening a verified session without sending updates, show the direction and time of the last recorded sync if available.
+- Withhold the resume command when previously tracked excerpts are missing or their fingerprints differ. See [recovery guidance](docs/troubleshooting.md#previous-session-available).
+- Stop marking an earlier goal as current across a recognized task change. Include short project headings when space remains after ranked excerpts. [Shared workspace instructions](docs/troubleshooting.md#codex-mentions-another-project) can still influence Codex.
+- Clarify registration errors when Claude already lists a command under Claudexx.
+
 ## 1.1.1
 
 - Show and copy the verified Codex resume command when a conversation branch change blocks synchronization. The warning makes clear that no new context was sent.

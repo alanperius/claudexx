@@ -112,6 +112,8 @@ async function transfer($, event) {
       return display([
         "Claudexx — Previous session available", details.error,
         "No new context was sent. This command reopens the previous Codex session.",
+        `Last recorded sync: ${details.last_sync ?? "Unknown"}`,
+        "Check the project and last shared decision before continuing.",
         `Clipboard: ${clipboard}`, "", command,
         ...(!copied ? ["", "Copy the full line above before pasting it."] : []),
       ].join("\n"));
@@ -228,6 +230,13 @@ async function ownsCommand($, name) {
   }
 }
 
+async function registrationWarning($, name) {
+  const hint = await ownsCommand($, name)
+    ? "Claude already lists it under Claudexx. Restart Claude Code to load the updated plugin."
+    : "Check whether another component owns the name.";
+  $.ui.log(`Claudexx could not register /${name}. ${hint}`);
+}
+
 async function startSession($, event, next) {
   try {
     await $.command.register({
@@ -237,13 +246,13 @@ async function startSession($, event, next) {
       isTerminalOnly: true,
     });
   } catch {
-    $.ui.log("Claudexx could not register /to-codex. Check whether another component owns the name.");
+    await registrationWarning($, "to-codex");
   }
   try {
     await $.command.register({ name: "to-claude", description: "Receive the latest updates from your linked Codex session.",
       argumentHint: "[Codex UUID] [--copy-return] [--show-receipt] [--retry] [--preview]", isTerminalOnly: true });
   } catch {
-    $.ui.log("Claudexx could not register /to-claude. Check whether another component owns the name.");
+    await registrationWarning($, "to-claude");
   }
   return next(event);
 }

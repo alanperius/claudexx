@@ -56,7 +56,7 @@ _SECTION = re.compile(
     rf"(?:new|other|another|next|separate|different|nov[ao]|outr[ao]|próxim[oa])\s+){_SCOPE_WORD})", re.I)
 
 
-def _section(text):
+def section_boundary(text):
     # An example on a later line does not invalidate a task heading.
     lines = text.lstrip()[:1024].splitlines()
     return bool(lines and _SECTION.match(lines[0]) and not NONDECISION.search(lines[0]))
@@ -113,17 +113,22 @@ class Index:
             group.append(ref)
             del group[:-4]
 
+    def new_section(self):
+        self.choices.clear()
+        self.entries.pop("current", None)
+
     def observe(self, ref, role, text, *, single=True, gaps=None):
-        if self.choices and role == "user" and _section(text):
-            self.choices.clear()
+        if role == "user" and section_boundary(text):
+            self.new_section()
         signal = interpret(role, text.strip()) if single else ("uncertain", None)
         self._record(ref, role, *signal, gaps=gaps)
 
     def _record(self, ref, role, label, transition, *, gaps=None):
         if role == "user":
             self.entries.setdefault("original", [ref])
-        if role == "user" and (label == "goal" or (label == "uncertain" and "current" not in self.entries)):
-            self.entries["current"] = [ref]
+            # A user message or heading alone does not establish a current goal.
+            if label == "goal":
+                self.entries["current"] = [ref]
         if transition:
             if len(transition) == 2 and transition[0] in self.choices:
                 targets = self.choices.pop(transition[0])
@@ -253,13 +258,13 @@ class _ArchiveGaps:
                 raw = blob[:]
             blocks = json.loads(raw)["blocks"]
             if isinstance(blocks, list) and blocks:
-                return any(b["kind"] == "text" and _section(b["text"]) for b in blocks)
+                return any(b["kind"] == "text" and section_boundary(b["text"]) for b in blocks)
         except (sqlite3.Error, KeyError, ValueError, TypeError, AttributeError, RecursionError):
             return None
         return None
 
 
-def from_archive(db, numbers):
+def from_archive(db, numbers, *, through=None):
     index = Index("claude")
     selected = set(numbers)
     gaps = _ArchiveGaps(db, selected)
@@ -270,7 +275,7 @@ def from_archive(db, numbers):
         role = row["role"]
         if len(row["body"]) > 65536:
             if role == "user":
-                index.choices.clear()
+                index.new_section()
             index.add("uncertain", seq)
             continue
         blocks = json.loads(row["body"])["blocks"]
@@ -284,6 +289,14 @@ def from_archive(db, numbers):
                 index.add("failure" if block.get("error") else "operation_result", seq)
             elif kind == "compact":
                 index.add("compaction", seq)
+    # Check omitted rows only after choice reconciliation, using whatever is
+    # left of its fixed inspection budget. A gap may veto, never add, a goal.
+    if "current" in index.entries:
+        goal, = index.entries["current"]
+        end = max(max(selected), through or 0) + 1
+        floor, _ = gaps.floor(goal, end)
+        if floor > goal:
+            index.entries.pop("current")
     return index
 
 
@@ -300,10 +313,17 @@ def _receipt_index(records, offset, *, sizing=False):
         if kind in {"agentMessage", "plan", "userMessage"}:
             role = "user" if kind == "userMessage" else "assistant"
             text = record.get("text", "").strip()
-            if not sizing and role == "user" and index.choices and _section(text):
-                index.choices.clear()
-                corrected = True
             signal = retrieval_signal(role, text)
+            if role == "user":
+                if not sizing and section_boundary(text) and (index.choices or "current" in index.entries):
+                    index.new_section()
+                    corrected = True
+                if signal[0] == "uncertain" and "current" not in index.entries:
+                    # Reproduce the previous layout for pagination sizing only.
+                    if sizing:
+                        index.entries["current"] = [n]
+                    else:
+                        corrected = True
             intent = _decision(*signal)
             corrected |= intent != signal
             index._record(n, role, *(signal if sizing else intent))

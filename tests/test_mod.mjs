@@ -196,6 +196,15 @@ test("passes Windows plugin paths to Python as one argument", async (t) => {
   ]);
 });
 
+test("a registration error with an existing Claudexx command does not imply another owner", async (t) => {
+  const { start, run, taps } = harness(t, { otherOwner: pluginId });
+  await start();
+  assert.equal(taps.logs.length, 1);
+  assert.match(taps.logs[0], /already lists/);
+  assert.doesNotMatch(taps.logs[0], /another component/);
+  assert.match((await run("to-codex", "--no-copy")).text, /Transfer ready/);
+});
+
 test("keeps a conflicting /to-codex owned by its original plugin", async (t) => {
   const { start, run, fail, taps } = harness(t, { otherOwner: "other-plugin" });
   await start();
@@ -203,6 +212,7 @@ test("keeps a conflicting /to-codex owned by its original plugin", async (t) => 
   assert.deepEqual(taps.commands.map((command) => command.name), ["to-claude"]);
   assert.equal(taps.next, 2);
   assert.equal(taps.logs.length, 1);
+  assert.match(taps.logs[0], /another component/);
   assert.equal(taps.process.length, 0);
   assert.equal(taps.copies.length, 0);
   assert.equal(await fail("to-codex"), undefined);
@@ -476,6 +486,8 @@ test("a fork keeps the old verified resume line without forwarding or moving the
   forkRecord(paths[0], "other");
   const { text } = await run("to-codex");
   assert.match(text, /active conversation branch changed/);
+  assert.match(text, /Last recorded sync: Claude → Codex, [0-9-]+ [0-9:]+ UTC/);
+  assert.match(text, /Check the project and last shared decision/);
   assert.match(text, /Previous session available/);
   assert.match(text, /No new context was sent/);
   assert.doesNotMatch(text, /Transfer ready|Fictional path/);
@@ -495,6 +507,98 @@ function forkRecord(path, uuid) {
   appendFileSync(path, JSON.stringify({ sessionId: sid, type: "user", uuid, parentUuid: "start",
     message: { role: "user", content: "Fictional path " + uuid } }) + "\n");
 }
+
+test("linked metadata and a valid compaction keep the original destination and alias", async (t) => {
+  const { run, paths, home } = harness(t);
+  const initial = await run("to-codex", "--no-copy --claude-alias fixture-claude");
+  assert.match(initial.text, /Transfer ready/);
+  const rows = [
+    { type: "user", isMeta: true, uuid: "reload", parentUuid: "start", message: { content: "plugin reload canary" } },
+    { type: "system", subtype: "compact_boundary", uuid: "compact", logicalParentUuid: "reload" },
+    { type: "user", uuid: "more", parentUuid: "compact", message: { content: "Goal: check the draft." } },
+  ];
+  for (const row of rows) appendFileSync(paths[0], JSON.stringify({ sessionId: sid, ...row }) + "\n");
+  const { text } = await run("to-codex", "--no-copy");
+  assert.match(text, /Transfer ready/);
+  assert.match(text, /Claude: fixture-claude/);
+  assert.ok(text.split("\n").includes("codex resume " + destination));
+  const packet = readFileSync(join(home, "codex", "fake-thread.json"), "utf8");
+  assert.match(packet, /Goal: check the draft/);
+  assert.doesNotMatch(packet, /plugin reload canary|synthetic fixture/);
+});
+
+test("a missing link blocks sync until the original path is proven, then sends only the delta", async (t) => {
+  const { run, taps, paths, home } = harness(t);
+  const append = (row) => appendFileSync(paths[0], JSON.stringify({ sessionId: sid, ...row }) + "\n");
+  forkRecord(paths[0], "old");
+  assert.match((await run("to-codex", "--no-copy")).text, /Transfer ready/);
+  const profiles = join(home, "state", "profiles");
+  const link = join(profiles, readdirSync(profiles)[0], "sessions", sid, "binding.json");
+  const thread = join(home, "codex", "fake-thread.json");
+  const before = [link, thread].map(path => readFileSync(path));
+  append({ type: "system", subtype: "compact_boundary", uuid: "boundary", logicalParentUuid: "missing" });
+  append({ type: "user", uuid: "fresh", parentUuid: "boundary",
+    message: { content: "Goal: check the second checkpoint." } });
+  const preview = await run("to-codex", "--preview");
+  assert.match(preview.text, /Could not verify the conversation path/);
+  assert.doesNotMatch(preview.text, / resume /);
+  const blocked = await run("to-codex");
+  assert.match(blocked.text, /Could not verify the conversation path/);
+  assert.match(blocked.text, /No new context was sent/);
+  assert.doesNotMatch(blocked.text, /branch changed|Transfer ready|second checkpoint/);
+  assert.deepEqual(taps.copies.map(copy => copy.text), ["codex resume " + destination]);
+  assert.deepEqual([link, thread].map(path => readFileSync(path)), before);
+
+  // The missing parent appears as a metadata row without changing the leaf.
+  append({ type: "system", uuid: "missing", parentUuid: "old" });
+  const recovered = await run("to-codex", "--no-copy");
+  assert.match(recovered.text, /Transfer ready/);
+  assert.ok(recovered.text.split("\n").includes("codex resume " + destination));
+  const delta = readFileSync(thread, "utf8");
+  assert.match(delta, /second checkpoint/);
+  assert.doesNotMatch(delta, /Fictional path old|synthetic fixture/);
+  assert.match((await run("to-codex", "--no-copy")).text, /No new excerpts/);
+  assert.equal(taps.copies.length, 1);
+});
+
+test("shared folder instructions never supply project evidence to the plugin", async (t) => {
+  const { run, paths, home } = harness(t);
+  const shared = join(home, "..");
+  const instructions = join(shared, "AGENTS.md");
+  writeFileSync(instructions, "Other fictional project: Marigold.");
+  const messages = ["Goal: design Orchid.", "Decision: use Ash.", "Projeto: Orquídea",
+    "Decidimos usar Cedro.", "ok", "ok", "ok", "ok", "ok"];
+  let parentUuid = "start";
+  for (const [i, content] of messages.entries()) {
+    const uuid = "msg" + i;
+    appendFileSync(paths[0], JSON.stringify({ sessionId: sid, type: "user", uuid, parentUuid,
+      message: { content } }) + "\n");
+    parentUuid = uuid;
+  }
+  assert.match((await run("to-codex", "--no-copy")).text, /Transfer ready/);
+  const packet = JSON.parse(readFileSync(join(home, "codex", "fake-thread.json"), "utf8"));
+  const text = packet.find(entry => entry.role === "assistant").content[0].text;
+  assert.match(text, /task\/author unknown/);
+  assert.match(text, /Goal: design Orchid[\s\S]+Projeto: Orquídea[\s\S]+Decidimos usar Cedro/);
+  assert.doesNotMatch(text, /current=|Marigold|synthetic fixture 1/);
+  assert.equal(readFileSync(instructions, "utf8"), "Other fictional project: Marigold.");
+});
+
+test("a changed delivery digest never authorizes a previous-session command", async (t) => {
+  const { run, taps, paths, home } = harness(t);
+  forkRecord(paths[0], "old");
+  await run("to-codex", "--no-copy");
+  const profiles = join(home, "state", "profiles");
+  const path = join(profiles, readdirSync(profiles)[0], "sessions", sid, "binding.json");
+  const link = JSON.parse(readFileSync(path));
+  link.delivered["1"] = "0".repeat(64);
+  writeFileSync(path, JSON.stringify(link));
+  forkRecord(paths[0], "other");
+  const { text } = await run("to-codex");
+  assert.match(text, /tracked excerpts could not be verified/);
+  assert.doesNotMatch(text, / resume |Previous session available|Transfer ready/);
+  assert.equal(taps.copies.length, 0);
+});
 
 test("replaced history cannot offer the previous UUID", async (t) => {
   const { run, taps, paths } = harness(t, { copy: "deny" });
