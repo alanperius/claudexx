@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.1
+
+- Show and copy the verified Codex resume command when a conversation branch change blocks synchronization. The warning makes clear that no new context was sent.
+- Keep the linked Claude session identifiable on Push and Pull, including empty updates and changes to an acknowledged turn. Respect existing aliases and clipboard settings.
+- Preserve delivery checks, pending receipts and the two-tab workflow. See [recovery guidance](docs/troubleshooting.md#previous-session-available).
+
 ## 1.1.0
 
 - Keep the two-tab workflow and the usual commands. Preview either direction and check local setup with Doctor.

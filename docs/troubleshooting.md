@@ -1,5 +1,15 @@
 # Troubleshooting
 
+## Previous session available
+
+If you closed Codex, run `/to-codex` again in the original Claude conversation. If a conversation branch changed, previously sent excerpts may no longer be on the active path. This refers to the conversation history, not a Git branch. Claudexx stops the update to avoid mixing the two histories.
+
+When the previous link and destination still verify, the warning includes the original resume line. Paste that line at the shell prompt in the second tab. If copying failed or you used `--no-copy`, copy it manually. **Reopening does not synchronize the divergent messages.** Check the last shared decision before continuing. To continue syncing the original path, return to that conversation branch and run the transfer again.
+
+In the other direction, a changed or missing acknowledged Codex turn also stops the update. A verified Claude conversation can still be reopened with its saved alias and UUID. Without a known alias, use the displayed Claude ID to identify the conversation in the correct profile. An earlier pending return may still be offered on resume.
+
+If the command is missing, do not paste stale clipboard contents or pick the newest session by folder. Check the original profile, Codex home, worktree and session. A replaced transcript, an unverified destination or an uncertain injection requires separate investigation. Keep the existing binding and history.
+
 ## Codex misses a detail from Claude
 
 Check the Codex UUID against the one shown in the original Claude tab. Use the same Codex home. Several conversations can share a folder. If you have continued working in Claude since the transfer, run `/to-codex` in that same tab to send new material.

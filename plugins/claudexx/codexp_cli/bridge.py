@@ -32,6 +32,10 @@ OVERVIEW_BYTES = 8_000
 UNVERIFIED_THREAD = "Could not verify the linked Codex session. Check the session and local Codex server, then retry."
 
 
+class HistoryDiverged(h.TransferError):
+    """The verified link still exists, but its delivery markers no longer match."""
+
+
 def stable_digest(value):
     digest = hashlib.sha256()
     encoder = json.JSONEncoder(ensure_ascii=True, sort_keys=True, separators=(",", ":"))
@@ -207,12 +211,12 @@ def collect(server, thread_id, receipt, *, omit_turn=None, codex_home=None):
         eligible = normalized(turn, set())
         if turn["id"] == anchor.get("id"):
             if stable_digest(eligible) != anchor["digest"]:
-                raise h.TransferError("The last acknowledged Codex turn changed. Previous evidence was preserved.")
+                raise HistoryDiverged("The last acknowledged Codex turn changed. Previous evidence was preserved.")
             reached = True
             break
         newest.append((turn["id"], eligible))
     if not reached:
-        raise h.TransferError("The last acknowledged Codex turn disappeared. Check for a fork or changed history.")
+        raise HistoryDiverged("The last acknowledged Codex turn disappeared. Check for a fork or changed history.")
     read_native_thread(server, thread_id, **status)
     if not newest:
         return [], None

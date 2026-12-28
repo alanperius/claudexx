@@ -890,7 +890,20 @@ def save_commands(path, state, *, claude=None, codex=None):
         h.atomic_json(path, state)
 
 
+def resumable_link(state, sid, thread, target):
+    return (h.session_id(thread) != sid and state.get("task_id", sid) == sid
+            and profile_matches(state.get("origin_profile")) and state.get("cwd")
+            and state.get("codex_home") == str(target) and not state.get("restore_permissions")
+            and source_for_thread(thread) == sid)
+
+
+def claude_resume(sid, command, state, *, copy=False):
+    return {"claude_id": sid, "copy_return": copy or state.get("copy_return") is True,
+            "command": platform_paths.shell_command([command, "--resume", sid]) if command else None}
+
+
 def prepare_return(thread_id, command, *, codex_command=None, lock_wait=0, hook_turn=None,
+                   allow_resume=False,
                    expected_home=None, deadline=None, source_id=None):
     thread_id = h.session_id(thread_id)
     sid = h.session_id(source_id) if source_id is not None else source_for_thread(thread_id)
@@ -909,11 +922,23 @@ def prepare_return(thread_id, command, *, codex_command=None, lock_wait=0, hook_
             raise h.TransferError("The link is in a different Codex home.")
         with AppServer(executable, opening, {**os.environ, "CODEX_HOME": str(target)},
                        use_daemon=bool(hook_turn or state.get("native_reference")), deadline=deadline) as server:
-            evidence, checkpoint = bridge.collect(server, thread_id, state.get("return_checkpoint", {}),
-                                                  omit_turn=hook_turn, codex_home=target)
+            try:
+                evidence, checkpoint = bridge.collect(server, thread_id, state.get("return_checkpoint", {}),
+                                                      omit_turn=hook_turn, codex_home=target)
+            except bridge.HistoryDiverged as exc:
+                if not (hook_turn or allow_resume) or not resumable_link(state, sid, thread_id, target):
+                    raise
+                bridge.read_native_thread(server, thread_id, allow_active=bool(hook_turn), codex_home=target)
+                if load_binding(path, sid, thread_id) != state or h.find_source(sid) is None:
+                    raise
+                return {"error": str(exc), "resume_only": True, **claude_resume(sid, command, state)}
         save_commands(path, state, claude=command, codex=codex_command)
         if not evidence and not state.get("return_pending"):
-            return {"empty": True}
+            result = {"empty": True}
+            if ((hook_turn or allow_resume) and resumable_link(state, sid, thread_id, target)
+                    and h.find_source(sid) is not None):
+                result.update(claude_resume(sid, command, state))
+            return result
         projects = []
         if not hook_turn:
             rows = [{"cwd": project.get("root"), "paths": "[]", "appearances": 1}
@@ -931,7 +956,7 @@ def prepare_return(thread_id, command, *, codex_command=None, lock_wait=0, hook_
         launcher = state.get("history_launcher") or "codexp"
         codex_alias, codex_alias_source = resolve_alias(None, state.get("codex_alias"), default="codex")
     available = h.find_source(sid) is not None
-    result = {"available": available, "copy_return": saved_copy, "claude_alias": command,
+    result = {"claude_id": sid, "available": available, "copy_return": saved_copy, "claude_alias": command,
               "claude_alias_source": alias_source, "codex_alias": codex_alias,
               "codex_alias_source": codex_alias_source, "receipt": bridge.prompt(sid, value["receipt"]),
               "receipt_id": value["receipt"], "record_count": len(value["records"]) - skipped,
@@ -1009,9 +1034,10 @@ def mod_return(profile):
                 raise h.TransferError("This Claude conversation has no linked Codex session.")
             value = arm_return(path, sid, thread, args, current=(sid == current), refresh=True)
         if value is None:
-            prepared = prepare_return(thread, args.alias, lock_wait=8, source_id=sid)
-            if prepared.get("empty"):
-                value = {"empty": True}
+            prepared = prepare_return(thread, args.alias, lock_wait=8, source_id=sid, allow_resume=True)
+            if prepared.get("empty") or prepared.get("resume_only"):
+                value = prepared
+                value["copy_return"] = args.copy_return or prepared.get("copy_return", False)
             else:
                 with h.locked(path.parent, wait=8):
                     value = arm_return(path, sid, thread, args, current=(sid == current),
@@ -1051,8 +1077,7 @@ def arm_return(path, sid, thread, args, *, current, expected_receipt=None, refre
     return {"record_count": len(packet["records"]) - skipped, "current_session": current,
             "delivery_uncertain": skipped > 0,
             "delivery_interrupted": bool(state.get("return_failure")) and not args.retry,
-            "command": platform_paths.shell_command([alias, "--resume", sid]) if alias else None,
-            "copy_return": args.copy_return or state.get("copy_return", False),
+            **claude_resume(sid, alias, state, copy=args.copy_return),
             **({"receipt": bridge.prompt(sid, receipt)} if args.show_receipt else {})}
 
 
@@ -1406,6 +1431,7 @@ def prepare_and_launch(args, progress):
                   on_wait=lambda: progress.stage("Waiting for the session lock")):
         progress.add_time("Session lock acquisition", CLOCK() - waiting)
         state = load_binding(state_path, sid, retry)
+        original_link = state.copy()
         binary = codex_executable(requested_codex or state.get("codex_command"))
         target = linked_codex_home(state, requested=getattr(args, "codex_home", None),
                                    default=getattr(args, "default_codex_home", None))
@@ -1480,19 +1506,37 @@ def prepare_and_launch(args, progress):
         known = True
         needs_reference = needs_native_reference(state, native)
         changed = not thread_id or state.get("revision") != report["sha256"] or recategorized or needs_reference
-        if changed and thread_id and not recategorized and not needs_reference and state.get("last_seq") == report["preserved"]:
-            progress.stage("Checking the existing context binding")
-            with progress.measure("Archive consistency"):
-                with h.read_archive(archive) as db:
-                    verify_delivered(db, state)
-                state["revision"] = report["sha256"]
-                state["source_snapshot"] = source_snapshot(report)
-                h.atomic_json(state_path, state)
-            changed = False
-        if changed:
-            selected, context, bound, known = inject(
-                args, progress, binary, env, archive, report, state, state_path,
-                primary, projects, recategorized)
+        try:
+            if changed and thread_id and not recategorized and not needs_reference and state.get("last_seq") == report["preserved"]:
+                progress.stage("Checking the existing context binding")
+                with progress.measure("Archive consistency"):
+                    with h.read_archive(archive) as db:
+                        verify_delivered(db, state)
+                    state["revision"] = report["sha256"]
+                    state["source_snapshot"] = source_snapshot(report)
+                    h.atomic_json(state_path, state)
+                changed = False
+            if changed:
+                selected, context, bound, known = inject(
+                    args, progress, binary, env, archive, report, state, state_path,
+                    primary, projects, recategorized)
+        except bridge.HistoryDiverged as exc:
+            # Both consistency checks precede injection. Only the marketplace
+            # path verified this existing native destination under the lock.
+            if not native or not thread_id or destination.get("id") != thread_id:
+                raise
+            saved = load_binding(state_path, sid, thread_id)
+            if (saved != original_link or not resumable_link(saved, sid, thread_id, target)
+                    or saved.get("codex_alias") != codex_alias
+                    or (target != codex_home() and codex_alias == "codex")
+                    or h.find_source(sid) != source):
+                raise
+            workspace.guard(saved, primary)
+            confirm_native_thread(binary, primary, env, thread_id, target, require_embedded=embedded)
+            if embedded:
+                native_endpoint(target, require_embedded=True)
+            return {"error": str(exc), "resume_only": True, "alias": codex_alias,
+                    "thread_id": thread_id, "copy": args.copy}
         if not changed:
             progress.notice("Reusing the linked Codex session and its existing context.")
         thread_id = h.session_id(state.get("thread_id"))
@@ -1649,7 +1693,7 @@ def verify_delivered(db, state):
     prior = {int(key): value for key, value in protected.items()}
     current = h.markers(db, prior)
     if any(current.get(seq) != fingerprint for seq,fingerprint in prior.items()):
-        raise h.TransferError("The active conversation branch changed. The previous binding is preserved.")
+        raise bridge.HistoryDiverged("The active conversation branch changed. The previous binding is preserved.")
 
 
 def inject(args, progress, binary, env, archive, report, state, state_path,
