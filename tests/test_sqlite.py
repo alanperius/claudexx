@@ -44,6 +44,55 @@ class SQLiteTest(unittest.TestCase):
     def ingest(self):
         return history.ingest(self.source, self.archive, self.uuid, self.profile)
 
+    def legacy_plain_archive(self, *, change=None):
+        first = row(self.uuid, "origin", "user", "Synthetic project")
+        self.source.write_bytes(line(first))
+        report = self.ingest()
+        for key in ("attribution", "peer_reports", "pending_peer"):
+            report.pop(key)
+        with history.existing_archive(self.archive, writable=True) as db:
+            if change:
+                db.execute(change)
+            history.save_report(db, report, None, exists=True)
+        return report
+
+    def test_equivalent_legacy_projection_preserves_archive_until_an_append(self):
+        report = self.legacy_plain_archive()
+        original = self.archive.read_bytes()
+        inode = self.archive.stat().st_ino
+        for _ in range(2):
+            self.assertEqual(self.ingest(), report)
+            self.assertEqual(self.archive.read_bytes(), original)
+            self.assertEqual(self.archive.stat().st_ino, inode)
+        with self.source.open("ab") as out:
+            out.write(line(row(self.uuid, "cmd", "user", "/model", "origin")))
+        newer = self.ingest()
+        self.assertEqual(newer["preserved"], 2)
+        self.assertEqual(newer["attribution"], 1)
+        with history.read_archive(self.archive) as db:
+            self.assertEqual(json.loads(db.execute("SELECT body FROM records WHERE seq=2").fetchone()[0])["actor"], "local")
+
+    def test_legacy_reuse_requires_the_same_projection_and_source(self):
+        changes = ("UPDATE records SET lane='other'", "UPDATE records SET source_end=0",
+                   "UPDATE links SET parent='different'", "INSERT INTO tool_safety VALUES ('extra', 1)",
+                   "UPDATE records SET body='{}'", None)
+        for change in changes:
+            with self.subTest(change=change):
+                self.legacy_plain_archive(change=change)
+                if change is None:
+                    clone = self.source.with_suffix(".tmp")
+                    clone.write_bytes(self.source.read_bytes())
+                    clone.replace(self.source)
+                self.assertEqual(self.ingest()["attribution"], 1)
+                with history.read_archive(self.archive) as db:
+                    record = db.execute("SELECT * FROM records").fetchone()
+                    self.assertEqual(history.row_text(record), "Synthetic project")
+                    self.assertEqual(record["lane"], "unlinked")
+                    self.assertEqual(record["source_end"], self.source.stat().st_size)
+                    self.assertIsNone(db.execute("SELECT parent FROM links").fetchone()[0])
+                    self.assertEqual(db.execute("SELECT COUNT(*) FROM tool_safety").fetchone()[0], 0)
+                self.archive.unlink()
+
     def test_refuses_linked_archive_before_opening_either_profile_copy(self):
         self.source.write_bytes(line(row(self.uuid, "original", "user", "Original fixture.")))
         initial = self.ingest()

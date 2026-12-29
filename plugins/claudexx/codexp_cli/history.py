@@ -4,6 +4,7 @@ import collections
 import contextlib
 import hashlib
 import io
+from itertools import zip_longest
 import json
 import os
 from pathlib import Path
@@ -601,20 +602,33 @@ def stable_source(file, source, inode, checkpoint, expected, progress, *, commit
         raise TransferError("The transcript changed during prefix verification. The prior archive is preserved.")
 
 
-def confirm_prefix(old_path, new_db, progress, *, projection=False):
+def confirm_prefix(old_path, new_db, progress, *, projection=False, equivalent=False):
+    """Validate all legacy identities and prove an optional no-op upgrade."""
     if progress:
         progress.stage("Comparing the preserved history")
         started = time.perf_counter_ns()
-    columns = "digest,body" if projection else "digest"
+    columns = "digest,*" if equivalent else ("digest,body" if projection else "digest")
     with (read_archive(old_path) as old,
           contextlib.closing(old.execute(f"SELECT {columns} FROM records ORDER BY seq")) as previous,
           contextlib.closing(new_db.execute(f"SELECT {columns} FROM records ORDER BY seq")) as current):
-        for fingerprint in previous:
+        for row in previous:
             following = current.fetchone()
-            if following is None or tuple(following) != tuple(fingerprint):
+            if (following is None or following[0] != row[0]
+                    or (projection and tuple(following) != tuple(row))):
                 raise TransferError("The source no longer matches preserved history. The prior archive is preserved.")
+            if equivalent and tuple(following) != tuple(row):
+                equivalent = False
+        if equivalent and current.fetchone() is not None:
+            equivalent = False
+        if equivalent:
+            for query in ("SELECT * FROM links ORDER BY id", "SELECT * FROM tool_safety ORDER BY id"):
+                with contextlib.closing(old.execute(query)) as left, contextlib.closing(new_db.execute(query)) as right:
+                    if any(a != b for a, b in zip_longest(map(tuple, left), map(tuple, right))):
+                        equivalent = False
+                        break
     if progress:
         progress.add_time("Archive consistency", time.perf_counter_ns() - started)
+    return equivalent
 
 
 def save_report(db, report, progress, exists):
@@ -884,9 +898,18 @@ def ingest(source, archive, sid, profile=None, progress=None, *, binding=None):
                 if progress:
                     progress.counts["full_reads"] += 1
                 report["source_identity"] = current_identity
+                reuse = False
                 if prior:
-                    confirm_prefix(archive, db, progress, projection=prior.get("attribution") == 1)
+                    # Do not replace an unchanged archive merely to add new
+                    # metadata keys. Rebuilds with actual attribution, pending
+                    # reports, a changed source or repaired lanes still commit.
+                    same = ("attribution" not in prior and report["checkpoint"] == inode.st_size
+                            and report == dict(prior, attribution=1, peer_reports=False, pending_peer=False))
+                    reuse = confirm_prefix(archive, db, progress, projection=prior.get("attribution") == 1,
+                                           equivalent=same)
                 stable_source(file, source, inode, report["checkpoint"], report["sha256"], progress, committing=True)
+                if reuse:
+                    return prior
                 save_report(db, report, progress, exists=False)
             started = time.perf_counter_ns()
             replace_archive(temporary, archive, identity)
