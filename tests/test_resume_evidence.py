@@ -218,6 +218,25 @@ class ResumeEvidence(unittest.TestCase):
                 self.assertNotIn("blue-moon", text)
                 self.assertNotIn("Check the synthetic queue", text)
 
+    def test_truncated_associations_cannot_establish_unique_tool_ids(self):
+        for kind in ("tool_use", "tool_result"):
+            with self.subTest(kind=kind):
+                f = Conversation()
+                f.human("Which crate?")
+                f.call("probe")
+                f.result("probe", "Amber crate")
+                f.add("assistant", "I am checking.")
+                keys = ["probe"] + ["another-operation-" + str(i).zfill(24) for i in range(100)]
+                if kind == "tool_use":
+                    f.add("assistant", [dict(type=kind, id=key, name="Check", input={}) for key in keys])
+                else:
+                    f.add("user", [dict(type=kind, tool_use_id=key, content="ok") for key in keys])
+                f.add("assistant", "Report still pending.")
+                f.event("probe")
+                text, _, guide, _ = f.select()
+                self.assertNotIn("Amber crate", text)
+                self.assertNotIn("for operation", guide)
+
     def test_pair_repair_distinguishes_confirmed_and_uncertain_halves(self):
         f = Conversation()
         prompt = f.human("Prepare a label.")

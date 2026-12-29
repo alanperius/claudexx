@@ -76,9 +76,11 @@ def descriptor(row):
     # contains only identifiers and booleans. Quotes remain in the body.
     if preview.startswith(('{"actor":', '{"associations":', '{"before":')):
         actor = re.match(r'^\{"actor": "([a-z]+)"', preview)
-        match = re.match(r'^\{(?:"actor": "[a-z]+", )?"associations": (\{[^{}]*\})', preview)
-        return (actor[1] if actor else row["role"], json.loads(match[1]) if match else {},
-                '"before": [' in preview.partition('"blocks":')[0])
+        match = re.match(r'^\{(?:"actor": "[a-z]+", )?"associations": (\{[^{}]*\})?', preview)
+        # A clipped ID list could conceal another call or result. Distinguish
+        # an unknown set of IDs from a record with no associations.
+        refs = {} if not match else (json.loads(match[1]) if match[1] else None)
+        return (actor[1] if actor else row["role"], refs, '"before": [' in preview.partition('"blocks":')[0])
     if row["role"] in ("assistant", "user"):
         try:
             body = json.loads(preview)
@@ -98,6 +100,7 @@ class Window:
     def __init__(self, report=None, confirmed=None):
         self.linked = bool(report and report.get("graph_linked") and report.get("graph_complete"))
         self.confirmed = confirmed or {}
+        self.complete_ids = True
         self.exchanges = []
         self.answers = []
         self.review = []
@@ -151,6 +154,9 @@ class Window:
         return None
 
     def anchors(self):
+        if not self.complete_ids:
+            self.calls.clear()
+            self.results.clear()
         for key, result in self.results.items():
             call = self.calls.get(key)
             if call and result and call < result:
@@ -272,7 +278,12 @@ def plan(db, after, seen, fingerprints, bands, window=None):
     for row in descriptors(db, after):
         seq, fingerprint = row["seq"], row["digest"]
         role, refs, review = descriptor(row)
+        if refs is None:
+            window.complete_ids = False
+            refs = {}
         if fingerprint in fingerprints and seq not in seen:
+            if refs:
+                window.complete_ids = False
             continue
         window.observe(seq, role, refs, review)
         if seq in seen or role not in BASE or window.admin:
@@ -409,7 +420,7 @@ def choose(db, budget, seen, *, after=0, fingerprints=(), render, body_text, met
     def candidates():
         yield from with_dependencies(mandatory)
         # ID uniqueness can only be checked over the full verified history.
-        if not after and window.linked:
+        if not after and window.linked and window.complete_ids:
             for pair in window.supporting_pairs(db, chosen):
                 reserve_pair(pair)
         yield from with_dependencies(chain(ordered(ranked), reversed(headings)))
