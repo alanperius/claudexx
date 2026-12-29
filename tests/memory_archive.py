@@ -163,6 +163,10 @@ class MemoryArchive:
             return Result()
         if operation.startswith("SELECT * FROM records WHERE seq=?"):
             row = self.rows.get(args[0])
+            if row and "AND EXISTS (SELECT 1 FROM links" in operation:
+                link = self.links.get(row["message_id"])
+                if not link or link[3] != link[4] or len(row["body"].encode()) > 3072:
+                    return Result([])
             return Result([row] if row else [])
         if operation == "SELECT seq,message_id FROM records WHERE lane='other'":
             return Result((seq, row["message_id"]) for seq, row in self.rows.items() if row["lane"] == "other")

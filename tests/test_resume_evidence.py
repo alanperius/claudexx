@@ -53,8 +53,8 @@ class Conversation:
         return converted(self.sid, self.rows)
 
     def select(self, budget=8000):
-        db, _ = self.archive()
-        window = selection.Window()
+        db, report = self.archive()
+        window = selection.Window(report)
         text, ids, size = codexp.sample(db, budget, set(), window=window)
         assert len(text.encode()) <= size <= budget
         return text, ids, window.guide(ids, set()), continuity.from_archive(db, ids).entries
@@ -158,6 +158,85 @@ class ResumeEvidence(unittest.TestCase):
         self.assertIn("Quota exhausted", text)
         self.assertIn(f"{last} -> no reply identified", guide)
         self.assertIn("Last Claude text: 2", guide)
+
+    def test_small_result_survives_a_later_correction_and_compactions(self):
+        f = Conversation()
+        f.human("Leia o cartão da amostra e prepare uma linha. Apenas texto.")
+        f.add("assistant", "Vou conferir.")
+        call = f.call("read")
+        result = f.result("read", "amostra âmbar, lacre azul")
+        for i in range(6):
+            f.compact()
+            f.call(str(i))
+            f.result(str(i), "old validation failed " * 100)
+        update = f.human("Quero só as cores, na ordem inversa.")
+        reply = f.add("assistant", "A montagem da linha ficou pendente.")
+        text, ids, _, _ = f.select(8000)
+        self.assertTrue({call, result, update, reply}.issubset(ids))
+        self.assertEqual(text.count("amostra âmbar"), 1)
+        self.assertLess(text.index("lacre azul"), text.index("ordem inversa"))
+        short, ids, _, _ = f.select(1300)
+        self.assertTrue({update, reply}.issubset(ids))
+        self.assertNotIn(call, ids)
+        self.assertNotIn(result, ids)
+        self.assertNotIn("amostra âmbar", short)
+
+    def test_no_pair_promotion_across_unsafe_or_ambiguous_edges(self):
+        for case in ("sensitive", "lookup", "redacted", "duplicate-id", "duplicate-result", "interrupted",
+                     "admin", "compacted", "changed-task", "unlinked", "other-workspace", "cycle", "fork"):
+            with self.subTest(case=case):
+                f = Conversation()
+                f.human("Read the fixture card, no edits.")
+                call = f.call("card")
+                if case in ("lookup", "sensitive"):
+                    command = "codexp history sample" if case == "lookup" else "cat .env"
+                    f.rows[-1]["message"]["content"][0]["input"]["command"] = command
+                if case == "interrupted":
+                    f.add("assistant", "Stopped.", isApiErrorMessage=True)
+                if case == "admin":
+                    f.human("/model")
+                if case == "compacted":
+                    f.compact()
+                if case == "changed-task":
+                    f.human("Different question")
+                f.result("card", "password: blue-moon" if case == "redacted" else "blue-moon")
+                if case == "duplicate-id":
+                    f.call("card")
+                if case == "duplicate-result":
+                    f.result("card", "second")
+                if case == "other-workspace":
+                    f.rows[call-1]["cwd"], f.rows[call]["cwd"] = "/fixture/a", "/fixture/b"
+                if case == "fork":
+                    f.rows[-1]["parentUuid"] = "1"
+                if case == "cycle":
+                    f.rows[0]["parentUuid"] = f.rows[-1]["uuid"]
+                f.add("assistant", "I paused before formatting.")
+                if case == "unlinked":
+                    for record in f.rows:
+                        record["parentUuid"] = None
+                text, _, _, _ = f.select()
+                self.assertNotIn("blue-moon", text)
+                self.assertNotIn("Check the synthetic queue", text)
+
+    def test_pair_repair_distinguishes_confirmed_and_uncertain_halves(self):
+        f = Conversation()
+        prompt = f.human("Prepare a label.")
+        call = f.call("box")
+        result = f.result("box", "Shelf Delta")
+        reply = f.add("assistant", "Not drafted.")
+        db, report = f.archive()
+        def repair(known, held=()):
+            confirmed = {str(n): db.rows[n]["digest"] for n in known}
+            previous = set(known).union(held)
+            return codexp.sample(db, 8000, previous, window=selection.Window(report, confirmed),
+                                 repair=reply, fingerprints=[db.rows[n]["digest"] for n in previous])[:2]
+        text, ids = repair([prompt, call, reply])
+        self.assertEqual(ids, [result])
+        self.assertIn("Related row 2 previously delivered", text)
+        self.assertIn("Shelf Delta", text)
+        self.assertNotIn("Check the synthetic queue", text)
+        self.assertEqual(repair([prompt, reply], [call]), ("", []))
+        self.assertEqual(repair([prompt, call, result, reply]), ("", []))
 
     def test_isolated_sessions_in_shared_directory(self):
         tags = [uuid.uuid4().hex for _ in range(10)]

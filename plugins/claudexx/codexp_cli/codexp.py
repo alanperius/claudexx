@@ -1785,7 +1785,7 @@ def inject(args, progress, binary, env, archive, report, state, state_path,
         byte_limit = budget
         overhead = len((header + instruction + prep_prompt).encode()) + 256
         scope = {"revision": report["sha256"], "budget": budget, "instructions": INSTRUCTIONS_VERSION}
-        window = selection.Window()
+        window = selection.Window(report, state.get("delivered"))
         after = 0 if refresh or recategorized or repair else state.get("last_seq", 0)
         if after:
             window.resume(state.get("open_prompt"), state.get("delivered", {}))

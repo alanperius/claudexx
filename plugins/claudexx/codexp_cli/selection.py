@@ -95,7 +95,9 @@ def descriptor(row):
 class Window:
     """A chronological projection. Adjacency is not proof of intent or completion."""
 
-    def __init__(self):
+    def __init__(self, report=None, confirmed=None):
+        self.linked = bool(report and report.get("graph_linked") and report.get("graph_complete"))
+        self.confirmed = confirmed or {}
         self.exchanges = []
         self.answers = []
         self.review = []
@@ -186,6 +188,48 @@ class Window:
             yield group[0]
         yield from self.summary[-1:]
 
+    def supporting_pairs(self, db, chosen):
+        """One short, directly linked operation and result at the start of a recent request.
+
+        This pass uses the complete selection scope only. It never searches for
+        a plausible task by topic or treats an adjacent tool as evidence by itself.
+        """
+        for group in reversed(self.exchanges[-2:]):
+            prompt = group[0]
+            if prompt not in chosen and str(prompt) not in self.confirmed:
+                continue
+            # Allow a short assistant preamble, never step past another
+            # request, interruption, administrative event or compaction.
+            call = prompt + 1
+            if self.roles.get(call) == "assistant":
+                call += 1
+            result = call + 1
+            if self.roles.get(call) != "operation" or self.roles.get(result) != "tool":
+                continue
+            chain = [db.execute(
+                "SELECT * FROM records WHERE seq=? AND length(CAST(body AS BLOB)) <= 3072 "
+                "AND EXISTS (SELECT 1 FROM links WHERE id=records.message_id AND first_offset=last_offset)",
+                (n,)).fetchone() for n in range(prompt, result + 1)]
+            if any(row is None or row["lane"] not in ("active", "before_compaction") for row in chain):
+                continue
+            if any(a["message_id"] != b["parent_id"] or a["lane"] != b["lane"]
+                   for a, b in zip(chain, chain[1:])):
+                continue
+            if any(len({row[key] for row in chain if row[key]}) > 1 for key in ("cwd", "branch")):
+                continue
+            bodies = [json.loads(row["body"]) for row in chain]
+            if any(b.get("before") or len(b["blocks"]) != 1 for b in bodies):
+                continue
+            operation, output = (b["blocks"][0] for b in bodies[-2:])
+            key = operation.get("id")
+            if (not key or self.calls.get(key) != call or self.results.get(key) != result
+                    or output.get("tool_use_id") != key or not output["text"].strip()
+                    or any(marker in b["text"] for b in (operation, output)
+                           for marker in ("[resultado omitido", "[detalhes de operação sensível",
+                                          "[bloco privado omitido]", "[credencial omitida]", "[valor omitido]"))):
+                continue
+            yield chain[-2:]
+
     def guide(self, chosen, seen, *, repair=False):
         """Only fixed labels and pointers. Never promote quotes to instructions."""
         visible = set(chosen) | set(seen)
@@ -253,8 +297,7 @@ def plan(db, after, seen, fingerprints, bands, window=None):
     return mandatory, ranked, len(eligible), [n for n in headings if n not in omitted]
 
 
-def ordered(mandatory, ranked):
-    yield from mandatory
+def ordered(ranked):
     # Round-robin traverses evidence-rich parts of the whole conversation.
     # Reverse band order gives the newest segment first chance at each round.
     iterators = [iter(band[role]) for role in ROLE_ORDER for band in reversed(ranked) if band[role]]
@@ -326,12 +369,50 @@ def choose(db, budget, seen, *, after=0, fingerprints=(), render, body_text, met
     # Within a tight budget replies often need more space than questions.
     if mandatory:
         limits["assistant"] = min(5000, max(width, budget // 4))
-    # Spend only remaining bytes on nearby scope cues. Presentation stays chronological.
-    def candidates():
-        for number in chain(ordered(mandatory, ranked), reversed(headings)):
+    def reserve_pair(pair):
+        # Never fit a short supporting pair by clipping one of its halves.
+        # A previous delivery can stand in only for an exact, confirmed row.
+        nonlocal amount
+        parts = []
+        for row in pair:
+            n, digest = row["seq"], row["digest"]
+            if n in chosen or window.confirmed.get(str(n)) == digest:
+                continue
+            if n in seen or digest in delivered:
+                return
+            role = window.roles[n]
+            text = body_text(row)
+            if len(text) > limits[role]:
+                return
+            value = render(row, size=len(text), value=text)
+            other = pair[1] if n == pair[0]["seq"] else pair[0]
+            if window.confirmed.get(str(other["seq"])) == other["digest"]:
+                value += f'\n[Related row {other["seq"]} previously delivered]'
+            cost = len(value.encode()) + 16
+            if role_used[role] + cost > role_budget.get(role, budget):
+                return
+            parts.append((n, role, digest, value, cost))
+        if amount + sum(part[-1] for part in parts) > budget:
+            return
+        for n, role, digest, value, cost in parts:
+            chosen[n] = value
+            delivered.add(digest)
+            role_used[role] += cost
+            amount += cost
+
+    def with_dependencies(numbers):
+        for number in numbers:
             yield number
             if number in chosen:
                 yield from window.dependencies.get(number, ())
+
+    def candidates():
+        yield from with_dependencies(mandatory)
+        # ID uniqueness can only be checked over the full verified history.
+        if not after and window.linked:
+            for pair in window.supporting_pairs(db, chosen):
+                reserve_pair(pair)
+        yield from with_dependencies(chain(ordered(ranked), reversed(headings)))
 
     for seq in candidates():
         if seq in chosen or seq in seen:
