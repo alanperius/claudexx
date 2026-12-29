@@ -237,6 +237,48 @@ class ResumeEvidence(unittest.TestCase):
                 self.assertNotIn("Amber crate", text)
                 self.assertNotIn("for operation", guide)
 
+    def test_mixed_archive_after_rollback_never_proves_unique_ids(self):
+        for kind in ("call", "result"):
+            with self.subTest(kind=kind):
+                f = Conversation()
+                f.human("Read the fixture card.")
+                f.call("probe")
+                f.result("probe", "Amber crate")
+                f.add("assistant", "Checking.")
+                if kind == "call":
+                    duplicate = f.call("probe")
+                else:
+                    duplicate = f.result("probe", "Other crate")
+                f.add("assistant", "I am waiting.")
+                f.event("probe")
+                db, report = f.archive()
+                # An older writer appended an unannotated row to a newer
+                # archive and replaced its report. The source is unavailable.
+                old = db.rows[duplicate]
+                body = json.loads(old["body"])
+                old["body"] = json.dumps({k: body[k] for k in ("blocks", "summary")}, sort_keys=True)
+                report.pop("attribution")
+                window = selection.Window(report)
+                text, ids, _ = codexp.sample(db, 8000, set(), window=window)
+                self.assertIn("I am waiting.", text)
+                self.assertNotIn("Amber crate", text)
+                self.assertNotIn("for operation", window.guide(ids, set()))
+                self.assertIn("Amber crate", history.row_text(db.rows[3]))
+
+    def test_incremental_notice_never_assumes_id_unique_outside_the_delta(self):
+        f = Conversation()
+        f.human("Check the fixture.")
+        f.call("again")
+        f.result("again", "Earlier result")
+        f.human("Check once more.")
+        f.call("again")
+        f.event("again")
+        db, report = f.archive()
+        window = selection.Window(report)
+        text, ids, _ = codexp.sample(db, 8000, set(), after=3, window=window)
+        self.assertIn("stopped", text)
+        self.assertNotIn("for operation", window.guide(ids, set()))
+
     def test_pair_repair_distinguishes_confirmed_and_uncertain_halves(self):
         f = Conversation()
         prompt = f.human("Prepare a label.")

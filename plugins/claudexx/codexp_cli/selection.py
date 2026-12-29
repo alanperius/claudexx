@@ -100,7 +100,9 @@ class Window:
     def __init__(self, report=None, confirmed=None):
         self.linked = bool(report and report.get("graph_linked") and report.get("graph_complete"))
         self.confirmed = confirmed or {}
-        self.complete_ids = True
+        # A previous writer can append rows without ID metadata during
+        # rollback. Archive-only recovery cannot reclassify those rows.
+        self.complete_ids = self.linked and report.get("attribution") == 1
         self.exchanges = []
         self.answers = []
         self.review = []
@@ -164,7 +166,7 @@ class Window:
         for seq, refs in self.events:
             for key in refs.get("notice", []):
                 call = self.calls.get(key)
-                if call and call < seq:
+                if call and call < seq and self.results.get(key, True):
                     self.dependencies[seq] = [call]
         # Most recent substantive exchanges first. A local command or a
         # run of tool invocations cannot displace either side of a pair.
@@ -275,6 +277,9 @@ def plan(db, after, seen, fingerprints, bands, window=None):
     eligible = []
     headings = []
     window = window or Window()
+    if after:
+        # A delta alone cannot exclude an older use of the same ID.
+        window.complete_ids = False
     for row in descriptors(db, after):
         seq, fingerprint = row["seq"], row["digest"]
         role, refs, review = descriptor(row)
@@ -420,7 +425,7 @@ def choose(db, budget, seen, *, after=0, fingerprints=(), render, body_text, met
     def candidates():
         yield from with_dependencies(mandatory)
         # ID uniqueness can only be checked over the full verified history.
-        if not after and window.linked and window.complete_ids:
+        if window.complete_ids:
             for pair in window.supporting_pairs(db, chosen):
                 reserve_pair(pair)
         yield from with_dependencies(chain(ordered(ranked), reversed(headings)))
