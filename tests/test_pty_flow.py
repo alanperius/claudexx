@@ -131,7 +131,7 @@ def child():
     actual_stat=Path.stat
     report=None
     abort=os.environ.get("CODEXP_PTY_ABORT")=="1"
-    def load(source, path, sid, progress=None):
+    def load(source, path, sid, progress=None, *, binding=None):
         nonlocal report
         assert source==selected and sid==SID
         with h.source_file(source,sid,profile) as (file,inode):
@@ -145,7 +145,7 @@ def child():
                     return report
             else:
                 prefix=None
-            report=h.convert(file,inode.st_size,archive,sid,progress=progress,prior=report,raw=prefix)
+            report=h.parse_source(file,inode.st_size,archive,sid,binding=binding,progress=progress,prior=report,raw=prefix)
             return report
     def stat_without_database(path,*args,**kwargs):
         if path.name=="history.sqlite3":

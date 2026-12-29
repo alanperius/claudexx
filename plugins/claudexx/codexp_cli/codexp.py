@@ -1345,7 +1345,7 @@ def refresh_context(args, progress):
             report = h.archive_report(archive, sid)
         else:
             announce_privacy(progress)
-            report = h.ingest(h.find_source(sid), archive, sid, progress=progress)
+            report = h.ingest(h.find_source(sid), archive, sid, progress=progress, binding=state)
         if not report:
             raise h.TransferError("No private archive is available for this binding.")
         if state.get("restore_permissions"):
@@ -1457,7 +1457,7 @@ def prepare_and_launch(args, progress):
         if native:
             progress.stage(f"Transcript located — {size_text(source.stat().st_size)}")
         announce_privacy(progress, notify=getattr(args, "privacy_notice", None))
-        report = h.ingest(source, archive, sid, progress=progress)
+        report = h.ingest(source, archive, sid, progress=progress, binding=state)
         if source is None:
             progress.notice("Original transcript unavailable. Using the preserved archive.", warning=True)
         progress.stage("Checking project state")
@@ -1690,6 +1690,7 @@ def source_snapshot(report):
 
 
 def verify_delivered(db, state, report):
+    h.check_segment_binding(report, state)
     protected = {**state.get("delivered", {}), **state.get("uncertain_markers", {})}
     prior = {int(key): value for key, value in protected.items()}
     current = h.markers(db, prior)

@@ -162,6 +162,8 @@ class MemoryArchive:
         if operation.startswith("SELECT * FROM records WHERE seq=?"):
             row = self.rows.get(args[0])
             return Result([row] if row else [])
+        if operation == "SELECT seq,message_id FROM records WHERE lane='other'":
+            return Result((seq, row["message_id"]) for seq, row in self.rows.items() if row["lane"] == "other")
         if operation.startswith("SELECT seq,digest FROM records "):
             keys = args or self.rows
             off_path = "WHERE lane = 'other'" in operation

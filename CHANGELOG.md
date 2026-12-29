@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.3
+
+- Restore incremental sync to the same Codex thread when an automatic Claude compaction names an in-memory parent that was omitted from the saved transcript. Recovery requires matching records of what Claude retained, the previous transfer and the active conversation path.
+- Recheck incomplete archives on upgrade, including unchanged transcripts. Keep ambiguous histories blocked. See [compaction recovery](docs/troubleshooting.md#previous-session-available).
+
 ## 1.1.2
 
 - Distinguish an incomplete conversation path from a branch change. When reopening a verified session without sending updates, show the direction and time of the last recorded sync if available.
