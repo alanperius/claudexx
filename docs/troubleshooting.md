@@ -28,6 +28,16 @@ Before acting, check the project and the last decision in the original conversat
 
 If registration fails but Claude still lists the command under Claudexx, restart Claude Code in the same profile to load the updated plugin. Check `/plugin` if errors persist. A registration warning and a conversation path warning concern separate checks. The `--claude-alias` option controls the return command and cannot repair a missing parent.
 
+## Codex resumes an older task
+
+Check the transfer result first. If it says **Transfer ready**, use the linked
+thread in the same Codex home. When upgrading an earlier transfer, run
+`/to-codex` once in the original conversation to make the new selection
+available. Reopening the old UUID on its own cannot add missing evidence.
+A later Codex turn may have changed the task. Background events can also be
+incomplete. If an approval, operation or result is uncertain, verify it before
+acting. Keep the existing sandbox and project instructions in place.
+
 ## Codex misses a detail from Claude
 
 Check the Codex UUID against the one shown in the original Claude tab. Use the same Codex home. Several conversations can share a folder. If you have continued working in Claude since the transfer, run `/to-codex` in that same tab to send new material.

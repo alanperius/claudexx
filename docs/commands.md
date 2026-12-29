@@ -49,7 +49,7 @@ Preview and Doctor are optional. [Review what the figures mean](continuity.md#pr
 
 ## Link the Claude and Codex tabs
 
-In Claude, run `/to-codex` and paste the generated line into a second terminal tab. Use the [two-tab guide](install.md#two-tabs-on-apple-silicon) for macOS. Once the Codex turn finishes, choose how to send the update back.
+In Claude, run `/to-codex` and paste the generated line into a second terminal tab. Use the [two-tab guide](install.md#two-tabs-on-apple-silicon) for macOS. After **Transfer ready**, try sending `continue` in Codex. This is a normal model turn and can count toward your usage. Once the turn finishes, choose how to send the update back.
 
 | Scenario | Codex | Claude |
 | --- | --- | --- |

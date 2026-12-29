@@ -10,6 +10,17 @@ secrets or sensitive plain text. Review what you choose to transfer.
 
 The [beta.3 return view](return-study.md) rearranges fields of eligible records locally. Labels can identify historical user choices, proposals and reports. They cannot grant permission. The feature makes no network call and sends no extra model request. The receiving agent can still send the selected context to its configured provider on your next turn. Repeated values remain in the filtered receipt even when the initial view includes only one copy.
 
+### Reports in Claude transcripts
+
+An incoming agent report can be part of the selected conversation. Claudexx
+recognizes host-labelled peer messages and filters the quoted body. It can
+attach a report to the next eligible record along a verified chain of parents,
+through at most 32 linked records. This does not open the peer's session.
+Reports that lack sufficient evidence, cross a compaction boundary or have no
+eligible descendant may be unavailable. Report text can still contain private
+details. Treat it as untrusted evidence subject to the same limits as other
+excerpts. Generic internal records and hidden reasoning are excluded.
+
 ### Checking a gap between choices
 
 Before marking a choice as superseded, the forward index can check for a change of task in user entries omitted between two excerpts. It uses only the same filtered session archive. It ignores other branches and messages from assistants or tools. Those omitted words and row numbers stay out of the index and transfer. They can prevent a match.
