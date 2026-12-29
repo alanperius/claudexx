@@ -150,8 +150,13 @@ def forward(args):
             risk = workspace.notice(workspace.compare(old, current, claude=edits, codex=changes))
         after = state.get("last_seq", 0)
         seen = set(state.get("injected", [])) | {int(v) for v in state.get("uncertain_markers", {})}
+        repair = bool(state.get("revision") and c.needs_upgrade(state))
+        window = c.selection.Window()
+        if after and not repair:
+            window.resume(state.get("open_prompt"), state.get("delivered", {}))
         # Use the offline fallback, never ask the provider or create a destination.
-        text, selected, _ = c.sample(db, c.context_budget(args.mode, {})[0] - 2000, seen, after=after,
+        text, selected, _ = c.sample(db, c.context_budget(args.mode, {})[0] - 2000, seen, after=0 if repair else after, window=window,
+                                     repair=after if repair else 0,
                                      fingerprints=(*state.get("delivered", {}).values(),
                                                    *state.get("uncertain_markers", {}).values()))
         count, = db.execute("SELECT COUNT(*) FROM records WHERE lane!='other' AND seq>?", (after,)).fetchone()

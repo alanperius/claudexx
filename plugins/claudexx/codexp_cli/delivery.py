@@ -32,6 +32,9 @@ def validate(plan, thread, db):
 def apply(state, plan, *, uncertain=False):
     markers = plan["markers"]
     if uncertain:
+        state.pop("open_prompt", None)
+        if plan["instructions_version"] is not None:
+            state["uncertain_instructions_version"] = plan["instructions_version"]
         held = state.setdefault("uncertain_markers", {})
         held.update(markers)
         state.setdefault("unverified_deliveries", []).append({
@@ -40,6 +43,11 @@ def apply(state, plan, *, uncertain=False):
             "instructions_version": plan["instructions_version"],
         })
     else:
+        if "open_prompt" in plan:
+            state["open_prompt"] = plan["open_prompt"]
+        if plan["instructions_version"] is not None:
+            state["instructions_version"] = plan["instructions_version"]
+            state.pop("uncertain_instructions_version", None)
         if "task_state_v1" in plan:
             state["task_state_v1"] = plan["task_state_v1"]
         if "workspace_v1" in plan:
@@ -50,7 +58,7 @@ def apply(state, plan, *, uncertain=False):
         if plan["payload"]:
             note_sync(state, "claude-to-codex")
     for key in ("revision", "last_seq", "archive_classification", "source_snapshot",
-                "instructions_version", "refresh_scope"):
+                "refresh_scope"):
         if plan[key] is not None:
             state[key] = plan[key]
     state.pop("pending_injection", None)

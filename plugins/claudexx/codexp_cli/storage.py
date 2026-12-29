@@ -50,8 +50,18 @@ def open_directory(path):
 
 @contextmanager
 def file_lock(directory, name, mode):
-    flags = os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK
-    with os.fdopen(os.open(name, flags, 0o600, dir_fd=directory), "r+") as lock:
+    flags = os.O_NOFOLLOW | os.O_NONBLOCK
+    shared = mode == fcntl.LOCK_SH
+    if shared:
+        # A resumed client can have read access but no write access outside
+        # its project. Opening even an existing lock with O_CREAT may fail.
+        try:
+            descriptor = os.open(name, flags | os.O_RDONLY, dir_fd=directory)
+        except FileNotFoundError:
+            descriptor = os.open(name, flags | os.O_RDONLY | os.O_CREAT, 0o600, dir_fd=directory)
+    else:
+        descriptor = os.open(name, flags | os.O_RDWR | os.O_CREAT, 0o600, dir_fd=directory)
+    with os.fdopen(descriptor, "r" if shared else "r+") as lock:
         if not snapshot(os.fstat(lock.fileno())).private_file:
             raise h.TransferError("The session lock is not a private, unshared file.")
         try:

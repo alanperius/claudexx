@@ -6,6 +6,8 @@ import re
 import sqlite3
 import unicodedata
 
+from . import provenance
+
 
 VERSION = 1
 # Use whole, short, unquoted user messages only. The grammar is intentionally
@@ -256,7 +258,10 @@ class _ArchiveGaps:
                     return None
                 self.room -= len(blob)
                 raw = blob[:]
-            blocks = json.loads(raw)["blocks"]
+            body = json.loads(raw)
+            if provenance.presentation({"role": "user"}, body) != "user":
+                return False
+            blocks = body["blocks"]
             if isinstance(blocks, list) and blocks:
                 return any(b["kind"] == "text" and section_boundary(b["text"]) for b in blocks)
         except (sqlite3.Error, KeyError, ValueError, TypeError, AttributeError, RecursionError):
@@ -278,7 +283,11 @@ def from_archive(db, numbers, *, through=None):
                 index.new_section()
             index.add("uncertain", seq)
             continue
-        blocks = json.loads(row["body"])["blocks"]
+        body = json.loads(row["body"])
+        role = provenance.presentation(row, body)
+        if role not in ("user", "assistant", "summary", "tool", "operation", "compact"):
+            continue
+        blocks = body["blocks"]
         for block in blocks:
             kind = block["kind"]
             if kind == "text":

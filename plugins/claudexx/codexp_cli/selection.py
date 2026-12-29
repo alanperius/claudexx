@@ -9,7 +9,7 @@ import re
 import unicodedata
 import time
 
-from . import continuity
+from . import continuity, provenance
 
 # Signals are ranking hints. They never decide what is kept in the archive.
 SIGNALS = (
@@ -26,7 +26,9 @@ USER_SIGNALS = ("descartado:", "we decided to use ", "decidimos usar ",
                 "i confirm we will use ", "confirmo o uso de ")
 BASE = {"user": 10, "assistant": 2, "summary": 11, "tool": 0}
 ROLE_ORDER = ("user", "assistant", "summary", "tool")
-ANCHOR_ROLES = ("assistant", "summary")
+# "local" includes commands and client output. They stay searchable, but
+# cannot open a human exchange. Reports and events have separate allowances.
+LIMITED = {"notification", "peer", "interruption", "event", "operation"}
 
 
 def descriptors(db, after):
@@ -67,30 +69,181 @@ def short_heading(preview):
         return False
 
 
-def plan(db, after, seen, fingerprints, bands):
-    # Reuse scores for repeated previews within this selection only.
+def descriptor(row):
+    """Read only the attribution prefix for long records, never parse partial JSON."""
+    preview = row["preview"]
+    # New rows start with fixed keys in sorted JSON order. The metadata
+    # contains only identifiers and booleans. Quotes remain in the body.
+    if preview.startswith(('{"actor":', '{"associations":', '{"before":')):
+        actor = re.match(r'^\{"actor": "([a-z]+)"', preview)
+        match = re.match(r'^\{(?:"actor": "[a-z]+", )?"associations": (\{[^{}]*\})', preview)
+        return (actor[1] if actor else row["role"], json.loads(match[1]) if match else {},
+                '"before": [' in preview.partition('"blocks":')[0])
+    if row["role"] in ("assistant", "user"):
+        try:
+            body = json.loads(preview)
+        except ValueError:
+            if '"kind": "tool_use"' in preview[:512]:
+                return "operation", {}, False
+            if re.search(r'"text": "\s*<(?:task-notification|command-|local-command-|agent-message)', preview[:512]):
+                return "event", {}, False
+        else:
+            return provenance.presentation(row, body), {}, False
+    return row["role"], {}, False
+
+
+class Window:
+    """A chronological projection. Adjacency is not proof of intent or completion."""
+
+    def __init__(self):
+        self.exchanges = []
+        self.answers = []
+        self.review = []
+        self.summary = []
+        self.events = []
+        self.calls = {}
+        self.results = {}
+        self.latest_call = None
+        self.latest_result = None
+        self.open = False
+        self.admin = False
+        self.roles = {}
+        self.dependencies = {}
+
+    def observe(self, seq, role, refs, review):
+        self.roles[seq] = role
+        if review or role == "peer":
+            self.review.append(seq)
+        if role == "user":
+            self.exchanges.append([seq])
+            self.admin, self.open = False, True
+        elif role == "assistant":
+            if self.open:
+                self.exchanges[-1].append(seq)
+            if not self.admin:
+                self.answers.append(seq)
+        elif role in ("notification", "interruption", "peer", "event", "local"):
+            if role in ("interruption", "local"):
+                self.open = False
+            self.admin = role == "local"
+            if role in ("notification", "interruption"):
+                self.events.append((seq, refs))
+        elif role == "summary":
+            self.summary.append(seq)
+        for key in refs.get("call", []):
+            self.calls[key] = None if key in self.calls else seq
+            self.latest_call = seq
+        for key in refs.get("result", []):
+            self.results[key] = None if key in self.results else seq
+            self.latest_result = seq
+
+    def resume(self, previous, delivered):
+        # Only a successfully delivered, still verified, open user row can
+        # connect a reply across an append. The text is not copied again.
+        if type(previous) is int and str(previous) in delivered:
+            self.observe(previous, "user", {}, False)
+
+    def anchor(self, visible):
+        if self.open and self.exchanges and len(self.exchanges[-1]) == 1 and self.exchanges[-1][0] in visible:
+            return self.exchanges[-1][0]
+        return None
+
+    def anchors(self):
+        for key, result in self.results.items():
+            call = self.calls.get(key)
+            if call and result and call < result:
+                self.dependencies.setdefault(result, []).append(call)
+        for seq, refs in self.events:
+            for key in refs.get("notice", []):
+                call = self.calls.get(key)
+                if call and call < seq:
+                    self.dependencies[seq] = [call]
+        # Most recent substantive exchanges first. A local command or a
+        # run of tool invocations cannot displace either side of a pair.
+        for group in reversed(self.exchanges[-2:]):
+            yield group[0]
+            if len(group) > 1:
+                yield group[-1]
+        yield from self.answers[-1:]
+        if self.events:
+            last, _ = self.events[-1]
+            yield last
+            yield from self.dependencies.get(last, ())
+        if not self.admin and self.latest_call and self.latest_call > max(self.answers[-1:] or [0]):
+            yield self.latest_call
+            if self.latest_result and self.latest_result > self.latest_call:
+                yield self.latest_result
+        yield from self.review[-1:]
+        for group in reversed(self.exchanges[-5:-2]):
+            yield group[0]
+        # Include the stop sequence, not just the final follow-up from
+        # each exchange. Prefer recent replies over distant older replies.
+        yield from reversed(self.answers[-6:])
+        for group in reversed(self.exchanges[-5:-2]):
+            if len(group) > 1:
+                yield group[-1]
+        for group in self.exchanges[:2]:
+            yield group[0]
+        yield from self.summary[-1:]
+
+    def guide(self, chosen, seen, *, repair=False):
+        """Only fixed labels and pointers. Never promote quotes to instructions."""
+        visible = set(chosen) | set(seen)
+        hints = []
+        for group in reversed(self.exchanges[-3:]):
+            prompt = group[0]
+            if prompt not in visible and group[-1] not in visible:
+                continue
+            if len(group) > 1:
+                last = group[-1]
+                end = str(last) if last in visible else f"{last} (see history)"
+            else:
+                end = "no reply identified"
+            hints.append(f"{prompt} -> {end}")
+        if hints:
+            hints = ["User -> subsequent Claude text: " + ", ".join(hints)]
+        if self.answers and self.answers[-1] in visible:
+            hints.append(f"Last Claude text: {self.answers[-1]}")
+        if self.events:
+            last, info = self.events[-1]
+            if last in visible:
+                activity = self.dependencies.get(last)
+                label = "Interrupted event" if info.get("interrupted") or self.roles[last] == "interruption" else "Host event"
+                hints.append(f"{label}: {last}" + (f" for operation {activity[0]}" if activity else ""))
+        if self.review and self.review[-1] in visible:
+            hints.append(f"Peer evidence: {self.review[-1]}")
+        if repair:
+            changes = [str(n) for n in sorted(seen)
+                       if self.roles.get(n) in ("notification", "local", "peer", "event", "interruption")]
+            if changes:
+                hints.append("Earlier non-request rows: " + ",".join(changes[-8:]))
+        return ". ".join(hints)
+
+
+def plan(db, after, seen, fingerprints, bands, window=None):
     rank_preview = lru_cache(maxsize=64)(ranking)
     eligible = []
     headings = []
-    user = []
-    assistant = []
+    window = window or Window()
     for row in descriptors(db, after):
-        seq, role, fingerprint = row["seq"], row["role"], row["digest"]
-        if seq in seen or fingerprint in fingerprints or role not in BASE:
+        seq, fingerprint = row["seq"], row["digest"]
+        role, refs, review = descriptor(row)
+        if fingerprint in fingerprints and seq not in seen:
+            continue
+        window.observe(seq, role, refs, review)
+        if seq in seen or role not in BASE or window.admin:
             continue
         score = rank_preview(role, row["preview"])
         eligible.append((seq, role, score))
-        if role == "user":
-            user.append(seq)
-            if score < 7 and short_heading(row["preview"]):
-                headings.append(seq)
-        if role in ANCHOR_ROLES:
-            assistant.append(seq)
-    mandatory = list(dict.fromkeys(user[:2] + user[-4:] + assistant[-4:]))
+        if role == "user" and score < 7 and short_heading(row["preview"]):
+            headings.append(seq)
+    mandatory = list(dict.fromkeys(n for n in window.anchors() if n not in seen))
     omitted = set(mandatory)
     ranked = [{role: [] for role in ROLE_ORDER} for _ in range(bands)]
     total = max(1, len(eligible))
     for index, (seq, role, score) in enumerate(eligible):
+        if role == "summary" and seq not in window.summary[-2:]:
+            continue
         if seq not in omitted and score >= (6 if role == "tool" else 7):
             band = index * bands // total
             ranked[band][role].append((score, seq))
@@ -145,11 +298,19 @@ def compact_output(text, size):
     return gap.join((text[:room], section, text[-room:]))
 
 
-def choose(db, budget, seen, *, after=0, fingerprints=(), render, body_text, metrics=None):
+def choose(db, budget, seen, *, after=0, fingerprints=(), render, body_text, metrics=None, window=None, repair=False):
     if budget <= 0:
         return "", [], 0
     delivered = set(fingerprints)
-    mandatory, ranked, available, headings = plan(db, after, seen, delivered, 12 if budget >= 50_000 else 6)
+    window = window or Window()
+    mandatory, ranked, available, headings = plan(db, after, seen, delivered, 12 if budget >= 50_000 else 6, window)
+    if repair:
+        # Only the historical portion is restricted to gap repair. Keep
+        # the ordinary ranked selection for new evidence after the watermark.
+        for band in ranked:
+            for role, bucket in band.items():
+                band[role] = [(score, n) for score, n in bucket if n > repair]
+        headings = [n for n in headings if n > repair]
     body_signatures = set()
     chosen = {}
     counts = Counter()
@@ -160,14 +321,27 @@ def choose(db, budget, seen, *, after=0, fingerprints=(), render, body_text, met
     limits = {"user": width, "assistant": width, "summary": min(width, 2_500), "tool": min(width, 900)}
     role_budget = {"summary": int(budget * 0.18), "tool": int(budget * 0.07)}
     role_used = Counter()
+    limits.update(dict.fromkeys(LIMITED, min(width, 700)))
+    # Reserve both ends of a recent exchange before ranking isolated rows.
+    # Within a tight budget replies often need more space than questions.
+    if mandatory:
+        limits["assistant"] = min(5000, max(width, budget // 4))
     # Spend only remaining bytes on nearby scope cues. Presentation stays chronological.
-    for seq in chain(ordered(mandatory, ranked), reversed(headings)):
+    def candidates():
+        for number in chain(ordered(mandatory, ranked), reversed(headings)):
+            yield number
+            if number in chosen:
+                yield from window.dependencies.get(number, ())
+
+    for seq in candidates():
+        if seq in chosen or seq in seen:
+            continue
         if budget - amount < 200:
             break
         row = db.execute("SELECT * FROM records WHERE seq=?", (seq,)).fetchone()
         if row is None:
             continue
-        role = row["role"]
+        role = window.roles[seq]
         allowed = min(budget - amount, role_budget.get(role, budget) - role_used[role])
         if allowed < 200:
             continue
@@ -181,12 +355,14 @@ def choose(db, budget, seen, *, after=0, fingerprints=(), render, body_text, met
         # Compress only long, repeated output in the selected view.
         signature = ((role, hashlib.blake2b(body.encode("utf-8"), digest_size=16).digest())
                      if role in {"tool", "assistant"} and len(body) > 2048 else (role, seq))
-        if signature in body_signatures:
+        if signature in body_signatures and seq not in mandatory:
             counts["context_duplicate_text"] += 1
             dedup_time += time.perf_counter_ns() - step
             continue
         dedup_time += time.perf_counter_ns() - step
         limit = limits[role]
+        if seq in window.review and seq in mandatory:
+            limit = max(limit, min(3200, budget // 4))
         if role == "tool" and len(body) > limit:
             limit = min(limit, max(200, allowed - 112))
             body = compact_output(body, limit)

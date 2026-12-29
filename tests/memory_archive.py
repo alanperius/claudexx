@@ -134,6 +134,8 @@ class MemoryArchive:
         if operation.startswith("SELECT parent, logical_parent, kind FROM links "):
             node = self.links.get(args[0])
             return Result([node[:3]] if node else [])
+        if operation == "SELECT id FROM links WHERE first_offset != last_offset":
+            return Result((mid,) for mid, node in self.links.items() if node[3] != node[4])
         if operation.startswith("SELECT 1 FROM links "):
             first, last = args
             found = any(node[4] > first and node[3] <= last for node in self.links.values())
