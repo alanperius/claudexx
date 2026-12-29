@@ -79,6 +79,14 @@ A durable write-ahead record names the target thread, the source revision, exact
 
 An incremental append across compactions can keep older lane classifications after proving it reaches the previous leaf through an unchanged prefix. An in-place source change or a divergent path still receives the full validation. SQLite may roll back a hot journal when writable ingestion resumes. It does not repair through the read-only history command.
 
+### Automatic compaction recovery
+
+Only a bound transfer with previously delivered evidence can restore a missing logical parent. An automatic boundary must have a null physical parent and an active summary as its direct child. The missing ID must end `preservedMessages.allUuids`. Filtering that inventory by IDs actually in this transcript must produce exactly `preservedMessages.uuids` in order. Those rows must immediately precede the boundary and match the head, tail and summary anchor in `preservedSegment`. Only ancestors reached from the retained tail become eligible. Siblings remain excluded.
+
+This exceptional path rereads the source and checks both its saved prefix and its current digest. One unambiguous path must reach the root and account for all prior delivered and uncertain fingerprints. A second gap, a cycle, conflicting IDs, missing session identity, a partial prior checkpoint or insufficient evidence prevents recovery. The structural check stops at 250,000 identified nodes, 4,096 inventory entries or a line over 32 MiB.
+
+The local archive records the verified classification and binding stamps separately from the native links. A later append reevaluates the graph, including late arrivals of the real logical parent. Older readers rebuild their own classification on normal ingestion. The source, delivery receipts, session IDs and native permissions are never rewritten to manufacture a link.
+
 Codexp runs its own TUI in foreground mode when the native CLI supports that option, so a normal exit releases its writer before the optional return collector reads the conversation. Other Codex surfaces still own their native writers independently.
 
 ## Distribution boundary

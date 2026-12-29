@@ -527,6 +527,40 @@ test("linked metadata and a valid compaction keep the original destination and a
   assert.doesNotMatch(packet, /plugin reload canary|synthetic fixture/);
 });
 
+test("an automatic compact with a filtered tail sends the new path once to the same UUID", async (t) => {
+  const { run, paths, home } = harness(t);
+  const origin = JSON.parse(readFileSync(paths[0], "utf8"));
+  writeFileSync(paths[0], JSON.stringify({ ...origin, parentUuid: null }) + "\n");
+  const first = await run("to-codex", "--no-copy");
+  assert.match(first.text, /Transfer ready/);
+  const rows = [
+    { type: "user", uuid: "h", parentUuid: "start", message: { content: "Project: Linden." } },
+    { type: "user", uuid: "sibling", parentUuid: "h", message: { content: "Unrelated sibling fixture." } },
+    { type: "assistant", uuid: "t", parentUuid: "h", message: { content: "Confirmed delta for Linden." } },
+    { type: "system", uuid: "b", parentUuid: null, logicalParentUuid: "omitted", subtype: "compact_boundary",
+      compactMetadata: { trigger: "auto",
+        preservedSegment: { headUuid: "h", tailUuid: "t", anchorUuid: "a" },
+        preservedMessages: { anchorUuid: "a", uuids: ["h", "sibling", "t"],
+          allUuids: ["h", "sibling", "t", "omitted"] } } },
+    { type: "user", uuid: "a", parentUuid: "b", isCompactSummary: true, message: { content: "Summary." } },
+    { type: "user", uuid: "new", parentUuid: "a", message: { content: "Recent task: check the draft." } },
+  ];
+  for (const row of rows) appendFileSync(paths[0], JSON.stringify({ sessionId: sid, ...row }) + "\n");
+  const thread = join(home, "codex", "fake-thread.json");
+  const saved = readFileSync(thread);
+  assert.match((await run("to-codex", "--preview")).text, /No context transferred/);
+  assert.deepEqual(readFileSync(thread), saved);
+  const update = await run("to-codex");
+  assert.match(update.text, /Transfer ready/);
+  assert.ok(update.text.split("\n").includes("codex resume " + destination));
+  const packet = readFileSync(thread, "utf8");
+  assert.match(packet, /Confirmed delta for Linden/);
+  assert.match(packet, /Recent task: check the draft/);
+  assert.doesNotMatch(packet, /Unrelated sibling fixture|synthetic fixture/);
+  assert.match((await run("to-codex", "--no-copy")).text, /No new excerpts/);
+  assert.equal(readFileSync(thread, "utf8"), packet);
+});
+
 test("a missing link blocks sync until the original path is proven, then sends only the delta", async (t) => {
   const { run, taps, paths, home } = harness(t);
   const append = (row) => appendFileSync(paths[0], JSON.stringify({ sessionId: sid, ...row }) + "\n");

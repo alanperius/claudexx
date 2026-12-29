@@ -526,6 +526,9 @@ def archive_report(archive, sid, *, recover=False):
 
 
 SCAN_VERSION = 1
+# A previous reader must reconstruct native lanes on rollback, even when
+# the transcript has not changed. Ordinary archives keep their old version.
+SEGMENT_SCAN_VERSION = 2
 CHUNK_BYTES = 4 * 1024 * 1024
 LINK_SQL = """INSERT INTO links VALUES (?,?,?,?,?,?)
 ON CONFLICT(id) DO UPDATE SET parent=excluded.parent, logical_parent=excluded.logical_parent,
@@ -626,14 +629,161 @@ def save_report(db, report, progress, exists):
         progress.add_time("Archive persistence", time.perf_counter_ns() - started)
 
 
-def parse_source(file, snapshot_bytes, db, sid, *, progress=None, prior=None, raw=None):
-    if not win:
-        return convert(file, snapshot_bytes, db, sid, progress=progress, prior=prior, raw=raw)
-    reader = io.BufferedReader(file)
+def _compact_path(file, report, binding, boundary, anchor):
+    """Prove one missing logical edge from Claude's two automatic-compaction inventories."""
+    size = (binding.get("source_snapshot") or {}).get("bytes")
+    if type(size) is not int or not 0 < size <= report["checkpoint"]:
+        return
+    file.seek(0)
+    digest = hashlib.sha256()
+    nodes = {}
+    segment = inventories = None
+    offset = 0
+    while offset < report["checkpoint"]:
+        raw = file.readline(min(32 * 1024 * 1024, report["checkpoint"] - offset))
+        if not raw.endswith(b"\n"):
+            return
+        digest.update(raw)
+        offset += len(raw)
+        if offset == size:
+            if digest.hexdigest() != binding.get("revision"):
+                return
+        elif offset - len(raw) < size < offset:
+            return
+        try:
+            row = json.loads(raw)
+        except (ValueError, RecursionError):
+            return
+        if not isinstance(row, dict) or not isinstance(row.get("type"), str):
+            return
+        role = row["type"]
+        if not role:
+            return
+        if "uuid" not in row and role not in ("assistant", "user"):
+            continue
+        mid = identifier(row.get("uuid"))
+        parent = row.get("parentUuid")
+        logical = row.get("logicalParentUuid")
+        # Never mistake an excluded node for an absent one. A second definition
+        # of an ID cannot be resolved by trusting the later physical line.
+        if (not mid or mid in nodes or len(nodes) >= 250_000 or "parentUuid" not in row
+                or row.get("sessionId") != report["uuid"] or row.get("isSidechain") or row.get("teamName")
+                or (parent is not None and not identifier(parent))
+                or (logical is not None and not identifier(logical))):
+            return
+        compact = role == "system" and row.get("subtype") in ("compact_boundary", "microcompact_boundary")
+        if not compact and (logical is not None or role == "compact"):
+            return
+        if mid == boundary:
+            data = row.get("compactMetadata")
+            if (not compact or row["subtype"] != "compact_boundary" or parent is not None
+                    or not logical or not isinstance(data, dict) or data.get("trigger") != "auto"
+                    or data.get("isPartial") or data.get("partial") or data.get("direction")):
+                return
+            segment = data.get("preservedSegment")
+            inventories = data.get("preservedMessages")
+        if mid == anchor and (role != "user" or row.get("isCompactSummary") is not True or parent != boundary):
+            return
+        nodes[mid] = (len(nodes), (logical or parent) if compact else parent, compact)
+
+    if (digest.hexdigest() != report["sha256"] or not isinstance(segment, dict)
+            or not isinstance(inventories, dict) or segment.get("anchorUuid") != anchor
+            or inventories.get("anchorUuid") != anchor or anchor not in nodes):
+        return
+    kept, full = inventories.get("uuids"), inventories.get("allUuids")
+    index, missing, _ = nodes[boundary]
+    if (not isinstance(kept, list) or not isinstance(full, list) or not 0 < len(kept) < len(full) <= 4096
+            or not all(identifier(mid) for mid in full) or len(set(full)) != len(full)
+            or full[-1] != missing or missing in nodes or [mid for mid in full if mid in nodes] != kept
+            or kept[0] != segment.get("headUuid") or kept[-1] != segment.get("tailUuid")
+            or index < len(kept) or nodes[anchor][0] != index + 1
+            or any(nodes[mid][0] != i or nodes[mid][2] for i, mid in enumerate(kept, index - len(kept)))):
+        return
+
+    # Physical membership alone never selects a row. Follow the active summary
+    # backwards and only include actual ancestors of the retained tail.
+    link = report["leaf"]
+    upper = len(nodes)
+    ancestors = []
+    while link:
+        if link not in nodes or nodes[link][0] >= upper:
+            return
+        upper, parent, _ = nodes[link]
+        if upper < index:
+            ancestors.append(link)
+        link = kept[-1] if link == boundary else parent
+    if kept[0] in ancestors:
+        return ancestors
+
+
+def _segment_stamp(binding, revision, size):
+    identity = [binding.get(key) for key in ("uuid", "thread_id", "profile_id", "origin_profile",
+                                             "task_id", "cwd", "codex_home")]
+    return hashlib.sha256(json.dumps([identity, revision, size], sort_keys=True).encode()).hexdigest()
+
+
+def check_segment_binding(report, binding):
+    if not report or report.get("scan_version") != SEGMENT_SCAN_VERSION:
+        return
+    # The first stamp covers a retry before injection, the second a successful
+    # checkpoint (including explicit recovery of an uncertain injection).
+    if binding and binding.get("delivered") and binding.get("uuid") == report["uuid"]:
+        size = (binding.get("source_snapshot") or {}).get("bytes")
+        stamp = _segment_stamp(binding, binding.get("revision"), size)
+        stamps = report.get("verified_segment")
+        if isinstance(stamps, list) and len(stamps) == 2 and stamp in stamps:
+            return
+    raise TransferError("The recovered compaction belongs to a different transfer. Keep the original binding.")
+
+
+def needs_segment_check(report, binding):
+    return bool(report.get("graph_complete") is False and not report.get("verified_segment")
+                and binding and binding.get("uuid") == report["uuid"] and binding.get("thread_id")
+                and binding.get("delivered") and not binding.get("pending_injection"))
+
+
+def recover_segment(file, db, report, binding):
+    if not needs_segment_check(report, binding):
+        return
+    protected = {int(k): v for k, v in binding["delivered"].items()}
+    for key, value in binding.get("uncertain_markers", {}).items():
+        if protected.setdefault(int(key), value) != value:
+            return
+    active = markers(db, protected)
+    missing = protected.keys() - active.keys()
+    if not missing or (active | off_path_markers(db, missing)) != protected:
+        return
+    path, _, complete = lineage(db, report["leaf"])
+    if complete or len(path) < 2:
+        return
+    boundary, anchor = path[-1][1], path[-2][1]
+    ancestors = _compact_path(file, report, binding, boundary, anchor)
+    if not ancestors:
+        return
+    ids = set(ancestors)
+    recovered = {seq for seq, mid in db.execute("SELECT seq,message_id FROM records WHERE lane='other'")
+                 if seq in missing and mid in ids}
+    if recovered != missing:
+        return
+    db.executemany(LANE_UPDATE, [("before_compaction", mid) for mid in ancestors])
+    # Keep graph_complete false. Any append must re-evaluate the native
+    # parent first, including late arrivals and changes to the active branch.
+    report["scan_version"] = SEGMENT_SCAN_VERSION
+    report["verified_segment"] = [
+        _segment_stamp(binding, binding["revision"], binding["source_snapshot"]["bytes"]),
+        _segment_stamp(binding, report["sha256"], report["source_bytes"]),
+    ]
+
+
+def parse_source(file, snapshot_bytes, db, sid, *, binding=None, **options):
+    reader = io.BufferedReader(file) if win else file
     try:
-        return convert(reader, snapshot_bytes, db, sid, progress=progress, prior=prior, raw=raw)
+        report = convert(reader, snapshot_bytes, db, sid, **options)
+        recover_segment(reader, db, report, binding)
+        return report
     finally:
-        reader.detach()
+        if win:
+            reader.detach()
 
 
 @contextlib.contextmanager
@@ -663,14 +813,16 @@ def replace_archive(temporary, archive, identity):
     sync_dir(archive.parent)
 
 
-def ingest(source, archive, sid, profile=None, progress=None):
+def ingest(source, archive, sid, profile=None, progress=None, *, binding=None):
     if source is None:
         prior = archive_report(archive, sid, recover=True)
+        check_segment_binding(prior, binding)
         if prior:
             return prior
         raise TransferError("No transcript or private archive is available for this UUID.")
     with source_file(source, sid, profile) as (file, inode):
         prior = archive_report(archive, sid, recover=True)
+        check_segment_binding(prior, binding)
         if progress:
             progress.counts["archive_exists"] = int(prior is not None)
         checkpoint = prior.get("checkpoint") if prior else None
@@ -685,14 +837,14 @@ def ingest(source, archive, sid, profile=None, progress=None):
                 if progress:
                     progress.counts["reused_bytes"] = inode.st_size
                 return prior
-        if (prior and prior.get("classification") == 2 and prior.get("scan_version") == SCAN_VERSION
+        if (prior and prior.get("classification") == 2 and prior.get("scan_version") in (SCAN_VERSION, SEGMENT_SCAN_VERSION)
                 and isinstance(checkpoint, int)
                 and 0 <= checkpoint <= inode.st_size and prior.get("source_identity") == current_identity):
             raw = hash_prefix(file, checkpoint, progress, "Verifying the archived prefix")
             if raw.hexdigest() == prior["sha256"]:
                 if progress:
                     progress.counts["reused_bytes"] = checkpoint
-                if checkpoint == inode.st_size:
+                if checkpoint == inode.st_size and not needs_segment_check(prior, binding):
                     if progress:
                         progress.counts["full_reads"] += 1
                     stable_source(file, source, inode, checkpoint, prior["sha256"], progress)
@@ -707,7 +859,8 @@ def ingest(source, archive, sid, profile=None, progress=None):
                             win.new_private_file(journal)
                         except FileExistsError:
                             private(journal)
-                    report = parse_source(file, inode.st_size, db, sid, progress=progress, prior=prior, raw=raw)
+                    report = parse_source(file, inode.st_size, db, sid, binding=binding,
+                                          progress=progress, prior=prior, raw=raw)
                     if progress:
                         progress.counts["full_reads"] += 1
                     stable_source(file, source, inode, report["checkpoint"], report["sha256"], progress, committing=True)
@@ -723,7 +876,7 @@ def ingest(source, archive, sid, profile=None, progress=None):
         with staged_archive(archive.parent) as (temporary, identity):
             with existing_archive(temporary, writable=True) as db:
                 db.executescript(SCHEMA)
-                report = parse_source(file, inode.st_size, db, sid, progress=progress)
+                report = parse_source(file, inode.st_size, db, sid, binding=binding, progress=progress)
                 if progress:
                     progress.counts["full_reads"] += 1
                 report["source_identity"] = current_identity

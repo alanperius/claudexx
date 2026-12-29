@@ -128,6 +128,116 @@ class SQLiteTest(unittest.TestCase):
                     bodies = [history.row_text(record) for record in database.execute("SELECT * FROM records ORDER BY seq")]
                 self.assertEqual(bodies, ["Keep this fictional requirement.", "Fictional marker B."])
 
+    def checkpoint_for_compaction(self):
+        self.source.write_bytes(line(row(self.uuid, "origin", "user", "Original constraint.")))
+        report = self.ingest()
+        with history.read_archive(self.archive) as db:
+            prior = history.markers(db)[1]
+        return dict(uuid=self.uuid, thread_id=self.thread, delivered={"1": prior},
+                    source_snapshot=codexp.source_snapshot(report), revision=report["sha256"])
+
+    def compact_rows(self):
+        # The in-memory tail was filtered by the producer before persistence.
+        kept = ["head", "side", "middle", "tail"]
+        evidence = dict(trigger="auto",
+                        preservedSegment=dict(headUuid="head", tailUuid="tail", anchorUuid="summary"),
+                        preservedMessages=dict(anchorUuid="summary", uuids=kept,
+                                               allUuids=["head", "temp", "side", "middle", "tail", "volatile"]))
+        return [
+            row(self.uuid, "head", "assistant", "Draft plan.", "origin"),
+            row(self.uuid, "side", "user", "Do not import this sibling.", "head"),
+            row(self.uuid, "middle", "user", "Confirmed change.", "head"),
+            row(self.uuid, "tail", "system", parent="middle", subtype="turn_duration"),
+            dict(type="last-prompt", sessionId=self.uuid),
+            row(self.uuid, "boundary", "system", subtype="compact_boundary",
+                logicalParentUuid="volatile", compactMetadata=evidence),
+            row(self.uuid, "summary", "user", "Prior work.", "boundary", isCompactSummary=True),
+            row(self.uuid, "recent", "assistant", "Still pending.", "summary"),
+        ]
+
+    def test_existing_incomplete_archive_rejoins_only_the_verified_path(self):
+        state = self.checkpoint_for_compaction()
+        rows = self.compact_rows()
+        with self.source.open("ab") as out:
+            out.writelines(map(line, rows))
+        initial = self.ingest()  # The unmodified 1.1.2 archive, including unchanged source bytes.
+        before = self.archive_rows()
+        with history.read_archive(self.archive) as db, self.assertRaises(codexp.bridge.HistoryDiverged):
+            codexp.verify_delivered(db, state, initial)
+        def refresh():
+            return history.ingest(self.source, self.archive, self.uuid, self.profile, binding=state)
+        repaired = refresh()
+        with history.read_archive(self.archive) as db:
+            codexp.verify_delivered(db, state, repaired)
+            self.assertEqual(db.execute("SELECT logical_parent FROM links WHERE id='boundary'").fetchone()[0],
+                             "volatile")
+        after = self.archive_rows()
+        self.assertEqual([r[2] for r in after], [r[2] for r in before])
+        self.assertEqual([r[1] for r in after], ["before_compaction", "before_compaction", "other",
+                                                "before_compaction", "before_compaction", "active", "active"])
+        self.assertEqual(refresh(), repaired)
+        self.assertNotEqual(repaired["scan_version"], initial["scan_version"])
+        for changed in (None, {}, dict(state, thread_id=str(uuid.uuid4())), dict(state, profile_id="other"),
+                        dict(state, revision="0"*64), dict(state, source_snapshot={"bytes": 1}),
+                        dict(state, codex_home="different"), dict(state, delivered={})):
+            with self.assertRaisesRegex(history.TransferError, "original binding"):
+                history.ingest(self.source, self.archive, self.uuid, self.profile, binding=changed)
+        with history.read_archive(self.archive) as db:
+            plan = delivery.make_plan(repaired, self.thread, history.markers(db, [4, 7]), 4, None, "payload")
+        delivery.apply(state, plan)
+        self.assertEqual(refresh(), repaired)
+        with self.source.open("ab") as out:
+            out.write(line(row(self.uuid, "again", "user", "Continue.", "recent")))
+        self.assertTrue(refresh().get("verified_segment"))
+        with self.source.open("ab") as out:
+            out.write(line(row(self.uuid, "volatile", "system", parent="side")))
+        changed = refresh()
+        self.assertNotIn("verified_segment", changed)
+        self.assertEqual(self.archive_rows()[3][1], "other")
+        with history.read_archive(self.archive) as db, self.assertRaises(codexp.bridge.HistoryDiverged):
+            codexp.verify_delivered(db, state, changed)
+
+    def test_auto_compaction_rejects_ambiguous_evidence(self):
+        state = self.checkpoint_for_compaction()
+        start = self.source.read_bytes()
+        for case in ("manual", "partial", "wrong-anchor", "unsigned", "off-path", "orphan", "cycle",
+                     "other-session", "duplicate", "sidechain", "missing-member", "second-gap", "wrong-order",
+                     "parallel-tail", "other-parent", "no-head", "wrong-revision", "wrong-digest", "uncertain", "partial-source"):
+            with self.subTest(case=case):
+                rows = self.compact_rows()
+                b = rows[5]
+                md = b["compactMetadata"]
+                ids = md["preservedMessages"]
+                binding = dict(state)
+                if case == "manual": md["trigger"] = "manual"
+                if case == "partial": md["isPartial"] = True
+                if case == "wrong-anchor": ids["anchorUuid"] = "recent"
+                if case == "unsigned": rows[6].pop("sessionId")
+                if case == "off-path": rows[7]["parentUuid"] = "boundary"
+                if case == "orphan": ids["allUuids"].pop()
+                if case == "cycle": rows[0]["parentUuid"] = "middle"
+                if case == "other-session": rows.append(row(self.thread, "volatile", "system"))
+                if case == "duplicate": rows.append(dict(rows[0], isSidechain=True))
+                if case == "sidechain": rows.append(row(self.uuid, "volatile", "system", isSidechain=True))
+                if case == "missing-member": ids["uuids"].remove("middle")
+                if case == "second-gap": rows[0]["parentUuid"] = "absent"
+                if case == "wrong-order": ids["allUuids"][1:3] = ["middle", "temp"]
+                if case == "parallel-tail": rows.insert(4, row(self.uuid, "extra", "system", parent="head"))
+                if case == "other-parent": b["parentUuid"] = "origin"
+                if case == "no-head": rows[2]["parentUuid"] = "origin"
+                if case == "partial-source": binding["source_snapshot"] = {"bytes": len(start) + 1}
+                if case == "wrong-revision": binding["revision"] = "0"*64
+                if case == "wrong-digest": binding["delivered"] = {"1": "0"*64}
+                if case == "uncertain": binding["uncertain_markers"] = {"3": "0"*64}
+                self.source.write_bytes(start + b"".join(map(line, rows)))
+                archive = self.session / (case + ".sqlite3")
+                report = history.ingest(self.source, archive, self.uuid, self.profile, binding=binding)
+                self.assertNotIn("verified_segment", report)
+                with history.read_archive(archive) as db:
+                    self.assertNotIn(1, history.markers(db))
+                    with self.assertRaises(history.TransferError):
+                        codexp.verify_delivered(db, binding, report)
+
     def test_incomplete_ancestry_never_relabels_or_releases_inactive_markers(self):
         start = row(self.uuid, "one", "user", "A historical checkpoint.")
         self.source.write_bytes(line(start))

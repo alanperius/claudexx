@@ -6,6 +6,10 @@ If you closed Codex, run `/to-codex` again in the original Claude conversation. 
 
 **Could not verify the conversation path** means Claudexx could not trace the connection to previously tracked excerpts. A missing parent after compaction or a circular chain of message IDs can cause this warning. The warning alone cannot establish that you switched conversations. Keep the original transcript and binding. If the missing connection becomes available, `/to-codex` can verify it on the next transfer.
 
+Starting in 1.1.3, the ordinary `/to-codex` command can recover one specific break after automatic compaction. Claude sometimes lists a final in-memory event that was never saved as a message. Claudexx checks both lists of retained IDs, the summary, the path to the root and the previous transfer before using the last verified event. It can recheck an archive already indexed by 1.1.2. Finish any active work, update both plugins and reopen the same conversations. Run `/to-codex` in the original Claude conversation. Check for **Transfer ready** and the new excerpt count. Recovery keeps the existing Codex UUID and the usual context budget.
+
+If verification still fails, keep the files and the link intact. A preview of a transcript over 32 MiB reads the last indexed state and cannot perform the repair itself. Returning to 1.1.2 can bring back the warning because the older reader lacks this check.
+
 When the previous link and destination still verify, the warning includes the original resume line. Paste that line at the shell prompt in the second tab. If copying failed or you used `--no-copy`, copy it manually. **Reopening does not synchronize the divergent messages.** Check the last shared decision before continuing. To continue syncing the original path, return to that conversation branch and run the transfer again.
 
 **Last recorded sync** shows the last direction and UTC timestamp saved with the link, when available. A Codex → Claude sync tells you when an update went back to Claude. It says nothing about newer Claude messages reaching Codex. The timestamp cannot tell you which individual excerpts fit the transfer.

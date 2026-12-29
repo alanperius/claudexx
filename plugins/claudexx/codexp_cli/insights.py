@@ -100,7 +100,7 @@ def doctor(profile=None, *, as_json=False):
 
 
 @contextlib.contextmanager
-def snapshot(source, sid, root):
+def snapshot(source, sid, root, binding=None):
     """Read an unchanged archive or use temporary memory. No staging files or locks."""
     with h.source_file(source, sid, h.PROFILE) as (file, inode):
         if inode.st_size <= 32 * 1024 * 1024:
@@ -108,7 +108,7 @@ def snapshot(source, sid, root):
                 db.row_factory = sqlite3.Row
                 db.execute("PRAGMA temp_store=MEMORY")
                 db.executescript(h.SCHEMA)
-                report = h.parse_source(file, inode.st_size, db, sid)
+                report = h.parse_source(file, inode.st_size, db, sid, binding=binding)
                 h.stable_source(file, source, inode, report["checkpoint"], report["sha256"], None)
                 yield db, report
             return
@@ -135,7 +135,7 @@ def forward(args):
         root = c.binding_directory(sid)
         state = c.load_binding(root / "binding.json", sid, None)
     c.linked_codex_home(state, requested=args.codex_home, default=args.default_codex_home)
-    with snapshot(args.transcript_path, sid, root) as (db, report):
+    with snapshot(args.transcript_path, sid, root, state) as (db, report):
         c.verify_delivered(db, state, report)
         statuses = {}
         primary, projects = c.worktrees(db, report, statuses=statuses)
