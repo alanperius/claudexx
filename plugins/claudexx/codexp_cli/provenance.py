@@ -1,5 +1,6 @@
 """Recognize bridge-generated messages independently of either agent."""
 
+import json
 import re
 
 CLAUDE_EVIDENCE = "[codexp:claude-evidence:v2]"
@@ -41,12 +42,9 @@ _WRAPPER = re.compile(r"^<(?:task-notification|agent-message|cross-session-messa
                       r"system-reminder)(?:\s|>)")
 _ADMIN = re.compile(r"/(?:model|effort|reload-plugins|compact|config|plugin|hooks|help|(?:claudexx:)?to-(?:claude|codex))"
                     r"(?:[ \t][^\n?]*)?", re.I)
-# A plain first word alone is not evidence of an executable. For arbitrary
-# aliases require the package@catalog syntax or a marketplace subcommand.
+# Package syntax alone cannot prove that the first word is an executable.
 _PLUGIN = re.compile(r"(?P<cli>[\w.-]+)[ \t]+plugin[ \t]+(?P<market>marketplace[ \t]+)?"
                      r"(?:install|update|uninstall|list|enable|disable)(?:[ \t]+(?P<target>[\w@./-]+))?", re.I)
-_QUESTION = frozenset("how why when what which who where can could should does did is was "
-                      "como porque porquê quando onde qual quem posso devo".split())
 _PEER = re.compile(r"<(cross-session-message|agent-message)\s[^<>\n]*>(.*?)</\1>", re.S)
 
 
@@ -87,10 +85,26 @@ def text_actor(role, text, entry):
     command = _PLUGIN.fullmatch(text)
     if _ADMIN.fullmatch(text):
         return "local"
-    if (command and command["cli"].casefold() not in _QUESTION and
-            (command["cli"] in {"claude", "codex"} or command["market"] or "@" in (command["target"] or ""))):
+    if command and command["cli"] in {"claude", "codex"}:
         return "local"
+    if command and (command["market"] or "@" in (command["target"] or "")):
+        return "ambiguous"
     return role
+
+
+def verified_command(preview, aliases):
+    """Alias choices belong to this transfer. Never persist one as source authorship."""
+    if not aliases:
+        return False
+    try:
+        body = json.loads(preview)
+    except ValueError:
+        return False
+    blocks = body["blocks"]
+    if len(blocks) != 1 or blocks[0]["kind"] != "text" or body.get("before"):
+        return False
+    command = _PLUGIN.fullmatch(blocks[0]["text"].strip())
+    return bool(command and command["cli"] in aliases)
 
 
 def block_roles(role, blocks, entry):
@@ -106,7 +120,8 @@ def block_roles(role, blocks, entry):
 def primary(roles):
     # A row still needs a single ranking bucket. Do not lose the individual
     # speakers when a tool result, a command and a human correction coexist.
-    for role in ("user", "interruption", "assistant", "peer", "notification", "operation", "tool", "local", "event"):
+    for role in ("user", "interruption", "assistant", "peer", "notification", "ambiguous",
+                 "operation", "tool", "local", "event"):
         if role in roles:
             return role
     return roles[0]

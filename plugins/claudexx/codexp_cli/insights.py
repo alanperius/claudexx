@@ -151,7 +151,7 @@ def forward(args):
         after = state.get("last_seq", 0)
         seen = set(state.get("injected", [])) | {int(v) for v in state.get("uncertain_markers", {})}
         repair = bool(state.get("revision") and c.needs_upgrade(state))
-        window = c.selection.Window(report, state.get("delivered"), binding=state)
+        window = c.selection.Window(report, state.get("delivered"), binding=state, options=args)
         if after and not repair:
             window.admin = bool(state.get("admin_context"))
             window.resume(state.get("open_prompt"), state.get("delivered", {}))

@@ -1785,7 +1785,7 @@ def inject(args, progress, binary, env, archive, report, state, state_path,
         byte_limit = budget
         overhead = len((header + instruction + prep_prompt).encode()) + 256
         scope = {"revision": report["sha256"], "budget": budget, "instructions": INSTRUCTIONS_VERSION}
-        window = selection.Window(report, state.get("delivered"), binding=state)
+        window = selection.Window(report, state.get("delivered"), binding=state, options=args)
         after = 0 if refresh or recategorized or repair else state.get("last_seq", 0)
         if after:
             window.admin = bool(state.get("admin_context"))
@@ -1866,6 +1866,8 @@ def inject(args, progress, binary, env, archive, report, state, state_path,
         if window.roles:
             plan["open_prompt"] = window.anchor(visible.union(selected))
             plan["admin_context"] = window.admin
+            command = window.ambiguous[-1][0] if window.possible_command else None
+            plan["open_command"] = command if command and (command in visible or command in selected) else None
         if getattr(args, "workspace_snapshot", None):
             plan["workspace_v1"] = args.workspace_snapshot
         if items:

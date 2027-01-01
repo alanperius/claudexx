@@ -28,7 +28,7 @@ BASE = {"user": 10, "assistant": 2, "summary": 11, "tool": 0}
 ROLE_ORDER = ("user", "assistant", "summary", "tool")
 # "local" includes commands and client output. They stay searchable, but
 # cannot open a human exchange. Reports and events have separate allowances.
-LIMITED = {"notification", "peer", "interruption", "event", "operation"}
+LIMITED = {"notification", "peer", "interruption", "event", "operation", "ambiguous"}
 
 
 def descriptors(db, after):
@@ -97,10 +97,16 @@ def descriptor(row):
 class Window:
     """A chronological projection. Adjacency is not proof of intent or completion."""
 
-    def __init__(self, report=None, confirmed=None, *, binding=None):
+    def __init__(self, report=None, confirmed=None, *, binding=None, options=None):
         self.linked = bool(report and report.get("graph_linked") and report.get("graph_complete"))
         self.confirmed = confirmed or {}
         state = binding or {}
+        self.aliases = {name for key in ("claude_command", "codex_alias", "codex_command")
+                        for name in (state.get(key), getattr(options, key, None), getattr(options, "default_" + key, None))
+                        if isinstance(name, str) and name}
+        self.ambiguous = []
+        self.possible_command = False
+        self.previous_command = state.get("open_command")
         self.pending_peer = bool(report and report.get("pending_peer"))
         self.legacy_quotes = bool(binding and state.get("instructions_version", 1) < 5
                                   and not state.get("uncertain_instructions_version"))
@@ -138,11 +144,20 @@ class Window:
         if role == "user":
             self.exchanges.append([seq])
             self.followups.append([])
+            self.possible_command = False
             self.admin, self.open, self.after_notice = False, True, False
+        elif role == "ambiguous":
+            # Preserve both sides of possible prose without letting an
+            # unverified alias take the place of a project request.
+            self.ambiguous.append([seq])
+            self.possible_command = True
+            self.open = self.admin = False
         elif role == "assistant":
             if self.admin:
                 return
-            if self.after_notice:
+            if self.possible_command:
+                self.ambiguous[-1].append(seq)
+            elif self.after_notice:
                 self.updates.append(seq)
                 if self.open:
                     self.followups[-1].append(seq)
@@ -153,6 +168,7 @@ class Window:
         elif role in ("notification", "interruption", "peer", "event", "local"):
             if role in ("interruption", "local"):
                 self.open = False
+                self.possible_command = False
             if role == "local":
                 self.admin = True
             # Background traffic has its own timeline. It cannot consume
@@ -179,6 +195,8 @@ class Window:
         # connect a reply across an append. The text is not copied again.
         if type(previous) is int and str(previous) in delivered:
             self.observe(previous, "user", {}, False)
+        elif type(self.previous_command) is int and str(self.previous_command) in delivered:
+            self.observe(self.previous_command, "ambiguous", {}, False)
 
     def anchor(self, visible):
         if self.open and self.exchanges and len(self.exchanges[-1]) == 1 and self.exchanges[-1][0] in visible:
@@ -225,6 +243,10 @@ class Window:
         for replies in reversed(self.followups[-2:]):
             yield from replies[:1]
         yield from self.updates[-1:]
+        if self.ambiguous:
+            exchange = self.ambiguous[-1]
+            yield from exchange[:2]
+            yield exchange[-1]
         # Reserve the actual exchange, even when arbitrarily many monitor
         # replies follow it. Remaining room, not a message count, bounds it.
         for group in reversed(self.exchanges[-2:]):
@@ -339,6 +361,10 @@ class Window:
             hints.append(f"{prompt} -> {end}")
         if hints:
             hints = ["User -> subsequent Claude text: " + ", ".join(hints)]
+        if self.ambiguous and self.ambiguous[-1][0] in visible:
+            group = self.ambiguous[-1]
+            link = f" -> {group[-1]}" if len(group) > 1 and group[-1] in visible else ""
+            hints.append(f"Possible command, alias unverified: {group[0]}{link}")
         if self.answers and self.answers[-1] in visible:
             hints.append(f"Last Claude text: {self.answers[-1]}")
         if self.updates and self.updates[-1] in visible:
@@ -377,6 +403,9 @@ def plan(db, after, seen, fingerprints, bands, window=None):
     for row in descriptors(db, after):
         seq, fingerprint = row["seq"], row["digest"]
         role, refs, review = descriptor(row)
+        if (role in ("user", "ambiguous") and window.aliases and "plugin" in row["preview"].lower()
+                and provenance.verified_command(row["preview"], window.aliases)):
+            role = "local"
         if refs is None:
             window.complete_ids = False
             refs = {}
@@ -555,6 +584,8 @@ def choose(db, budget, seen, *, after=0, fingerprints=(), render, body_text, met
             for pair in window.supporting_pairs(db, chosen, after):
                 reserve_pair(pair)
         complete_exchange()
+        for exchange in reversed(window.ambiguous):
+            yield from exchange
         yield from reversed(window.review)
         yield from with_dependencies(chain(ordered(ranked), reversed(headings)))
         # Lower priority than the primary exchange and ranked evidence.

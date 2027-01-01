@@ -40,7 +40,11 @@ The stable archive row numbers and delivery fingerprints stay intact. The
 presentation layer distinguishes prose, operation requests, results, notices,
 interruptions, administrative events and quoted peer reports. Some older
 transcripts lack origin fields. In that case classifications are conservative
-but a plain message can still be ambiguous.
+but a plain message can still be ambiguous. A package name alone cannot
+prove that a preceding word is a CLI alias. A matching command envelope,
+built-in CLI name or explicitly supplied alias can identify administration.
+Otherwise the selector keeps the command-shaped text and subsequent reply
+separate from project requests. It never evaluates an alias in a shell.
 
 The selector reserves recent human exchanges and the latest stopping evidence
 before distributing the remaining byte allowance across older records. Tool

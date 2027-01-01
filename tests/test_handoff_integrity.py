@@ -161,8 +161,7 @@ class ArchiveProjection(unittest.TestCase):
         self.assertIn(f"{q} -> {a}", guide)
 
     def test_ordinary_plugin_question_is_not_a_command(self):
-        for question in ("Why plugin update failed", "Why plugin update failed?",
-                         "Why plugin update sample@catalog", "como plugin marketplace update river"):
+        for question in ("Why plugin update failed", "Why plugin update failed?"):
             f = Conversation()
             q = f.human(question)
             a = f.add("assistant", "The mirror was unavailable.")
@@ -171,6 +170,23 @@ class ArchiveProjection(unittest.TestCase):
             self.assertEqual(refs["original"], [q])
             self.assertIn("mirror", excerpt)
             self.assertIn(f"{q} -> {a}", guide)
+
+    def test_unverified_executable_does_not_hide_prose_or_establish_a_goal(self):
+        for verb in ("Why", "Explain", "Rephrase", "como", "Explique", "Review", "descreva"):
+            for form in ("plugin update sample@catalog", "plugin marketplace update river"):
+                with self.subTest(verb=verb, form=form):
+                    f = Conversation()
+                    phrase = verb + " " + form
+                    q = f.human(phrase)
+                    a = f.add("assistant", "The mirror was unavailable.")
+                    excerpt, ids, guide, refs = f.select(binding={"claude_command": "myalias"})
+                    self.assertEqual(ids, [q, a])
+                    self.assertIn(phrase, excerpt)
+                    self.assertIn("mirror", excerpt)
+                    self.assertIn(f"{q} -> {a}", guide)
+                    self.assertIn("alias unverified", guide)
+                    self.assertNotIn("original", refs)
+                    self.assertNotIn("current", refs)
 
     def test_control_before_bridge_marker_keeps_identity_without_reimport(self):
         f = Conversation()
@@ -197,14 +213,15 @@ class ArchiveProjection(unittest.TestCase):
         self.assertNotIn("for operation", guide)
 
     def test_notice_cannot_clear_administrative_state(self):
-        for cmd in ("/model", "<command-name>/model</command-name>", "myalias plugin update sample@catalog"):
+        for cmd in ("/model", "<command-name>/model</command-name>", "myalias plugin list",
+                    "myalias plugin update sample@catalog", "codex plugin list", "claude plugin update sample"):
             f = Conversation()
             f.human("Project: Bay")
             a = f.add("assistant", "Awaiting review.")
             f.human(cmd)
             notice(f, 0)
             f.add("assistant", "Model set to default.")
-            excerpt, _, guide, _ = f.select()
+            excerpt, _, guide, _ = f.select(binding={"claude_command": "myalias"})
             self.assertNotIn("Model set", excerpt)
             self.assertIn(f"Last Claude text: {a}", guide)
             f.human("Any news?")
@@ -331,6 +348,34 @@ class HandoffState(unittest.TestCase):
         self.f.human("What is next?")
         self.f.add("assistant", "Waiting for your approval.")
         self.assertIn("your approval", self.send(self.ingest()))
+
+    def test_explicit_alias_matches_only_the_current_transfer(self):
+        self.state = {"thread_id": self.thread}
+        self.args.claude_command = "samplecli"
+        self.f.human("Review the sample")
+        self.f.add("assistant", "Waiting for permission.")
+        self.f.human("samplecli plugin update label@catalog")
+        self.f.add("assistant", "Local update completed.")
+        packet = self.send(self.ingest())
+        self.assertIn("Waiting for permission.", packet)
+        self.assertNotIn("plugin update", packet)
+        self.assertNotIn("Local update", packet)
+        self.assertNotIn("claude_command", self.state)
+        self.assertIn("Local update", self.f.select()[0])
+
+    def test_unverified_alias_preserves_split_reply_without_changing_the_goal(self):
+        self.state = {"thread_id": self.thread}
+        self.f.human("Goal: review the shipping gate")
+        self.f.add("assistant", "Waiting for permission.")
+        q = self.f.human("Explain plugin update label@catalog")
+        self.assertIn("Explain plugin", self.send(self.ingest()))
+        a = self.f.add("assistant", "That command would update one package.")
+        packet = self.send(self.ingest())
+        self.assertIn("would update", packet)
+        self.assertNotIn("Explain plugin", packet)
+        self.assertIn(f"alias unverified: {q} -> {a}", packet)
+        self.assertNotIn("Last Claude text", packet)
+        self.assertEqual(self.state["task_state_v1"]["refs"]["current"], [1])
 
     def test_transfer_between_call_and_reply_uses_the_confirmed_prefix(self):
         self.state = {"thread_id": self.thread}

@@ -43,6 +43,7 @@ def apply(state, plan, *, uncertain=False):
         state["admin_context"] = plan["admin_context"]
     if uncertain:
         state.pop("open_prompt", None)
+        state.pop("open_command", None)
         if plan["instructions_version"] is not None:
             state["uncertain_instructions_version"] = plan["instructions_version"]
         held = state.setdefault("uncertain_markers", {})
@@ -55,6 +56,8 @@ def apply(state, plan, *, uncertain=False):
     else:
         if "open_prompt" in plan:
             state["open_prompt"] = plan["open_prompt"]
+        if "open_command" in plan:
+            state["open_command"] = plan["open_command"]
         if plan["instructions_version"] is not None:
             state["instructions_version"] = plan["instructions_version"]
             state.pop("uncertain_instructions_version", None)

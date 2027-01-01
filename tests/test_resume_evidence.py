@@ -52,9 +52,9 @@ class Conversation:
     def archive(self):
         return converted(self.sid, self.rows)
 
-    def select(self, budget=8000):
+    def select(self, budget=8000, *, binding=None):
         db, report = self.archive()
-        window = selection.Window(report)
+        window = selection.Window(report, binding=binding)
         text, ids, size = codexp.sample(db, budget, set(), window=window)
         assert len(text.encode()) <= size <= budget
         return text, ids, window.guide(ids, set()), continuity.from_archive(db, ids).entries
@@ -84,7 +84,7 @@ class ResumeEvidence(unittest.TestCase):
         f.add("assistant", "Plugin reloaded.")
         f.add("user", "<command-name>/reload-plugins</command-name>")
         stopped = f.event("monitor")
-        text, ids, guide, index = f.select()
+        text, ids, guide, index = f.select(binding={"claude_command": "shellAlias"})
         self.assertEqual(ids, sorted(set(ids)))
         self.assertTrue({a, b, c, d, op, stopped}.issubset(ids))
         self.assertIn(f"{a} -> {b}", guide)
@@ -98,6 +98,10 @@ class ResumeEvidence(unittest.TestCase):
         self.assertIn("· notification ·", text)
         self.assertIn("· operation ·", text)
         self.assertLessEqual(text.count("· summary ·"), 2)
+        uncertain, _, guide, _ = f.select()
+        self.assertIn("shellAlias plugin update sample@catalog", uncertain)
+        self.assertIn("Plugin reloaded.", uncertain)
+        self.assertIn(f"Last Claude text: {d}", guide)
 
     def test_peer_is_a_quote_not_a_user_or_an_assistant_decision(self):
         f = Conversation()
