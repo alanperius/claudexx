@@ -45,6 +45,9 @@ prove that a preceding word is a CLI alias. A matching command envelope,
 built-in CLI name or explicitly supplied alias can identify administration.
 Otherwise the selector keeps the command-shaped text and subsequent reply
 separate from project requests. It never evaluates an alias in a shell.
+A review attached to a verified command can arrive on its own. If an
+alias becomes known between transfers, the selector rechecks the awaiting
+command against the confirmed archive row before classifying a later reply.
 
 The selector reserves recent human exchanges and the latest stopping evidence
 before distributing the remaining byte allowance across older records. Tool

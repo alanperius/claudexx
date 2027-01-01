@@ -199,6 +199,22 @@ class ArchiveProjection(unittest.TestCase):
         self.assertNotIn("old imported text", history.row_text(db.rows[2]))
         self.assertNotIn("old imported text", f.select()[0])
 
+    def test_attached_report_never_changes_alias_identity(self):
+        for size in (0, 3300):
+            with self.subTest(length=size):
+                f = Conversation()
+                f.human("Project: Bay")
+                f.add("assistant", "Awaiting permission.")
+                report(f, "Review failed. " + "x" * size)
+                f.human("mockcli plugin update label@catalog")
+                f.add("assistant", "Local update completed.")
+                packet, _, guide, _ = f.select(16000, binding={"claude_command": "mockcli"})
+                self.assertEqual(packet.count("Review failed."), 1)
+                self.assertNotIn("plugin update", packet)
+                self.assertNotIn("Local update completed", packet)
+                self.assertNotIn("alias unverified", guide)
+                self.assertIn("Last Claude text: 2", guide)
+
     def test_filtered_lookup_cannot_hide_a_duplicate_operation(self):
         f = Conversation()
         f.human("Read the fixture")
@@ -376,6 +392,20 @@ class HandoffState(unittest.TestCase):
         self.assertIn(f"alias unverified: {q} -> {a}", packet)
         self.assertNotIn("Last Claude text", packet)
         self.assertEqual(self.state["task_state_v1"]["refs"]["current"], [1])
+
+    def test_alias_declared_after_first_transfer_rechecks_the_exact_open_text(self):
+        self.state = {"thread_id": self.thread}
+        self.f.human("Project: Bay")
+        self.f.human("mockcli plugin update label@catalog")
+        self.assertIn("alias unverified", self.send(self.ingest()))
+        self.args.claude_command = "mockcli"
+        notice(self.f, 1)
+        self.f.add("assistant", "Local update completed.")
+        packet = self.send(self.ingest())
+        self.assertNotIn("Local update", packet)
+        self.assertNotIn("alias unverified", packet)
+        self.assertIsNone(self.state["open_command"])
+        self.assertTrue(self.state["admin_context"])
 
     def test_transfer_between_call_and_reply_uses_the_confirmed_prefix(self):
         self.state = {"thread_id": self.thread}

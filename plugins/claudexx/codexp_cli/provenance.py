@@ -1,6 +1,5 @@
 """Recognize bridge-generated messages independently of either agent."""
 
-import json
 import re
 
 CLAUDE_EVIDENCE = "[codexp:claude-evidence:v2]"
@@ -92,16 +91,10 @@ def text_actor(role, text, entry):
     return role
 
 
-def verified_command(preview, aliases):
+def verified_command(body, aliases):
     """Alias choices belong to this transfer. Never persist one as source authorship."""
-    if not aliases:
-        return False
-    try:
-        body = json.loads(preview)
-    except ValueError:
-        return False
     blocks = body["blocks"]
-    if len(blocks) != 1 or blocks[0]["kind"] != "text" or body.get("before"):
+    if len(blocks) != 1 or blocks[0]["kind"] != "text":
         return False
     command = _PLUGIN.fullmatch(blocks[0]["text"].strip())
     return bool(command and command["cli"] in aliases)

@@ -125,6 +125,7 @@ class Window:
         self.after_notice = False
         self.stopped = None
         self.review = []
+        self.quote_only = set()
         self.summary = []
         self.events = []
         self.calls = {}
@@ -141,6 +142,8 @@ class Window:
         self.roles[seq] = role
         if review or role == "peer":
             self.review.append(seq)
+        if review and (role == "local" or (role == "assistant" and self.admin)):
+            self.quote_only.add(seq)
         if role == "user":
             self.exchanges.append([seq])
             self.followups.append([])
@@ -195,8 +198,15 @@ class Window:
         # connect a reply across an append. The text is not copied again.
         if type(previous) is int and str(previous) in delivered:
             self.observe(previous, "user", {}, False)
-        elif type(self.previous_command) is int and str(self.previous_command) in delivered:
-            self.observe(self.previous_command, "ambiguous", {}, False)
+
+    def resume_command(self, db, seen):
+        # A previously unknown alias can become explicit between transfers.
+        n = self.previous_command
+        if not self.open and type(n) is int and n in seen and str(n) in self.confirmed:
+            row = db.execute("SELECT * FROM records WHERE seq=?", (n,)).fetchone()
+            if row and row["lane"] != "other" and self.confirmed[str(n)] == row["digest"]:
+                known = provenance.verified_command(history.visible_body(row["body"]), self.aliases)
+                self.observe(n, "local" if known else "ambiguous", {}, False)
 
     def anchor(self, visible):
         if self.open and self.exchanges and len(self.exchanges[-1]) == 1 and self.exchanges[-1][0] in visible:
@@ -400,12 +410,20 @@ def plan(db, after, seen, fingerprints, bands, window=None):
     headings = []
     window = window or Window()
     window.increment = bool(after)
+    if after:
+        window.resume_command(db, seen)
     for row in descriptors(db, after):
         seq, fingerprint = row["seq"], row["digest"]
         role, refs, review = descriptor(row)
-        if (role in ("user", "ambiguous") and window.aliases and "plugin" in row["preview"].lower()
-                and provenance.verified_command(row["preview"], window.aliases)):
-            role = "local"
+        if (role in ("user", "ambiguous") and window.aliases
+                and (review or "plugin" in row["preview"].lower())):
+            # A long preceding quote can push the entire command outside
+            # the preview. Examine only the host's own text for a match.
+            raw = row["preview"]
+            if len(raw) == 3072:
+                raw = db.execute("SELECT * FROM records WHERE seq=?", (seq,)).fetchone()["body"]
+            if provenance.verified_command(history.visible_body(raw), window.aliases):
+                role = "local"
         if refs is None:
             window.complete_ids = False
             refs = {}
@@ -512,6 +530,13 @@ def choose(db, budget, seen, *, after=0, fingerprints=(), render, body_text, met
     # Within a tight budget replies often need more space than questions.
     if mandatory:
         limits["assistant"] = min(5000, max(width, budget // 4))
+
+    def evidence(row):
+        if row["seq"] in window.quote_only:
+            body = history.visible_body(row["body"])
+            return history.peer_text(body) if body.get("before") else ""
+        return body_text(row)
+
     def reserve_pair(pair):
         # Never fit a short supporting pair by clipping one of its halves.
         # A previous delivery can stand in only for an exact, confirmed row.
@@ -524,7 +549,7 @@ def choose(db, budget, seen, *, after=0, fingerprints=(), render, body_text, met
             if n in seen or digest in delivered:
                 return
             role = window.roles[n]
-            text = body_text(row)
+            text = evidence(row)
             value = render(row, size=len(text), value=text)
             other = pair[1] if n == pair[0]["seq"] else pair[0]
             if window.confirmed.get(str(other["seq"])) == other["digest"]:
@@ -568,7 +593,7 @@ def choose(db, budget, seen, *, after=0, fingerprints=(), render, body_text, met
         # a reply. Spend spare bytes on the exchange before ranked rows.
         for n in shortened:
             row = db.execute("SELECT * FROM records WHERE seq=?", (n,)).fetchone()
-            text = body_text(row)
+            text = evidence(row)
             whole = render(row, size=len(text), value=text)
             extra = len(whole.encode()) - len(chosen[n].encode())
             if amount + extra <= budget:
@@ -610,7 +635,9 @@ def choose(db, budget, seen, *, after=0, fingerprints=(), render, body_text, met
         if digest in delivered:
             dedup_time += time.perf_counter_ns() - step
             continue
-        body = body_text(row)
+        body = evidence(row)
+        if not body and seq in window.quote_only:
+            continue
         # Identical human statements and short results can be independent events.
         # Compress only long, repeated output in the selected view.
         signature = ((role, hashlib.blake2b(body.encode("utf-8"), digest_size=16).digest())
@@ -620,7 +647,7 @@ def choose(db, budget, seen, *, after=0, fingerprints=(), render, body_text, met
             dedup_time += time.perf_counter_ns() - step
             continue
         dedup_time += time.perf_counter_ns() - step
-        limit = limits[role]
+        limit = limits["peer" if seq in window.quote_only else role]
         if seq in reviews and seq in priority:
             limit = max(limit, min(3200, budget // 4))
         if role == "tool" and len(body) > limit:
