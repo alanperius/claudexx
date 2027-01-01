@@ -92,6 +92,9 @@ receipt covers the original row. A newly recovered review attached to
 that row has a separate fingerprint over the filtered quote, source block,
 host identity and projection version. Only the missing report is appended.
 Unconfirmed report receipts stay separate from confirmed row receipts.
+When only the quote is sent, the binding tracks the source row to verify
+lineage on refresh. The command itself gets no delivery receipt and does
+not enter the task index.
 On POSIX a writable forward transfer establishes the lock used by later
 read-only lookups.
 

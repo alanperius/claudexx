@@ -766,13 +766,20 @@ def needs_segment_check(report, binding):
                 and binding.get("delivered") and not binding.get("pending_injection"))
 
 
+def protected_markers(binding):
+    """Verify source positions even when only their attached quote was sent."""
+    protected = {}
+    for field in ("delivered", "uncertain_markers", "quote_anchors"):
+        for key, value in binding.get(field, {}).items():
+            if protected.setdefault(int(key), value) != value:
+                raise TransferError("Tracked excerpts disagree about the source. Keep the original binding.")
+    return protected
+
+
 def recover_segment(file, db, report, binding):
     if not needs_segment_check(report, binding):
         return
-    protected = {int(k): v for k, v in binding["delivered"].items()}
-    for key, value in binding.get("uncertain_markers", {}).items():
-        if protected.setdefault(int(key), value) != value:
-            return
+    protected = protected_markers(binding)
     active = markers(db, protected)
     missing = protected.keys() - active.keys()
     if not missing or (active | off_path_markers(db, missing)) != protected:

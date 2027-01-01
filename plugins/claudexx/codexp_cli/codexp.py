@@ -1675,7 +1675,7 @@ def recover_injection(args):
         thread = h.session_id(state.get("thread_id"))
         with h.read_archive(directory / "history.sqlite3") as db:
             delivery.validate(plan, thread, db)
-        status = {"thread_id": thread, "unconfirmed_excerpts": len(plan["markers"]),
+        status = {"thread_id": thread, "unconfirmed_excerpts": len(delivery.excerpt_ids(plan)),
                   "previous_items_will_be_resent": False, "preview": args.preview}
         if not args.preview:
             delivery.apply(state, plan, uncertain=True)
@@ -1702,11 +1702,10 @@ def source_snapshot(report):
 
 def verify_delivered(db, state, report):
     h.check_segment_binding(report, state)
-    protected = {**state.get("delivered", {}), **state.get("uncertain_markers", {})}
-    prior = {int(key): value for key, value in protected.items()}
+    prior = h.protected_markers(state)
     current = h.markers(db, prior)
     if current == prior:
-        return
+        return prior
     # Inactive rows are useful for diagnosis only. A changed or missing
     # fingerprint is an integrity failure, never an offer to resume.
     missing = prior.keys() - current.keys()
@@ -1734,9 +1733,10 @@ def inject(args, progress, binary, env, archive, report, state, state_path,
     with AppServer(binary, primary, env, use_daemon=use_daemon,
                    require_embedded=native and getattr(args, "no_daemon", False)) as server, h.read_archive(archive) as db:
         progress.add_time("App Server initialization", CLOCK() - started)
+        protected = {}
         if thread_id:
             with progress.measure("Archive consistency"):
-                verify_delivered(db, state, report)
+                protected = verify_delivered(db, state, report)
             result = None
             if refresh or use_daemon:
                 bridge.read_native_thread(server, thread_id)
@@ -1762,8 +1762,7 @@ def inject(args, progress, binary, env, archive, report, state, state_path,
             raise h.TransferError("The available context window is too small to prepare this session safely.")
         progress.stage("Selecting the initial context", pending=("Injecting context", "Opening Codex"))
         started = CLOCK()
-        uncertain = state.get("uncertain_markers", {})
-        seen = set(state.get("injected", [])) | {int(seq) for seq in uncertain}
+        seen = set(state.get("injected", [])).union(protected)
         repair = bool(state.get("revision") and needs_upgrade(state))
         header = CLAUDE_EVIDENCE + EVIDENCE_HEADER
         if repair and projects == state.get("projects"):
@@ -1796,15 +1795,16 @@ def inject(args, progress, binary, env, archive, report, state, state_path,
             excerpts, selected, _ = sample(db, max(0, byte_limit - overhead), seen, after=after,
                                            progress=progress, window=window,
                                            repair=state.get("last_seq", 0) if repair and not refresh else 0,
-                                           fingerprints=(*state.get("delivered", {}).values(), *uncertain.values()))
+                                           fingerprints=protected.values())
         substeps = progress.timers["Token estimation"] + progress.timers["Context deduplication"]
         progress.add_time("Context selection", max(0, CLOCK() - started - substeps))
         items = []
         if update_instructions:
             items.append({"item": item("developer", instruction), "retention": "alwaysInThread"})
+        hosts = set(selected) - window.quote_only - window.supplements
         if selected or repair:
             prior = state.get("task_state_v1", {}).get("refs", {})
-            numbers = set(selected)
+            numbers = hosts.copy()
             if repair:
                 # The old index may have pointed only to an administrative
                 # row. Reconcile already delivered exchanges by ID, never by
@@ -1855,7 +1855,7 @@ def inject(args, progress, binary, env, archive, report, state, state_path,
         state.update(uuid=sid, thread_id=thread_id, projects=projects, cwd=working_dir,
                      profile_id=h.ROOT.name, task_id=state.get("task_id") or sid)
         progress.stage("Injecting the prepared context" if items else "Saving the transfer state")
-        fingerprints = h.markers(db, [n for n in selected if n not in window.supplements])
+        fingerprints = h.markers(db, hosts)
         plan = delivery.make_plan(report, thread_id, fingerprints,
                                   INSTRUCTIONS_VERSION if update_instructions else None,
                                   scope if refresh else None, bridge.stable_digest(items) if items else None)
@@ -1863,6 +1863,9 @@ def inject(args, progress, binary, env, archive, report, state, state_path,
             plan["task_state_v1"] = index.packet()
         if window.sent_reports:
             plan["peer_evidence"] = window.sent_reports
+        anchors = window.quote_only.intersection(selected) - window.supplements
+        if anchors:
+            plan["quote_anchors"] = {str(n): digest for n, digest in h.markers(db, anchors).items()}
         if window.roles:
             plan["open_prompt"] = window.anchor(visible.union(selected))
             plan["admin_context"] = window.admin

@@ -379,6 +379,58 @@ class HandoffState(unittest.TestCase):
         self.assertNotIn("claude_command", self.state)
         self.assertIn("Local update", self.f.select()[0])
 
+    def test_quote_only_never_acknowledges_the_command_or_replays_on_refresh(self):
+        self.state = {"thread_id": self.thread}
+        self.args.claude_command = "samplecli"
+        self.f.human("Goal: verify the sample.")
+        self.f.add("assistant", "Waiting for permission.")
+        report(self.f, "Review is blocked.")
+        self.f.human("samplecli plugin update label@catalog")
+        self.f.add("assistant", "Local update completed.")
+        meta = self.ingest()
+        packet = self.send(meta)
+        self.assertEqual(packet.count("Review is blocked."), 1)
+        self.assertNotIn("plugin update", packet)
+        self.assertNotIn("Local update", packet)
+        self.assertNotIn("3", self.state["delivered"])
+        self.assertNotIn(3, self.state["injected"])
+        self.assertEqual(len(self.state["peer_evidence"]["3"]), 1)
+        self.assertEqual(self.send(meta), "")
+        self.args.refresh_context = True
+        self.args.claude_command = None
+        self.assertEqual(self.send(meta), "")
+        self.assertNotIn("3", self.state["delivered"])
+        self.assertEqual(self.state["thread_id"], self.thread)
+        self.state["quote_anchors"]["3"] = "changed"
+        with self.assertRaises(history.TransferError):
+            self.send(meta)
+
+    def test_held_quote_only_verifies_origin_without_confirming_or_replaying(self):
+        self.f.human("Review the sample")
+        report(self.f, "Still on hold.")
+        self.f.human("samplecli plugin update label@catalog")
+        self.args.claude_command = "samplecli"
+        meta = self.ingest()
+        self.legacy(meta, [1])
+        with history.read_archive(self.archive) as db:
+            row = db.execute("SELECT * FROM records WHERE seq=?", (2,)).fetchone()
+            stamp, _ = next(history.peer_evidence(row))
+            plan = delivery.make_plan(meta, self.thread, {}, 5, None, "payload")
+            plan["peer_evidence"] = {"2": [stamp]}
+            plan["quote_anchors"] = {"2": "different"}
+            with self.assertRaises(history.TransferError):
+                delivery.validate(plan, self.thread, db)
+            plan["quote_anchors"]["2"] = row["digest"]
+            delivery.validate(plan, self.thread, db)
+        delivery.apply(self.state, plan, uncertain=True)
+        self.assertEqual(self.state["uncertain_peer_evidence"]["2"], [stamp])
+        self.assertEqual(self.state["unverified_deliveries"][-1]["records"], [2])
+        self.assertNotIn("2", self.state["uncertain_markers"])
+        self.args.refresh_context = True
+        self.assertNotIn("Still on hold.", self.send(meta))
+        self.assertNotIn("2", self.state["delivered"])
+        self.assertNotIn("2", self.state.get("peer_evidence", {}))
+
     def test_unverified_alias_preserves_split_reply_without_changing_the_goal(self):
         self.state = {"thread_id": self.thread}
         self.f.human("Goal: review the shipping gate")

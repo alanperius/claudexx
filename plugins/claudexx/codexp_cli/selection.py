@@ -112,6 +112,7 @@ class Window:
                                   and not state.get("uncertain_instructions_version"))
         self.confirmed_reports = state.get("peer_evidence", {})
         self.held_reports = state.get("uncertain_peer_evidence", {})
+        self.quote_anchors = state.get("quote_anchors", {})
         self.sent_reports = {}
         self.supplements = set()
         # A previous writer can append rows without ID metadata during
@@ -341,14 +342,17 @@ class Window:
         """Upgrade a verified host without replaying it or an uncertain quote."""
         for n in reversed(self.review):
             seq = str(n)
-            if n not in seen or seq not in self.confirmed or self.roles[n] == "peer":
+            origin = self.confirmed.get(seq) or self.quote_anchors.get(seq)
+            if n not in seen or not origin or self.roles[n] == "peer":
+                continue
+            if seq in self.quote_anchors and seq not in self.confirmed_reports:
                 continue
             if not self.legacy_quotes and seq not in self.confirmed_reports:
                 # Experimental v5 deliveries with no separate receipt may
                 # already include the quote. Never infer absence in that case.
                 continue
             row = db.execute("SELECT * FROM records WHERE seq=?", (n,)).fetchone()
-            if not row or self.confirmed[seq] != row["digest"]:
+            if not row or origin != row["digest"]:
                 continue
             known = set(self.confirmed_reports.get(seq, ())).union(self.held_reports.get(seq, ()))
             for stamp, quote in history.peer_evidence(row):
@@ -415,7 +419,11 @@ def plan(db, after, seen, fingerprints, bands, window=None):
     for row in descriptors(db, after):
         seq, fingerprint = row["seq"], row["digest"]
         role, refs, review = descriptor(row)
-        if (role in ("user", "ambiguous") and window.aliases
+        if window.quote_anchors.get(str(seq)) == fingerprint:
+            # A refresh may no longer have the one-off alias. Its verified
+            # administrative exchange still cannot become a human request.
+            role = "local"
+        elif (role in ("user", "ambiguous") and window.aliases
                 and (review or "plugin" in row["preview"].lower())):
             # A long preceding quote can push the entire command outside
             # the preview. Examine only the host's own text for a match.

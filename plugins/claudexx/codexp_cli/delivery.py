@@ -24,6 +24,10 @@ def validate(plan, thread, db):
     if not isinstance(plan, dict) or plan.get("format") != 1 or plan.get("thread") != thread:
         raise history.TransferError("This pending delivery predates recovery metadata or belongs to another thread.")
     markers = {int(seq): digest for seq, digest in plan["markers"].items()}
+    for seq, digest in plan.get("quote_anchors", {}).items():
+        if int(seq) in markers or seq not in plan.get("peer_evidence", {}):
+            raise history.TransferError("A pending quote does not have an independent origin.")
+        markers[int(seq)] = digest
     report = history.metadata(db)
     if report["sha256"] != plan["revision"] or history.markers(db, markers) != markers:
         raise history.TransferError("The archive changed since the pending delivery. Its receipt remains intact.")
@@ -33,8 +37,19 @@ def validate(plan, thread, db):
             raise history.TransferError("A pending peer report could not be verified.")
 
 
+def excerpt_ids(plan):
+    """Count a quote-only excerpt once, excluding deferred supplements."""
+    rows = set(plan["markers"]).union(plan.get("quote_anchors", {}))
+    rows.update(seq for seq, stamps in plan.get("peer_evidence", {}).items() if stamps)
+    return sorted(map(int, rows))
+
+
 def apply(state, plan, *, uncertain=False):
     markers = plan["markers"]
+    # Keep lineage for a quote-only delivery, including an uncertain one.
+    # Its administrative host was never shown to the destination.
+    if plan.get("quote_anchors"):
+        state.setdefault("quote_anchors", {}).update(plan["quote_anchors"])
     if plan.get("peer_evidence"):
         receipts = state.setdefault("uncertain_peer_evidence" if uncertain else "peer_evidence", {})
         for seq, stamps in plan["peer_evidence"].items():
@@ -50,7 +65,7 @@ def apply(state, plan, *, uncertain=False):
         held.update(markers)
         state.setdefault("unverified_deliveries", []).append({
             "payload": plan["payload"], "revision": plan["revision"],
-            "records": sorted(int(seq) for seq in markers),
+            "records": excerpt_ids(plan),
             "instructions_version": plan["instructions_version"],
         })
     else:
