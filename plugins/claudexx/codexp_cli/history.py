@@ -348,7 +348,7 @@ def tool_details(block, stats):
     return "\n".join(lines), paths, False
 
 
-def safe_blocks(contents, stats, sensitive_tools, timings=None):
+def safe_blocks(contents, stats, sensitive_tools, timings=None, *, tool_counts=None):
     blocks = [{"type": "text", "text": contents}] if isinstance(contents, str) else contents
     if not isinstance(blocks, list):
         return [], []
@@ -360,16 +360,23 @@ def safe_blocks(contents, stats, sensitive_tools, timings=None):
         kind = block.get("type")
         if kind == "text":
             started = time.perf_counter_ns()
-            value = clean(block.get("text"), stats)
+            raw = block.get("text")
+            value = clean(raw, stats)
             if timings is not None:
                 timings["Sensitive data filtering"] += time.perf_counter_ns() - started
-            if is_bridge_text(value):
+            # Keep v1's wire-envelope exclusion for row numbering only.
+            # An envelope exposed by filtering is masked after the v1 hash.
+            if is_bridge_text(raw):
                 stats["entrada de continuidade omitida"] += 1
                 continue
             if value.strip():
                 safe.append({"kind": "text", "text": value})
         elif kind == "tool_use":
             tool_id = identifier(block.get("id"))
+            # An excluded lookup still invalidates uniqueness. Count its
+            # structural ID only, without retaining its command or output.
+            if tool_id and tool_counts is not None:
+                tool_counts[tool_id] += 1
             inputs = block.get("input")
             if isinstance(inputs, dict) and is_lookup_command(inputs.get("command")):
                 if tool_id:
@@ -387,6 +394,8 @@ def safe_blocks(contents, stats, sensitive_tools, timings=None):
             paths.extend(files)
         elif kind == "tool_result":
             tool_id = identifier(block.get("tool_use_id"))
+            if tool_id and tool_counts is not None:
+                tool_counts[tool_id] += 1
             result = block.get("content")
             if isinstance(result, list):
                 result = "\n".join(part["text"] for part in result if isinstance(part, dict)
@@ -1020,7 +1029,7 @@ class Scan:
         else:
             message = entry.get("message")
             contents = message.get("content") if isinstance(message, dict) else None
-            blocks, paths = safe_blocks(contents, self.stats, tools, self.timings)
+            blocks, paths = safe_blocks(contents, self.stats, tools, self.timings, tool_counts=self.tool_counts)
         if not blocks:
             self.stats["mensagem sem conteúdo elegível"] += 1
             return
@@ -1052,7 +1061,10 @@ class Scan:
         speakers = provenance.block_roles(kind, blocks, entry)
         extra = {}
         for i, speaker in enumerate(speakers):
-            if speaker == "peer":
+            if blocks[i]["kind"] == "text" and is_bridge_text(blocks[i]["text"]):
+                blocks[i]["text"] = "[continuity entry omitted]"
+                speakers[i] = "event"
+            elif speaker == "peer":
                 # The old fingerprint describes the filtered envelope. A
                 # display quote must never be rebuilt from the raw entry.
                 value = provenance.peer_body(blocks[i]["text"]) if entry.get("sessionId") == self.sid else None
@@ -1068,8 +1080,6 @@ class Scan:
         refs = provenance.associations(blocks, actor)
         if refs:
             extra["associations"] = refs
-            for key in ("call", "result"):
-                self.tool_counts.update(refs.get(key, ()))
         if self.reports and actor not in ("local", "event", "notification", "interruption"):
             self.peer_ids.update(self.peer_path)
             extra["before"] = [text for _, text in self.reports]

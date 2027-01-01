@@ -129,6 +129,7 @@ class Window:
         self.admin = False
         self.roles = {}
         self.dependencies = {}
+        self.related_calls = {}
 
     def observe(self, seq, role, refs, review):
         self.roles[seq] = role
@@ -184,18 +185,22 @@ class Window:
             return self.exchanges[-1][0]
         return None
 
-    def anchors(self):
+    def anchors(self, db):
         if not self.complete_ids:
             self.calls.clear()
             self.results.clear()
-        for key, result in (() if self.increment else self.results.items()):
-            call = self.calls.get(key)
-            if call and result and call < result:
-                self.dependencies.setdefault(result, []).append(call)
-        for seq, refs in self.events:
+        if not self.increment:
+            for key, result in self.results.items():
+                call = self.calls.get(key)
+                if call and result and call < result:
+                    self.related_calls.setdefault(result, []).append((call, key))
+        for seq, refs in self.events[-1:]:
             for key in refs.get("notice", []):
                 call = self.calls.get(key)
-                if not self.increment and call and call < seq and self.results.get(key, True):
+                result = self.results.get(key)
+                if (not self.increment and call and call < seq
+                        and (key not in self.results or (result and call < result))
+                        and self.unique(db, key, 2 if result else 1)):
                     self.dependencies[seq] = [call]
         # Most recent substantive exchanges first. A local command or a
         # run of tool invocations cannot displace either side of a pair.
@@ -233,28 +238,52 @@ class Window:
             yield group[0]
         yield from self.summary[-1:]
 
-    def supporting_pairs(self, db, chosen):
+    @staticmethod
+    def unique(db, key, expected):
+        count = db.execute("SELECT n FROM tool_counts WHERE id=?", (key,)).fetchone()
+        return bool(count and count[0] == expected)
+
+    def supporting_pairs(self, db, chosen, after):
         """One short, directly linked operation and result at the start of a recent request.
 
         Require unique IDs across the archive, including the unseen prefix
         on an incremental transfer. Adjacency alone is insufficient.
         """
-        for group in reversed(self.exchanges[-2:]):
-            prompt = group[0]
+        @lru_cache(maxsize=8)
+        def candidate(n):
+            return db.execute(
+                "SELECT * FROM records WHERE seq=? AND length(CAST(body AS BLOB)) <= 3072 "
+                "AND EXISTS (SELECT 1 FROM links WHERE id=records.message_id AND first_offset=last_offset)",
+                (n,)).fetchone()
+
+        def role_at(n):
+            if n > after:
+                return self.roles.get(n)
+            row = candidate(n)
+            if row and self.confirmed.get(str(n)) == row["digest"]:
+                return provenance.presentation(row, json.loads(row["body"]))
+
+        prompts = [group[0] for group in reversed(self.exchanges[-2:])]
+        if after and len(prompts) < 2 and role_at(after + 1) in ("operation", "tool"):
+            # The cut may fall inside prompt -> optional preamble -> call
+            # -> result. Prove the prefix from the exact confirmed rows.
+            for n in range(after, max(after - 3, 0), -1):
+                if role_at(n) == "user":
+                    if n not in prompts:
+                        prompts.append(n)
+                    break
+        for prompt in prompts:
             if prompt not in chosen and str(prompt) not in self.confirmed:
                 continue
             # Allow a short assistant preamble, never step past another
             # request, interruption, administrative event or compaction.
             call = prompt + 1
-            if self.roles.get(call) == "assistant":
+            if role_at(call) == "assistant":
                 call += 1
             result = call + 1
-            if self.roles.get(call) != "operation" or self.roles.get(result) != "tool":
+            if result <= after or role_at(call) != "operation" or role_at(result) != "tool":
                 continue
-            chain = [db.execute(
-                "SELECT * FROM records WHERE seq=? AND length(CAST(body AS BLOB)) <= 3072 "
-                "AND EXISTS (SELECT 1 FROM links WHERE id=records.message_id AND first_offset=last_offset)",
-                (n,)).fetchone() for n in range(prompt, result + 1)]
+            chain = [candidate(n) for n in range(prompt, result + 1)]
             if any(row is None or row["lane"] not in ("active", "before_compaction") for row in chain):
                 continue
             if any(a["message_id"] != b["parent_id"] or a["lane"] != b["lane"]
@@ -267,14 +296,13 @@ class Window:
                 continue
             operation, output = (b["blocks"][0] for b in bodies[-2:])
             key = operation.get("id")
-            if (not key or self.calls.get(key) != call or self.results.get(key) != result
+            if (not key or (call > after and self.calls.get(key) != call) or self.results.get(key) != result
                     or output.get("tool_use_id") != key or not output["text"].strip()
                     or any(marker in b["text"] for b in (operation, output)
                            for marker in ("[resultado omitido", "[detalhes de operação sensível",
                                           "[bloco privado omitido]", "[credencial omitida]", "[valor omitido]"))):
                 continue
-            count = db.execute("SELECT n FROM tool_counts WHERE id=?", (key,)).fetchone()
-            if count and count[0] == 2:
+            if self.unique(db, key, 2):
                 yield chain[-2:]
 
     def missing_reports(self, db, seen):
@@ -363,7 +391,7 @@ def plan(db, after, seen, fingerprints, bands, window=None):
         eligible.append((seq, role, score))
         if role == "user" and score < 7 and short_heading(row["preview"]):
             headings.append(seq)
-    mandatory = list(dict.fromkeys(n for n in window.anchors() if n not in seen))
+    mandatory = list(dict.fromkeys(n for n in window.anchors(db) if n not in seen))
     omitted = set(mandatory)
     ranked = [{role: [] for role in ROLE_ORDER} for _ in range(bands)]
     total = max(1, len(eligible))
@@ -487,6 +515,9 @@ def choose(db, budget, seen, *, after=0, fingerprints=(), render, body_text, met
             yield number
             if number in chosen:
                 yield from window.dependencies.get(number, ())
+                for call, key in window.related_calls.get(number, ()):
+                    if window.unique(db, key, 2):
+                        yield call
 
     def supplement():
         nonlocal amount
@@ -521,7 +552,7 @@ def choose(db, budget, seen, *, after=0, fingerprints=(), render, body_text, met
         supplement()
         # The private count index covers the entire verified history.
         if window.complete_ids:
-            for pair in window.supporting_pairs(db, chosen):
+            for pair in window.supporting_pairs(db, chosen, after):
                 reserve_pair(pair)
         complete_exchange()
         yield from reversed(window.review)

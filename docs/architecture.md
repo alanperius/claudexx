@@ -57,8 +57,11 @@ On a complete lineage, the selector also checks the start of
 each of the two latest user exchanges for a short operation and its result.
 It checks the physical parent links, message and tool identifiers, workspace
 and branch consistency. The private archive counts tool IDs across the
-entire transcript so a duplicate in an older segment vetoes a match in
-the new segment. One assistant preamble may intervene before the call.
+eligible transcript, including filtered lookup calls. A duplicate in an
+older segment vetoes a match in the new segment. One assistant preamble
+may intervene before the call. If the transfer runs in the middle of
+this sequence, the selector can verify the earlier part against confirmed
+receipts for the same thread.
 This extra allocation uses the remaining budget after the higher priority
 excerpts. The pair must fit together within the total allowance, even
 when the ordinary log quota is smaller. An already confirmed half can be
@@ -82,8 +85,8 @@ receipt covers the original row. A newly recovered review attached to
 that row has a separate fingerprint over the filtered quote, source block,
 host identity and projection version. Only the missing report is appended.
 Unconfirmed report receipts stay separate from confirmed row receipts.
-On POSIX a
-writable forward transfer establishes the lock used by later read-only lookups.
+On POSIX a writable forward transfer establishes the lock used by later
+read-only lookups.
 
 ## Session identity and transport
 

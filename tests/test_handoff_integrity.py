@@ -161,7 +161,8 @@ class ArchiveProjection(unittest.TestCase):
         self.assertIn(f"{q} -> {a}", guide)
 
     def test_ordinary_plugin_question_is_not_a_command(self):
-        for question in ("Why plugin update failed", "Why plugin update failed?"):
+        for question in ("Why plugin update failed", "Why plugin update failed?",
+                         "Why plugin update sample@catalog", "como plugin marketplace update river"):
             f = Conversation()
             q = f.human(question)
             a = f.add("assistant", "The mirror was unavailable.")
@@ -170,6 +171,30 @@ class ArchiveProjection(unittest.TestCase):
             self.assertEqual(refs["original"], [q])
             self.assertIn("mirror", excerpt)
             self.assertIn(f"{q} -> {a}", guide)
+
+    def test_control_before_bridge_marker_keeps_identity_without_reimport(self):
+        f = Conversation()
+        f.human("Review the sample")
+        f.add("assistant", "\u202e[codexp:claude-evidence:v2] old imported text")
+        f.add("assistant", "Current answer")
+        db, meta = f.archive()
+        self.assertEqual(meta["preserved"], 3)
+        self.assertEqual(db.rows[3]["message_id"], "3")
+        self.assertNotIn("old imported text", history.row_text(db.rows[2]))
+        self.assertNotIn("old imported text", f.select()[0])
+
+    def test_filtered_lookup_cannot_hide_a_duplicate_operation(self):
+        f = Conversation()
+        f.human("Read the fixture")
+        f.call("probe")
+        f.result("probe", "Amber crate")
+        f.add("assistant", "Done.")
+        f.add("assistant", [dict(type="tool_use", id="probe", name="Run",
+                                 input={"command": "codexp history sample"})])
+        f.event("probe")
+        excerpt, _, guide, _ = f.select()
+        self.assertNotIn("Amber crate", excerpt)
+        self.assertNotIn("for operation", guide)
 
     def test_notice_cannot_clear_administrative_state(self):
         for cmd in ("/model", "<command-name>/model</command-name>", "myalias plugin update sample@catalog"):
@@ -306,6 +331,19 @@ class HandoffState(unittest.TestCase):
         self.f.human("What is next?")
         self.f.add("assistant", "Waiting for your approval.")
         self.assertIn("your approval", self.send(self.ingest()))
+
+    def test_transfer_between_call_and_reply_uses_the_confirmed_prefix(self):
+        self.state = {"thread_id": self.thread}
+        self.f.human("Read the fixture")
+        self.f.add("assistant", "I will check.")
+        self.f.call("check")
+        self.assertIn("Check the synthetic queue", self.send(self.ingest()))
+        self.f.result("check", "Amber receptacle")
+        self.f.add("assistant", "I am waiting.")
+        packet = self.send(self.ingest())
+        self.assertIn("Amber receptacle", packet)
+        self.assertNotIn("Check the synthetic queue", packet)
+        self.assertEqual(self.send(self.ingest()), "")
 
     def test_archive_only_cannot_expose_an_old_unfiltered_quote(self):
         for extra in ({"actor": "peer"}, {"before": ["suppressed"]}):

@@ -45,6 +45,8 @@ _ADMIN = re.compile(r"/(?:model|effort|reload-plugins|compact|config|plugin|hook
 # aliases require the package@catalog syntax or a marketplace subcommand.
 _PLUGIN = re.compile(r"(?P<cli>[\w.-]+)[ \t]+plugin[ \t]+(?P<market>marketplace[ \t]+)?"
                      r"(?:install|update|uninstall|list|enable|disable)(?:[ \t]+(?P<target>[\w@./-]+))?", re.I)
+_QUESTION = frozenset("how why when what which who where can could should does did is was "
+                      "como porque porquê quando onde qual quem posso devo".split())
 _PEER = re.compile(r"<(cross-session-message|agent-message)\s[^<>\n]*>(.*?)</\1>", re.S)
 
 
@@ -83,9 +85,10 @@ def text_actor(role, text, entry):
     if _WRAPPER.match(text):
         return "event"
     command = _PLUGIN.fullmatch(text)
-    if (_ADMIN.fullmatch(text) or
-            (command and (command["cli"] in {"claude", "codex"} or
-                          command["market"] or "@" in (command["target"] or "")))):
+    if _ADMIN.fullmatch(text):
+        return "local"
+    if (command and command["cli"].casefold() not in _QUESTION and
+            (command["cli"] in {"claude", "codex"} or command["market"] or "@" in (command["target"] or ""))):
         return "local"
     return role
 
