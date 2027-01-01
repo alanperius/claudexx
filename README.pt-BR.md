@@ -69,7 +69,9 @@ Confira a transferência com `/to-codex --preview`. Para conferir a volta, use `
 
 O Claudexx destaca decisões, restrições, possíveis edições sobrepostas e resultados de testes registrados. Um título próximo é uma pista. Os modelos ainda podem confundir projetos semelhantes ou deixar passar uma mudança de regra. Confira os registros originais antes de agir. Planos e aprovações anteriores não dão permissão para agir agora.
 
-[Atualização da 1.0.1](docs/install.md#update-from-101) · [Continuidade e retorno à versão anterior](docs/continuity.md) · [Resultados e limites](docs/reliability.md#resumo-em-português)
+Atualizou da 1.1.3? Execute `/to-codex` na conversa original. Se o vínculo for confirmado, trechos que faltavam podem chegar à mesma sessão do Codex. Confira as aprovações pendentes antes de agir.
+
+[Como atualizar a partir das versões 1.0.1 a 1.1.3](docs/install.md#update-from-101) · [Continuidade e retorno à versão anterior](docs/continuity.md) · [Resultados e limites](docs/reliability.md#resumo-em-português)
 
 ## Comandos e contexto
 

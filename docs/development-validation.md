@@ -34,6 +34,23 @@ any unexpected events. Exclude invalid samples and report them separately.
 If selection changes and now includes that fact, the local check demonstrates
 delivery only. Do not assign a previous response to the new input.
 
+### What the 1.1.4 comparison covered
+
+Two fictional histories were each prepared by 1.1.3 and the reviewed
+continuity change. Each of four fresh Codex evaluations received the
+corresponding handoff and only the user prompt `continue`. An independent
+reviewer compared the answers before learning which version produced each.
+The reviewer preferred the revised handoff in both cases. One answer
+recognized that an approval was still pending. The other recovered the
+requested wording directly from the supplied evidence.
+
+The revised selection already included the fact in the lookup scenario.
+Neither case demonstrated autonomous retrieval. The answers omitted some
+secondary details. This small, controlled comparison tested interpretation
+of the prepared handoff, separate from the native two-tab check. It cannot
+predict another model's behavior, guarantee continuity or establish typical
+token savings.
+
 ## Version 1.1.0
 
 Check the [two-tab release run](#two-tab-release-check) on the exact commit, both marketplace caches and rollback to 1.0.1. Focused returns prioritize choice headings before preference headings. Verify the budget, quoted text, numbering, boundaries and recovery independently of model answers. Treat wrong plugin labels, lost evidence, incorrect permissions and cross-session contamination as release blockers. Investigate an incorrect model answer against the actual packet and client events before assigning cause.

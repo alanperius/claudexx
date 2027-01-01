@@ -1,4 +1,4 @@
-# Claudexx 1.1.0
+# Claudexx 1.1.4
 
 ## Continuing a task
 
@@ -8,7 +8,7 @@ the useful next step is to identify that decision. An old proposal to run the te
 does not authorize it. The model can still misinterpret a handoff. Check the
 project and any outstanding approvals before an action with real consequences.
 
-The first transfer after this change can spend more time reindexing an existing
+The first transfer after upgrading to 1.1.4 can spend more time reindexing an existing
 transcript. When the original path and prior delivery match, the update can
 add overlooked excerpts and corrected references to the **same thread**.
 It does not replace earlier messages, copy all of the source into the thread

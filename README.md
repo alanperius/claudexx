@@ -69,7 +69,9 @@ Check the transfer first with `/to-codex --preview`. For the return, use `/to-cl
 
 Claudexx highlights decisions, constraints, possible overlapping edits and recorded test results. A nearby project title is a clue. Models can still confuse similar projects or miss a change of rules. Check the original records before acting. Historical plans and approvals grant no current permission.
 
-[Update from 1.0.1](docs/install.md#update-from-101) · [Continuity and rollback](docs/continuity.md) · [Test results and limits](docs/reliability.md)
+Upgrading from 1.1.3? Run `/to-codex` in the original conversation. A verified link can bring missing excerpts into the same Codex session. Check any pending approvals before acting.
+
+[Update from 1.0.1 through 1.1.3](docs/install.md#update-from-101) · [Continuity and rollback](docs/continuity.md) · [Test results and limits](docs/reliability.md)
 
 ## Commands and context
 

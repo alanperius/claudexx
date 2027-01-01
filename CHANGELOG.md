@@ -1,10 +1,9 @@
 # Changelog
 
-## Unreleased
+## 1.1.4
 
 - Filter peer reports before extracting quotes. Track newly recovered reports separately from their original replies on 1.1.3 links.
 - Preserve project boundaries in mixed messages and keep human exchanges visible through long runs of background notifications.
-
 - Keep recent requests, replies and evidence of interruptions together when preparing Codex. Distinguish administrative commands, peer reports and background events from user requests.
 - Recheck earlier links once to fill gaps in the selected history without replacing existing Codex turns. [What happens on the next transfer](docs/continuity.md#continuing-a-task).
 - Allow a read-only POSIX client to take the shared history lock after a writable transfer.
