@@ -56,7 +56,7 @@ class Intent(unittest.TestCase):
         db = sqlite3.connect(":memory:")
         db.row_factory = sqlite3.Row
         self.addCleanup(db.close)
-        db.execute("CREATE TABLE records(seq INTEGER PRIMARY KEY,role,lane,body)")
+        db.execute("CREATE TABLE records(seq INTEGER PRIMARY KEY,role,lane,body,cwd,branch)")
         for n, role, lane, text in (
             (1, "user", "before_compaction", "Decision: use PostgreSQL."),
             (2, "user", "other", "Decision: use SQLite."),
@@ -65,7 +65,7 @@ class Intent(unittest.TestCase):
             (5, "user", "active", "Decision: use Redis."),
         ):
             data = json.dumps({"blocks": [{"kind": "text", "text": text}]})
-            db.execute("INSERT INTO records VALUES (?,?,?,?)", (n, role, lane, data))
+            db.execute("INSERT INTO records VALUES (?,?,?,?,NULL,NULL)", (n, role, lane, data))
         index = c.from_archive(db, [4, 3, 1, 4, 2])
         self.assertEqual(index.entries["confirmed"], [4])
         self.assertEqual(index.entries["superseded"], [1])
@@ -99,12 +99,12 @@ class Intent(unittest.TestCase):
         db = sqlite3.connect(":memory:")
         db.row_factory = sqlite3.Row
         self.addCleanup(db.close)
-        db.execute("CREATE TABLE records(seq INTEGER PRIMARY KEY,role,lane,body)")
+        db.execute("CREATE TABLE records(seq INTEGER PRIMARY KEY,role,lane,body,cwd,branch)")
         records = []
         for n, statement in enumerate(("Decision: use Oak.", "Replace Oak with T.B.D.",
                                        "Decisão: usar indefinido.", "Replace Oak with Maple."), 1):
             body = json.dumps({"blocks": [{"kind": "text", "text": statement}]})
-            db.execute("INSERT INTO records VALUES (?,?,?,?)", (n, "user", "active", body))
+            db.execute("INSERT INTO records VALUES (?,?,?,?,NULL,NULL)", (n, "user", "active", body))
             records.append(dict(kind="userMessage", text=statement))
             archive = c.from_archive(db, range(1, n + 1)).packet()
             receipt = c.from_receipt(records).packet()
@@ -133,11 +133,11 @@ class TaskBoundaries(unittest.TestCase):
         db = sqlite3.connect(":memory:")
         db.row_factory = sqlite3.Row
         self.addCleanup(db.close)
-        db.execute("CREATE TABLE records(seq INTEGER PRIMARY KEY,role,lane,body)")
+        db.execute("CREATE TABLE records(seq INTEGER PRIMARY KEY,role,lane,body,cwd,branch)")
         for n, text in enumerate(texts, 1):
             role, lane, value = text if isinstance(text, tuple) else ("user", "active", text)
             body = json.dumps({"blocks": [{"kind": "text", "text": value}]})
-            db.execute("INSERT INTO records VALUES (?,?,?,?)", (n, role, lane, body))
+            db.execute("INSERT INTO records VALUES (?,?,?,?,NULL,NULL)", (n, role, lane, body))
         class MetadataOnly:
             execute = db.execute
 
@@ -165,10 +165,10 @@ class TaskBoundaries(unittest.TestCase):
         with sqlite3.connect(":memory:") as db:
             self.addCleanup(db.close)
             db.row_factory = sqlite3.Row
-            db.execute("CREATE TABLE records(seq INTEGER PRIMARY KEY,role,lane,body)")
+            db.execute("CREATE TABLE records(seq INTEGER PRIMARY KEY,role,lane,body,cwd,branch)")
             for n, value in enumerate(("Goal: maps.", "Projeto: Sol"), 1):
                 body = json.dumps({"blocks": [{"kind": "text", "text": value}]})
-                db.execute("INSERT INTO records VALUES (?,?,?,?)", (n, "user", "active", body))
+                db.execute("INSERT INTO records VALUES (?,?,?,?,NULL,NULL)", (n, "user", "active", body))
             refs = c.from_archive(db, [1], through=2).packet()["refs"]
             self.assertEqual(refs, {"original": [1], "goal": [1]})
 

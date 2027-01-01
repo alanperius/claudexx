@@ -136,7 +136,7 @@ def forward(args):
         state = c.load_binding(root / "binding.json", sid, None)
     c.linked_codex_home(state, requested=args.codex_home, default=args.default_codex_home)
     with snapshot(args.transcript_path, sid, root, state) as (db, report):
-        c.verify_delivered(db, state, report)
+        protected = c.verify_delivered(db, state, report)
         statuses = {}
         primary, projects = c.worktrees(db, report, statuses=statuses)
         risk = ""
@@ -149,13 +149,19 @@ def forward(args):
                                         old, edits.union(changes))
             risk = workspace.notice(workspace.compare(old, current, claude=edits, codex=changes))
         after = state.get("last_seq", 0)
-        seen = set(state.get("injected", [])) | {int(v) for v in state.get("uncertain_markers", {})}
+        seen = set(state.get("injected", [])).union(protected)
+        repair = bool(state.get("revision") and c.needs_upgrade(state))
+        window = c.selection.Window(report, state.get("delivered"), binding=state, options=args)
+        if after and not repair:
+            window.admin = bool(state.get("admin_context"))
+            window.resume(state.get("open_prompt"), state.get("delivered", {}))
         # Use the offline fallback, never ask the provider or create a destination.
-        text, selected, _ = c.sample(db, c.context_budget(args.mode, {})[0] - 2000, seen, after=after,
-                                     fingerprints=(*state.get("delivered", {}).values(),
-                                                   *state.get("uncertain_markers", {}).values()))
+        text, selected, _ = c.sample(db, c.context_budget(args.mode, {})[0] - 2000, seen, after=0 if repair else after, window=window,
+                                     repair=after if repair else 0,
+                                     fingerprints=protected.values())
         count, = db.execute("SELECT COUNT(*) FROM records WHERE lane!='other' AND seq>?", (after,)).fetchone()
-        index = continuity.from_archive(db, selected, through=report["preserved"]).packet()["refs"]
+        hosts = set(selected) - window.quote_only - window.supplements
+        index = continuity.from_archive(db, hosts, through=report["preserved"]).packet()["refs"]
         return "\n".join(filter(None, [
             "Claudexx — Transfer preview", "Claude Code → Codex · " + args.mode,
             "Existing link" if state.get("thread_id") else "New link",

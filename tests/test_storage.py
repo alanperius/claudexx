@@ -217,6 +217,25 @@ class StorageTest(unittest.TestCase):
             storage.cleanup(["--session", directory.name, "--confirm", token])
         self.assertTrue(archive.exists())
 
+    def test_shared_lookup_does_not_require_write_permission_after_transfer(self):
+        directory, archive = self.fixture()
+        with storage.archive_reader(directory):
+            self.assertTrue(archive.exists())
+        original = storage.os.open
+        attempts = []
+
+        def readonly(name, flags, *args, **kwargs):
+            if name == "archive-access.lock":
+                attempts.append(flags)
+                if flags & (os.O_RDWR | os.O_WRONLY | os.O_CREAT):
+                    raise PermissionError("fixture does not allow writing the lock")
+            return original(name, flags, *args, **kwargs)
+
+        with patch.object(storage.os, "open", side_effect=readonly), storage.archive_reader(directory):
+            self.assertTrue(archive.exists())
+        self.assertEqual(len(attempts), 1)
+        self.assertTrue(attempts[0] & os.O_NOFOLLOW)
+
     def test_project_root_swap_during_scan_preserves_archive(self):
         directory, archive = self.fixture()
         token = self.preview(directory).split("Confirmation token: ")[-1].strip()

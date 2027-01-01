@@ -6,6 +6,8 @@ import re
 import sqlite3
 import unicodedata
 
+from . import provenance
+
 
 VERSION = 1
 # Use whole, short, unquoted user messages only. The grammar is intentionally
@@ -224,6 +226,11 @@ class _ArchiveGaps:
         self.selected = selected
         self.distance, self.rows, self.room = 2048, 16, 16384
         self.checked = {}
+        self.scope = {}
+
+    def crosses(self, cwd, branch):
+        return any(value and key in self.scope and self.scope[key] != value
+                   for key, value in (("cwd", cwd), ("branch", branch)))
 
     def floor(self, start, end):
         # Inspect only gaps crossed by a proposed replacement. Work
@@ -233,9 +240,11 @@ class _ArchiveGaps:
         self.distance -= span
         if not span:
             return start, False
-        for (n,) in self.db.execute(
-                "SELECT seq FROM records WHERE seq > ? AND seq < ? AND lane != 'other' "
+        for n, cwd, branch in self.db.execute(
+                "SELECT seq,cwd,branch FROM records WHERE seq > ? AND seq < ? AND lane != 'other' "
                 "AND role = 'user' ORDER BY seq DESC", (start, end)):
+            if self.crosses(cwd, branch):
+                return n, True
             if n in self.selected:
                 continue
             if n not in self.checked:
@@ -256,9 +265,11 @@ class _ArchiveGaps:
                     return None
                 self.room -= len(blob)
                 raw = blob[:]
-            blocks = json.loads(raw)["blocks"]
+            body = json.loads(raw)
+            blocks = body["blocks"]
             if isinstance(blocks, list) and blocks:
-                return any(b["kind"] == "text" and section_boundary(b["text"]) for b in blocks)
+                roles = provenance.speakers({"role": "user"}, body)
+                return any(role == "user" and section_boundary(b["text"]) for role, b in zip(roles, blocks))
         except (sqlite3.Error, KeyError, ValueError, TypeError, AttributeError, RecursionError):
             return None
         return None
@@ -272,17 +283,27 @@ def from_archive(db, numbers, *, through=None):
         row = db.execute("SELECT * FROM records WHERE seq=?", (seq,)).fetchone()
         if not row or row["lane"] == "other":
             continue
+        if gaps.crosses(row["cwd"], row["branch"]):
+            index.new_section()
+            gaps.scope.clear()
+        gaps.scope.update({key: row[key] for key in ("cwd", "branch") if row[key]})
         role = row["role"]
         if len(row["body"]) > 65536:
             if role == "user":
                 index.new_section()
             index.add("uncertain", seq)
             continue
-        blocks = json.loads(row["body"])["blocks"]
-        for block in blocks:
+        body = json.loads(row["body"])
+        blocks = body["blocks"]
+        roles = provenance.speakers(row, body)
+        single = roles.count("user") == 1
+        for role, block in zip(roles, blocks):
+            if role not in ("user", "assistant", "summary", "tool", "operation", "compact"):
+                continue
             kind = block["kind"]
             if kind == "text":
-                index.observe(seq, role, block["text"], single=len(blocks) == 1, gaps=gaps)
+                index.observe(seq, role, block["text"], single=single if role == "user" else len(blocks) == 1,
+                              gaps=gaps)
             elif kind == "tool_use" and block.get("files"):
                 index.add("file_operation", seq)
             elif kind == "tool_result":

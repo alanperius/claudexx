@@ -30,11 +30,11 @@ The public marketplaces work over HTTPS without a GitHub account or SSH key. Sig
 
 **Use two tabs on Apple Silicon.** Open Claude Code with your separate profile in the first tab. Leave the second tab at the shell prompt. The command from Claude starts Codex for you. Use the same account and Codex home in both tabs. [Mac setup and recovery](docs/install.md#two-tabs-on-apple-silicon) · [Windows alternative](docs/troubleshooting.md#windows-native-codex-cannot-attach-to-its-local-daemon)
 
-In a fresh Claude tab, use the same profile alias or set the same `CLAUDE_CONFIG_DIR` before starting `claude`. Try a sample message like “Let’s call this project Maple and use SQLite.” Wait for Claude to finish.
+In a fresh Claude tab, use the same profile alias or set the same `CLAUDE_CONFIG_DIR` before starting `claude`. Try a sample message like “Use SQLite for Maple. We still need to choose where to store the file. Wait for my decision.” Wait for Claude to finish.
 
 1. In that Claude conversation, run `/to-codex`. To save a resume command, use `/to-codex --claude-alias claude` if `claude` opens that same profile. Otherwise substitute your profile alias.
 2. Check for `Clipboard: Copied`. If you see another status, copy the command from Claude first. Paste it at the shell prompt in the second tab and press Enter. The default is `codex resume <CODEX_UUID>` with your ID already filled in. Choose **Use session directory** if prompted. Before using Push, run `/hooks` and review the Claudexx hook through the native trust screen.
-3. In Codex, ask “What project name and database did we agree on in Claude?” Check the answer against the original conversation before continuing. If a detail is missing, [check the linked session and excerpts](docs/troubleshooting.md#codex-misses-a-detail-from-claude). Wait for the turn to finish before sending an update back.
+3. In Codex, try `continue`. In this example, check that Codex recognizes the pending decision about the file location. A past approval in the transcript gives no new permission. If a detail is missing, [check the linked session and excerpts](docs/troubleshooting.md#codex-misses-a-detail-from-claude). Wait for the turn to finish before sending an update back.
 
 | Scenario | Codex | Claude |
 | --- | --- | --- |
@@ -48,7 +48,7 @@ In a fresh Claude tab, use the same profile alias or set the same `CLAUDE_CONFIG
 
 Claudexx offers each new return preview once by default, so normal replies can stay in the format you asked for. Unconfirmed updates remain available in the private archive. If you need the earlier context again, run `/to-claude --retry` in the linked tab. See [return recovery](docs/troubleshooting.md#recover-an-unconfirmed-claude-update).
 
-To send new decisions to Codex, run `/to-codex` in Claude and switch back to the same Codex tab if it is still connected to the same local server. Ask your next question there. Earlier messages on screen may look unchanged.
+To send new decisions to Codex, run `/to-codex` in Claude and switch back to the same Codex tab if it is still connected to the same local server. Send your next message there. Earlier messages on screen may look unchanged.
 
 ### Resuming closed sessions
 
@@ -69,7 +69,9 @@ Check the transfer first with `/to-codex --preview`. For the return, use `/to-cl
 
 Claudexx highlights decisions, constraints, possible overlapping edits and recorded test results. A nearby project title is a clue. Models can still confuse similar projects or miss a change of rules. Check the original records before acting. Historical plans and approvals grant no current permission.
 
-[Update from 1.0.1](docs/install.md#update-from-101) · [Continuity and rollback](docs/continuity.md) · [Test results and limits](docs/reliability.md)
+Upgrading from 1.1.3? Run `/to-codex` in the original conversation. A verified link can bring missing excerpts into the same Codex session. Check any pending approvals before acting.
+
+[Update from 1.0.1 through 1.1.3](docs/install.md#update-from-101) · [Continuity and rollback](docs/continuity.md) · [Test results and limits](docs/reliability.md)
 
 ## Commands and context
 

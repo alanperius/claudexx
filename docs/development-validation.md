@@ -1,5 +1,56 @@
 # Development validation
 
+## Continuing with one word
+
+Use [synthetic transcripts](../tests/test_resume_evidence.py) and separate
+profiles. Include recent questions, intervening operations, background
+notifications, peer reports, a stopped monitor and a decision reserved for
+the user. Test both a fresh transfer and a previously linked thread. Verify
+the direction, unchanged native permissions, thread identity, older Codex
+turns, no replay after a second transfer and the byte limit.
+
+Run the [handoff regression cases](../tests/test_handoff_integrity.py)
+with the [selection tests](../tests/test_resume_evidence.py). Check filtered
+quotes in the archive and in the packet, mixed project headings, an
+interrupted answer, an administrative command across two transfers and
+long runs of notifications. A row receipt from 1.1.3 must allow its
+previously missing review exactly once. Compare an incremental transfer
+with a full rebuild and verify that unrelated duplicate attachment IDs
+do not mask a duplicate on the evidence path.
+
+Inspect the first local provider request after resume. Check that the retained
+developer guidance precedes quoted assistant evidence and the only new user
+input is `continue`. Never insert the answer key or a hint into the session.
+Check whether the latest correction, supporting results and stopping point
+are visible. Check linked history separately if a required fact is absent.
+
+For a separately authorized model evaluation, freeze the expected actions
+first. Compare blind responses from fresh sessions in two conditions. In one,
+all essential facts are present and no tools are available. In the other,
+a fact requires a read-only history lookup. Verify that it is absent from the
+request and available through the tool. A request to supply the missing fact
+does not demonstrate retrieval. Record tool availability, calls, results and
+any unexpected events. Exclude invalid samples and report them separately.
+If selection changes and now includes that fact, the local check demonstrates
+delivery only. Do not assign a previous response to the new input.
+
+### What the 1.1.4 comparison covered
+
+Two fictional histories were each prepared by 1.1.3 and the reviewed
+continuity change. Each of four fresh Codex evaluations received the
+corresponding handoff and only the user prompt `continue`. An independent
+reviewer compared the answers before learning which version produced each.
+The reviewer preferred the revised handoff in both cases. One answer
+recognized that an approval was still pending. The other recovered the
+requested wording directly from the supplied evidence.
+
+The revised selection already included the fact in the lookup scenario.
+Neither case demonstrated autonomous retrieval. The answers omitted some
+secondary details. This small, controlled comparison tested interpretation
+of the prepared handoff, separate from the native two-tab check. It cannot
+predict another model's behavior, guarantee continuity or establish typical
+token savings.
+
 ## Version 1.1.0
 
 Check the [two-tab release run](#two-tab-release-check) on the exact commit, both marketplace caches and rollback to 1.0.1. Focused returns prioritize choice headings before preference headings. Verify the budget, quoted text, numbering, boundaries and recovery independently of model answers. Treat wrong plugin labels, lost evidence, incorrect permissions and cross-session contamination as release blockers. Investigate an incorrect model answer against the actual packet and client events before assigning cause.

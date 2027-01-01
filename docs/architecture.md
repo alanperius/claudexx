@@ -30,6 +30,74 @@ flowchart LR
     D --> A
 ```
 
+## Forward continuity
+
+Claude transcript roles alone do not identify authors. During ingestion the
+bridge filters text before parsing envelopes. It checks host origin fields
+and classifies each content block. A human correction can share a record
+with a command or tool output. Only its human text can establish a decision.
+The stable archive row numbers and delivery fingerprints stay intact. The
+presentation layer distinguishes prose, operation requests, results, notices,
+interruptions, administrative events and quoted peer reports. Some older
+transcripts lack origin fields. In that case classifications are conservative
+but a plain message can still be ambiguous. A package name alone cannot
+prove that a preceding word is a CLI alias. A matching command envelope,
+built-in CLI name or explicitly supplied alias can identify administration.
+Otherwise the selector keeps the command-shaped text and subsequent reply
+separate from project requests. It never evaluates an alias in a shell.
+A review attached to a verified command can arrive on its own. If an
+alias becomes known between transfers, the selector rechecks the awaiting
+command against the confirmed archive row before classifying a later reply.
+
+The selector reserves recent human exchanges and the latest stopping evidence
+before distributing the remaining byte allowance across older records. Tool
+identifiers connect operations to results or notices where possible. A pointer
+such as `17 -> 21` means subsequent assistant text in the same stretch of
+conversation. It cannot certify that a question was answered. A known open
+prompt can carry over into an incremental selection. Background replies have
+a separate timeline. An intervening notice leaves the command state intact
+and cannot displace the last reply to a human request. A short auxiliary index
+still requires an explicit goal to mark it current. Working directories,
+repository snapshots and headings alone cannot establish the active project.
+
+On a complete lineage, the selector also checks the start of
+each of the two latest user exchanges for a short operation and its result.
+It checks the physical parent links, message and tool identifiers, workspace
+and branch consistency. The private archive counts tool IDs across the
+eligible transcript, including filtered lookup calls. A duplicate in an
+older segment vetoes a match in the new segment. One assistant preamble
+may intervene before the call. If the transfer runs in the middle of
+this sequence, the selector can verify the earlier part against confirmed
+receipts for the same thread.
+This extra allocation uses the remaining budget after the higher priority
+excerpts. The pair must fit together within the total allowance, even
+when the ordinary log quota is smaller. An already confirmed half can be
+referenced by row number. Ordinary ranking and interruption evidence remain
+independent of this check. Older, larger and ambiguous results can still
+require an explicit history lookup.
+
+The bridge uses [App Server injection](https://developers.openai.com/codex/app-server/)
+to append versioned developer guidance and a separate assistant message
+quoting untrusted history. The historical text stays out of developer
+instructions. Guidance tells Codex to reconcile later native work and respect
+pending decisions. The client enforces its own permissions. The bridge never
+runs a command from the quoted text. An acknowledgement establishes delivery.
+Comprehension and retention after compaction require separate checks.
+
+When upgrading a linked thread, the bridge verifies earlier markers before
+offering missed recent evidence. The extra pass is bounded by the existing
+incremental limit. New rows still participate in ordinary selection. Confirmed
+and uncertain markers are both excluded from automatic replay. A 1.1.3
+receipt covers the original row. A newly recovered review attached to
+that row has a separate fingerprint over the filtered quote, source block,
+host identity and projection version. Only the missing report is appended.
+Unconfirmed report receipts stay separate from confirmed row receipts.
+When only the quote is sent, the binding tracks the source row to verify
+lineage on refresh. The command itself gets no delivery receipt and does
+not enter the task index.
+On POSIX a writable forward transfer establishes the lock used by later
+read-only lookups.
+
 ## Session identity and transport
 
 The profile's filesystem identity and the Claude UUID select a binding. The Codex UUID and task ID remain in that binding, along with forward and reverse checkpoints. The profile path selects a separate state directory per profile. Project and worktree inspection supplies a fresh snapshot where possible, and records the absence of a successful Git read. It does not assign local changes to an agent.
