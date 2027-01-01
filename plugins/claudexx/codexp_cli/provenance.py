@@ -32,12 +32,19 @@ def is_lookup_command(command):
 # Conversation roles describe the wire format, not necessarily the speaker.
 # These labels are presentation metadata only. They never authorize actions.
 
-_WRAPPER = re.compile(r"^<(?:command-name|command-message|local-command-(?:caveat|stdout|stderr)|"
-                      r"task-notification|agent-message|cross-session-message|teammate-message|"
-                      r"bash-input|bash-stdout|bash-stderr|system-reminder)(?:\s|>)")
-_ADMIN = re.compile(r"^(?:/(?:model|effort|reload-plugins|compact|config|plugin|hooks|help|(?:claudexx:)?to-(?:claude|codex))"
-                    r"(?:[ \t][^\n]*)?|[\w.-]+[ \t]+plugin[ \t]+(?:marketplace[ \t]+)?"
-                    r"(?:install|update|uninstall|list|enable|disable)(?:[ \t]+[\w@./-]+)?)$", re.I)
+# Version of the filtered projection, independent of row identity or native
+# instructions. Version one extracted some peer quotes from unfiltered text.
+ATTRIBUTION = 2
+_COMMAND = re.compile(r"^<(?:command-name|command-message|local-command-(?:caveat|stdout|stderr)|"
+                      r"bash-input|bash-stdout|bash-stderr)(?:\s|>)")
+_WRAPPER = re.compile(r"^<(?:task-notification|agent-message|cross-session-message|teammate-message|"
+                      r"system-reminder)(?:\s|>)")
+_ADMIN = re.compile(r"/(?:model|effort|reload-plugins|compact|config|plugin|hooks|help|(?:claudexx:)?to-(?:claude|codex))"
+                    r"(?:[ \t][^\n?]*)?", re.I)
+# A plain first word alone is not evidence of an executable. For arbitrary
+# aliases require the package@catalog syntax or a marketplace subcommand.
+_PLUGIN = re.compile(r"(?P<cli>[\w.-]+)[ \t]+plugin[ \t]+(?P<market>marketplace[ \t]+)?"
+                     r"(?:install|update|uninstall|list|enable|disable)(?:[ \t]+(?P<target>[\w@./-]+))?", re.I)
 _PEER = re.compile(r"<(cross-session-message|agent-message)\s[^<>\n]*>(.*?)</\1>", re.S)
 
 
@@ -46,50 +53,69 @@ def origin(entry):
     return source.get("kind") if isinstance(source, dict) else None
 
 
-def peer_body(entry):
-    """Only the public message in a host-labelled envelope, never its transport or instructions."""
-    if (entry.get("type") != "user"
-            or origin(entry) != "peer" or entry.get("turnOrigin") != "peer"):
-        return
-    message = entry.get("message")
-    text = message.get("content") if isinstance(message, dict) else None
-    if isinstance(text, str) and len(text) <= 65536:
-        match = _PEER.search(text)
+def peer_body(filtered):
+    """Only parse an already filtered envelope. No access to raw event content."""
+    if len(filtered) <= 65536:
+        match = _PEER.search(filtered)
         if match and not is_bridge_text(match[2].strip()):
             return match[2].strip()
 
 
-def actor(role, blocks, entry):
-    if role in ("tool", "summary", "compact"):
+def text_actor(role, text, entry):
+    if role in ("summary", "compact"):
         return role
-    texts = [b["text"].strip() for b in blocks if b["kind"] == "text"]
     if role == "assistant":
         if entry.get("isApiErrorMessage") or entry.get("isApiError"):
             return "interruption"
-        return "assistant" if texts else "operation"
+        return role
     source, turn = origin(entry), entry.get("turnOrigin")
     if source == "task-notification" or turn == "task_notification":
         return "notification" if source in (None, "task-notification") and turn in (None, "task_notification") else "event"
     if source == "peer" and turn == "peer":
-        return "peer" if peer_body(entry) else "event"
+        return "peer"
+    text = text.strip()
+    if _COMMAND.match(text):
+        return "local"
     if source not in (None, "human") or turn not in (None, "human") or entry.get("isVisibleInTranscriptOnly"):
         return "event"
-    if any(b["kind"] != "text" for b in blocks):
+    if text.startswith("[Request interrupted by user"):
+        return "interruption"
+    if _WRAPPER.match(text):
         return "event"
-    for text in texts:
-        if text.startswith("[Request interrupted by user"):
-            return "interruption"
-        if _WRAPPER.match(text):
-            return "event" if source == "human" or turn == "human" else "local"
-        if _ADMIN.fullmatch(text):
-            return "local"
+    command = _PLUGIN.fullmatch(text)
+    if (_ADMIN.fullmatch(text) or
+            (command and (command["cli"] in {"claude", "codex"} or
+                          command["market"] or "@" in (command["target"] or "")))):
+        return "local"
     return role
 
 
+def block_roles(role, blocks, entry):
+    def speaker(block):
+        if block["kind"] == "tool_use":
+            return "operation"
+        if block["kind"] == "tool_result":
+            return "tool"
+        return text_actor(role, block["text"], entry)
+    return [speaker(block) for block in blocks]
+
+
+def primary(roles):
+    # A row still needs a single ranking bucket. Do not lose the individual
+    # speakers when a tool result, a command and a human correction coexist.
+    for role in ("user", "interruption", "assistant", "peer", "notification", "operation", "tool", "local", "event"):
+        if role in roles:
+            return role
+    return roles[0]
+
+
+def speakers(row, body):
+    return body.get("speakers") or ([body["actor"]] * len(body["blocks"]) if body.get("actor")
+                                     else block_roles(row["role"], body["blocks"], {}))
+
+
 def presentation(row, body):
-    # Old archives can be consulted without their source. Never upgrade a
-    # wrapper to a trusted peer report from its text alone.
-    return body.get("actor") or actor(row["role"], body["blocks"], {})
+    return body.get("actor") or primary(speakers(row, body))
 
 
 def associations(blocks, role):

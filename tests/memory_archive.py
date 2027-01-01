@@ -32,6 +32,7 @@ class MemoryArchive:
         self.by_id = defaultdict(list)
         self.links = {}
         self.tools = {}
+        self.tool_counts = Counter()
         self.operations = Counter()
         self.candidate_counts = []
         self.pending = None
@@ -96,6 +97,9 @@ class MemoryArchive:
                 if mid in self.links:
                     first = self.links[mid][3]
                 self.put(self.links, mid, (parent, logical, kind, first, last))
+        elif operation.startswith("INSERT INTO tool_counts "):
+            for key, n in values:
+                self.put(self.tool_counts, key, self.tool_counts[key] + n)
         elif operation.startswith("INSERT OR REPLACE INTO tool_safety "):
             for key, value in values:
                 self.put(self.tools, key, value)
@@ -115,9 +119,14 @@ class MemoryArchive:
         yield self.rows[rowid]["body"].encode()
 
     def execute(self, operation, args=()):
-        if operation == ("SELECT seq FROM records WHERE seq > ? AND seq < ? AND lane != 'other' "
+        if operation.startswith("CREATE TABLE IF NOT EXISTS tool_counts "):
+            return Result()
+        if operation == "SELECT n FROM tool_counts WHERE id=?":
+            return Result([(self.tool_counts[args[0]],)] if args[0] in self.tool_counts else [])
+        if operation == ("SELECT seq,cwd,branch FROM records WHERE seq > ? AND seq < ? AND lane != 'other' "
                           "AND role = 'user' ORDER BY seq DESC"):
-            return Result((seq,) for seq in range(args[1] - 1, args[0], -1) if seq in self.rows
+            return Result((seq,self.rows[seq]["cwd"],self.rows[seq]["branch"])
+                          for seq in range(args[1] - 1, args[0], -1) if seq in self.rows
                           and self.rows[seq]["lane"] != "other" and self.rows[seq]["role"] == "user")
         if operation.startswith("SELECT cwd,body FROM records WHERE seq>?"):
             matches = [(r["cwd"], r["body"]) for r in reversed(tuple(self.rows.values()))

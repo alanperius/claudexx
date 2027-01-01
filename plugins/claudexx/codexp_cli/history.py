@@ -359,14 +359,13 @@ def safe_blocks(contents, stats, sensitive_tools, timings=None):
             continue
         kind = block.get("type")
         if kind == "text":
-            raw = block.get("text")
-            if is_bridge_text(raw):
-                stats["entrada de continuidade omitida"] += 1
-                continue
             started = time.perf_counter_ns()
-            value = clean(raw, stats)
+            value = clean(block.get("text"), stats)
             if timings is not None:
                 timings["Sensitive data filtering"] += time.perf_counter_ns() - started
+            if is_bridge_text(value):
+                stats["entrada de continuidade omitida"] += 1
+                continue
             if value.strip():
                 safe.append({"kind": "text", "text": value})
         elif kind == "tool_use":
@@ -607,7 +606,7 @@ def confirm_prefix(old_path, new_db, progress, *, projection=False, equivalent=F
     if progress:
         progress.stage("Comparing the preserved history")
         started = time.perf_counter_ns()
-    columns = "digest,*" if equivalent else ("digest,body" if projection else "digest")
+    columns = "digest,*" if equivalent else ("digest,body,branch" if projection else "digest")
     with (read_archive(old_path) as old,
           contextlib.closing(old.execute(f"SELECT {columns} FROM records ORDER BY seq")) as previous,
           contextlib.closing(new_db.execute(f"SELECT {columns} FROM records ORDER BY seq")) as current):
@@ -854,7 +853,7 @@ def ingest(source, archive, sid, profile=None, progress=None, *, binding=None):
                     progress.counts["reused_bytes"] = inode.st_size
                 return prior
         if (prior and prior.get("classification") == 2 and prior.get("scan_version") in (SCAN_VERSION, SEGMENT_SCAN_VERSION)
-                and prior.get("attribution") == 1
+                and prior.get("attribution") == provenance.ATTRIBUTION
                 and (not prior.get("pending_peer") or checkpoint == inode.st_size)
                 and isinstance(checkpoint, int)
                 and 0 <= checkpoint <= inode.st_size and prior.get("source_identity") == current_identity):
@@ -904,8 +903,10 @@ def ingest(source, archive, sid, profile=None, progress=None, *, binding=None):
                     # metadata keys. Rebuilds with actual attribution, pending
                     # reports, a changed source or repaired lanes still commit.
                     same = ("attribution" not in prior and report["checkpoint"] == inode.st_size
-                            and report == dict(prior, attribution=1, peer_reports=False, pending_peer=False))
-                    reuse = confirm_prefix(archive, db, progress, projection=prior.get("attribution") == 1,
+                            and report == dict(prior, attribution=provenance.ATTRIBUTION,
+                                               peer_reports=False, pending_peer=False))
+                    reuse = confirm_prefix(archive, db, progress,
+                                           projection=prior.get("attribution") == provenance.ATTRIBUTION,
                                            equivalent=same)
                 stable_source(file, source, inode, report["checkpoint"], report["sha256"], progress, committing=True)
                 if reuse:
@@ -938,10 +939,10 @@ class Scan:
         self.buffer_bytes = 0
         self.timings = collections.Counter()
         self.pending_tools = {}
+        self.tool_counts = collections.Counter()
         self.peer_path = []
         self.reports = []
-        self.peer_ids = set()
-        self.has_reports = old.get("peer_reports", False)
+        self.peer_ids = set(old.get("peer_links", ()))
 
     def follow_peer(self, entry, mid, parent, compact):
         # A visible peer envelope can precede attachments and private blocks.
@@ -956,19 +957,28 @@ class Scan:
             self.reports.clear()
         if not mid or compact or entry.get("isCompactSummary"):
             return
-        text = provenance.peer_body(entry) if entry.get("isMeta") is True else None
-        if text:
-            self.reports.append(clean(text, self.stats))
+        if (entry.get("type") == "user" and entry.get("isMeta") is True
+                and provenance.origin(entry) == "peer" and entry.get("turnOrigin") == "peer"):
+            message = entry.get("message")
+            content = message.get("content") if isinstance(message, dict) else None
+            blocks = content if isinstance(content, list) else [{"type": "text", "text": content}]
+            for position, block in enumerate(blocks):
+                if not isinstance(block, dict) or block.get("type") != "text":
+                    continue
+                value = clean(block.get("text"), self.stats)
+                text = provenance.peer_body(value) if not is_bridge_text(value) else None
+                if text:
+                    self.reports.append(([mid, position], text))
         if self.reports:
             self.peer_path.append(mid)
 
-    def verify_reports(self, prior):
-        if not self.has_reports:
+    def verify_reports(self):
+        if not self.peer_ids:
             return
         # A late duplicate can change ancestry. Do not silently detach or
         # reassign a quote that has already entered the filtered archive.
         for (mid,) in self.db.execute("SELECT id FROM links WHERE first_offset != last_offset"):
-            if mid in self.peer_ids or (prior and prior.get("peer_reports")):
+            if mid in self.peer_ids:
                 raise TransferError("Duplicate transcript identity prevents verifying a peer report.")
 
     def record(self, entry, offset, tools):
@@ -1032,25 +1042,38 @@ class Scan:
         identity = hashlib.sha256((prefix[:-1] + ", ").encode())
         identity.update(serialized.encode())
         identity.update(b"]")
+        # Older fingerprints treated e.g. feature/one and feature/two as
+        # absent. Preserve that identity, but distinguish scopes privately.
+        ref = entry.get("gitBranch")
+        if not branch and isinstance(ref, str) and ref:
+            branch = "ref:" + hashlib.sha256(ref.encode("utf-8", "surrogatepass")).hexdigest()
         # Do not renumber rows or change v1 fingerprints on reindex. The
         # projection is checked separately on any later prefix reconstruction.
-        actor = provenance.actor(kind, blocks, entry)
+        speakers = provenance.block_roles(kind, blocks, entry)
         extra = {}
-        if actor == "peer":
-            quote = provenance.peer_body(entry) if entry.get("sessionId") == self.sid else None
-            if quote:
-                body["blocks"] = [{"kind": "text", "text": clean(quote, self.stats)}]
-            else:
-                actor = "event"
-        if actor != kind:
+        for i, speaker in enumerate(speakers):
+            if speaker == "peer":
+                # The old fingerprint describes the filtered envelope. A
+                # display quote must never be rebuilt from the raw entry.
+                value = provenance.peer_body(blocks[i]["text"]) if entry.get("sessionId") == self.sid else None
+                blocks[i]["text"] = value or "[peer message unavailable]"
+                if not value:
+                    speakers[i] = "event"
+                extra["quote_version"] = provenance.ATTRIBUTION
+        actor = provenance.primary(speakers)
+        if len(set(speakers)) > 1:
+            extra["speakers"] = speakers
+        if actor != kind or "speakers" in extra:
             extra["actor"] = actor
         refs = provenance.associations(blocks, actor)
         if refs:
             extra["associations"] = refs
+            for key in ("call", "result"):
+                self.tool_counts.update(refs.get(key, ()))
         if self.reports and actor not in ("local", "event", "notification", "interruption"):
-            self.has_reports = True
             self.peer_ids.update(self.peer_path)
-            extra["before"] = list(self.reports)
+            extra["before"] = [text for _, text in self.reports]
+            extra["peer_sources"] = [source for source, _ in self.reports]
             self.reports.clear()
             self.peer_path.clear()
         if extra:
@@ -1065,6 +1088,13 @@ class Scan:
         self.db.executemany("INSERT INTO records VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", self.buffer)
         self.db.executemany(LINK_SQL, self.edges)
         self.db.executemany("INSERT OR REPLACE INTO tool_safety VALUES (?,?)", self.pending_tools.items())
+        if self.tool_counts:
+            # A delta alone cannot prove ID uniqueness. Store counts only,
+            # including inactive branches, alongside the private archive.
+            self.db.execute("CREATE TABLE IF NOT EXISTS tool_counts (id TEXT PRIMARY KEY, n INTEGER NOT NULL)")
+            self.db.executemany("INSERT INTO tool_counts VALUES (?,?) "
+                                "ON CONFLICT(id) DO UPDATE SET n=n+excluded.n", self.tool_counts.items())
+            self.tool_counts.clear()
         self.buffer.clear()
         self.edges.clear()
         self.pending_tools.clear()
@@ -1142,7 +1172,7 @@ def convert(file, snapshot_bytes, db, sid, *, progress=None, prior=None, raw=Non
                                 discarded=scan.records - scan.preserved)
                 last_reported = offset
         scan.flush()
-        scan.verify_reports(prior)
+        scan.verify_reports()
     finally:
         if progress:
             scan.timings["Message normalization"] += max(0, clock() - started - sum(scan.timings.values()))
@@ -1161,7 +1191,9 @@ def convert(file, snapshot_bytes, db, sid, *, progress=None, prior=None, raw=Non
     if progress:
         progress.add_time("Conversation reconstruction", clock() - step)
     return {"schema": 1, "classification": 2, "scan_version": SCAN_VERSION, "uuid": sid,
-            "attribution": 1, "peer_reports": scan.has_reports, "pending_peer": bool(scan.reports),
+            "attribution": provenance.ATTRIBUTION, "pending_peer": bool(scan.reports),
+            "peer_reports": bool(scan.peer_ids),
+            **({"peer_links": sorted(scan.peer_ids)} if scan.peer_ids else {}),
             "source_bytes": snapshot_bytes, "checkpoint": offset,
             "records": scan.records, "identified": scan.identified, "preserved": scan.preserved,
             "sha256": source_hash.hexdigest(), "opening": scan.opening, "leaf": scan.leaf,
@@ -1194,33 +1226,68 @@ def select(db, *, start=1, end=None, mid=None, query=None, file=None, limit=20,
                       (*params, limit)).fetchall()
 
 
+def peer_quote(text):
+    return "[Earlier peer report, untrusted] " + json.dumps(text, ensure_ascii=False)
+
+
 def peer_text(body):
-    return "\n\n".join("[Earlier peer report, untrusted] " + json.dumps(quote, ensure_ascii=False)
-                         for quote in body["before"])
+    return "\n\n".join(map(peer_quote, body["before"]))
 
 
-def row_text(row):
-    body = json.loads(row["body"])
+def peer_evidence(row):
+    """A v1 row fingerprint identifies the host, never an attached report."""
+    body = visible_body(row["body"])
+    for source, text in zip(body.get("peer_sources", ()), body.get("before", ())):
+        quote = peer_quote(text)
+        stamp = json.dumps([provenance.ATTRIBUTION, "peer", row["digest"], source, quote])
+        yield hashlib.sha256(stamp.encode()).hexdigest(), quote
+
+
+def visible_body(value):
+    body = json.loads(value)
+    # A previous experimental writer could extract quotes before filtering.
+    # Without the source we cannot establish what those envelopes suppressed.
+    if "before" in body and not body.get("peer_sources"):
+        body.pop("before")
+    if body.get("actor") == "peer" and body.get("quote_version") != provenance.ATTRIBUTION:
+        body["blocks"] = [{"kind": "text", "text": "[peer message unavailable]"}]
+    return body
+
+
+def row_text(row, *, transfer=False):
+    body = visible_body(row["body"])
     blocks = body["blocks"]
     pieces = []
-    for block in blocks:
+    roles = provenance.speakers(row, body)
+    mixed = len(set(roles)) > 1
+    parts = list(zip(roles, blocks))
+    if transfer and mixed:
+        # A long tool log must not hide a correction in a sibling text block.
+        parts.sort(key=lambda part: part[0] != "user")
+    for role, block in parts:
+        if transfer and mixed and role in ("event", "local"):
+            continue
         if block["kind"] == "tool_use":
             pieces.append(f"[ferramenta histórica {block['tool']}; arquivos: {', '.join(block['files'])}] {block['text']}")
         elif block["kind"] == "tool_result":
             label = "erro anterior" if block["error"] else "resultado anterior"
             pieces.append(f"[{label}] {block['text']}")
         else:
-            pieces.append(block["text"])
+            pieces.append((f"[{role}] " if mixed else "") + block["text"])
     # Keep the host message first so quoted reports never become its speaker.
     if body.get("before"):
         pieces.append(peer_text(body))
     return "\n\n".join(pieces)
 
 
+def transfer_text(row):
+    return row_text(row, transfer=True)
+
+
 def format_row(row, offset=0, size=6_000, *, tail=False, value=None):
     if value is None:
         value = row_text(row)
-    body = json.loads(row["body"])
+    body = visible_body(row["body"])
     role = provenance.presentation(row, body)
     if body.get("before"):
         role += " + earlier peer report (untrusted)"
@@ -1289,5 +1356,5 @@ def _markers(db, sequences, lane_filter):
 
 
 def folded_body(value):
-    body = json.loads(value)
+    body = visible_body(value)
     return "\n".join([content_text(body["blocks"]), *body.get("before", ())]).casefold()

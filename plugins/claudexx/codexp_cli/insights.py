@@ -151,8 +151,9 @@ def forward(args):
         after = state.get("last_seq", 0)
         seen = set(state.get("injected", [])) | {int(v) for v in state.get("uncertain_markers", {})}
         repair = bool(state.get("revision") and c.needs_upgrade(state))
-        window = c.selection.Window(report, state.get("delivered"))
+        window = c.selection.Window(report, state.get("delivered"), binding=state)
         if after and not repair:
+            window.admin = bool(state.get("admin_context"))
             window.resume(state.get("open_prompt"), state.get("delivered", {}))
         # Use the offline fallback, never ask the provider or create a destination.
         text, selected, _ = c.sample(db, c.context_budget(args.mode, {})[0] - 2000, seen, after=0 if repair else after, window=window,

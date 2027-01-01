@@ -9,6 +9,15 @@ the user. Test both a fresh transfer and a previously linked thread. Verify
 the direction, unchanged native permissions, thread identity, older Codex
 turns, no replay after a second transfer and the byte limit.
 
+Run the [handoff regression cases](../tests/test_handoff_integrity.py)
+with the [selection tests](../tests/test_resume_evidence.py). Check filtered
+quotes in the archive and in the packet, mixed project headings, an
+interrupted answer, an administrative command across two transfers and
+long runs of notifications. A row receipt from 1.1.3 must allow its
+previously missing review exactly once. Compare an incremental transfer
+with a full rebuild and verify that unrelated duplicate attachment IDs
+do not mask a duplicate on the evidence path.
+
 Inspect the first local provider request after resume. Check that the retained
 developer guidance precedes quoted assistant evidence and the only new user
 input is `continue`. Never insert the answer key or a hint into the session.

@@ -175,7 +175,13 @@ class ResumeEvidence(unittest.TestCase):
         self.assertTrue({call, result, update, reply}.issubset(ids))
         self.assertEqual(text.count("amostra âmbar"), 1)
         self.assertLess(text.index("lacre azul"), text.index("ordem inversa"))
-        short, ids, _, _ = f.select(1300)
+        # A verified supporting result used to hit the generic 7% log
+        # allowance here even though its whole operation fits comfortably.
+        medium, ids, _, _ = f.select(1300)
+        self.assertTrue({call, result, update, reply}.issubset(ids))
+        self.assertEqual(medium.count("amostra âmbar"), 1)
+        # Insufficient total room for both halves remains all-or-nothing.
+        short, ids, _, _ = f.select(510)
         self.assertTrue({update, reply}.issubset(ids))
         self.assertNotIn(call, ids)
         self.assertNotIn(result, ids)

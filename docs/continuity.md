@@ -15,6 +15,13 @@ It does not replace earlier messages, copy all of the source into the thread
 or grant new permissions. A prior unconfirmed delivery stays unconfirmed.
 **Previous session available** still means no update was sent.
 
+For example, an older transfer may have shown an assistant reply without
+the review it referred to. A verified upgrade from 1.1.3 can append just
+that review. A review is historical evidence. It cannot grant approval.
+When a project heading shares a message with tool output, the heading
+still separates the two tasks. A command such as `/model` stays out of
+the task summary.
+
 Codex may ask you for a fact that is in the filtered archive. Automatic
 lookup depends on the client, the available tools and current permissions.
 You can ask it to check the linked Claude history for that fact. Avoid

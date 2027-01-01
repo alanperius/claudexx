@@ -9,7 +9,7 @@ import re
 import unicodedata
 import time
 
-from . import continuity, provenance
+from . import continuity, history, provenance
 
 # Signals are ranking hints. They never decide what is kept in the archive.
 SIGNALS = (
@@ -97,14 +97,27 @@ def descriptor(row):
 class Window:
     """A chronological projection. Adjacency is not proof of intent or completion."""
 
-    def __init__(self, report=None, confirmed=None):
+    def __init__(self, report=None, confirmed=None, *, binding=None):
         self.linked = bool(report and report.get("graph_linked") and report.get("graph_complete"))
         self.confirmed = confirmed or {}
+        state = binding or {}
+        self.pending_peer = bool(report and report.get("pending_peer"))
+        self.legacy_quotes = bool(binding and state.get("instructions_version", 1) < 5
+                                  and not state.get("uncertain_instructions_version"))
+        self.confirmed_reports = state.get("peer_evidence", {})
+        self.held_reports = state.get("uncertain_peer_evidence", {})
+        self.sent_reports = {}
+        self.supplements = set()
         # A previous writer can append rows without ID metadata during
         # rollback. Archive-only recovery cannot reclassify those rows.
-        self.complete_ids = self.linked and report.get("attribution") == 1
+        self.complete_ids = self.linked and report.get("attribution") == provenance.ATTRIBUTION
+        self.increment = False
         self.exchanges = []
         self.answers = []
+        self.updates = []
+        self.followups = []
+        self.after_notice = False
+        self.stopped = None
         self.review = []
         self.summary = []
         self.events = []
@@ -123,16 +136,32 @@ class Window:
             self.review.append(seq)
         if role == "user":
             self.exchanges.append([seq])
-            self.admin, self.open = False, True
+            self.followups.append([])
+            self.admin, self.open, self.after_notice = False, True, False
         elif role == "assistant":
-            if self.open:
-                self.exchanges[-1].append(seq)
-            if not self.admin:
+            if self.admin:
+                return
+            if self.after_notice:
+                self.updates.append(seq)
+                if self.open:
+                    self.followups[-1].append(seq)
+            else:
+                if self.open:
+                    self.exchanges[-1].append(seq)
                 self.answers.append(seq)
         elif role in ("notification", "interruption", "peer", "event", "local"):
             if role in ("interruption", "local"):
                 self.open = False
-            self.admin = role == "local"
+            if role == "local":
+                self.admin = True
+            # Background traffic has its own timeline. It cannot consume
+            # the reply slot of an answered request, or dismiss a command.
+            # A notice before the first reply leaves that slot open.
+            if role in ("notification", "peer", "event") and (
+                    not self.open or len(self.exchanges[-1]) > 1):
+                self.after_notice = True
+            if role == "interruption" or refs.get("interrupted"):
+                self.stopped = seq
             if role in ("notification", "interruption"):
                 self.events.append((seq, refs))
         elif role == "summary":
@@ -159,14 +188,14 @@ class Window:
         if not self.complete_ids:
             self.calls.clear()
             self.results.clear()
-        for key, result in self.results.items():
+        for key, result in (() if self.increment else self.results.items()):
             call = self.calls.get(key)
             if call and result and call < result:
                 self.dependencies.setdefault(result, []).append(call)
         for seq, refs in self.events:
             for key in refs.get("notice", []):
                 call = self.calls.get(key)
-                if call and call < seq and self.results.get(key, True):
+                if not self.increment and call and call < seq and self.results.get(key, True):
                     self.dependencies[seq] = [call]
         # Most recent substantive exchanges first. A local command or a
         # run of tool invocations cannot displace either side of a pair.
@@ -175,6 +204,8 @@ class Window:
             if len(group) > 1:
                 yield group[-1]
         yield from self.answers[-1:]
+        if self.stopped:
+            yield self.stopped
         if self.events:
             last, _ = self.events[-1]
             yield last
@@ -184,11 +215,17 @@ class Window:
             if self.latest_result and self.latest_result > self.latest_call:
                 yield self.latest_result
         yield from self.review[-1:]
+        # A preamble may have preceded the first notice. Keep the text
+        # immediately following it without attributing it to the request.
+        for replies in reversed(self.followups[-2:]):
+            yield from replies[:1]
+        yield from self.updates[-1:]
+        # Reserve the actual exchange, even when arbitrarily many monitor
+        # replies follow it. Remaining room, not a message count, bounds it.
+        for group in reversed(self.exchanges[-2:]):
+            yield from reversed(group[1:-1])
         for group in reversed(self.exchanges[-5:-2]):
             yield group[0]
-        # Include the stop sequence, not just the final follow-up from
-        # each exchange. Prefer recent replies over distant older replies.
-        yield from reversed(self.answers[-6:])
         for group in reversed(self.exchanges[-5:-2]):
             if len(group) > 1:
                 yield group[-1]
@@ -199,8 +236,8 @@ class Window:
     def supporting_pairs(self, db, chosen):
         """One short, directly linked operation and result at the start of a recent request.
 
-        This pass uses the complete selection scope only. It never searches for
-        a plausible task by topic or treats an adjacent tool as evidence by itself.
+        Require unique IDs across the archive, including the unseen prefix
+        on an incremental transfer. Adjacency alone is insufficient.
         """
         for group in reversed(self.exchanges[-2:]):
             prompt = group[0]
@@ -236,7 +273,27 @@ class Window:
                            for marker in ("[resultado omitido", "[detalhes de operação sensível",
                                           "[bloco privado omitido]", "[credencial omitida]", "[valor omitido]"))):
                 continue
-            yield chain[-2:]
+            count = db.execute("SELECT n FROM tool_counts WHERE id=?", (key,)).fetchone()
+            if count and count[0] == 2:
+                yield chain[-2:]
+
+    def missing_reports(self, db, seen):
+        """Upgrade a verified host without replaying it or an uncertain quote."""
+        for n in reversed(self.review):
+            seq = str(n)
+            if n not in seen or seq not in self.confirmed or self.roles[n] == "peer":
+                continue
+            if not self.legacy_quotes and seq not in self.confirmed_reports:
+                # Experimental v5 deliveries with no separate receipt may
+                # already include the quote. Never infer absence in that case.
+                continue
+            row = db.execute("SELECT * FROM records WHERE seq=?", (n,)).fetchone()
+            if not row or self.confirmed[seq] != row["digest"]:
+                continue
+            known = set(self.confirmed_reports.get(seq, ())).union(self.held_reports.get(seq, ()))
+            for stamp, quote in history.peer_evidence(row):
+                if stamp not in known:
+                    yield n, stamp, quote
 
     def guide(self, chosen, seen, *, repair=False):
         """Only fixed labels and pointers. Never promote quotes to instructions."""
@@ -256,14 +313,25 @@ class Window:
             hints = ["User -> subsequent Claude text: " + ", ".join(hints)]
         if self.answers and self.answers[-1] in visible:
             hints.append(f"Last Claude text: {self.answers[-1]}")
+        if self.updates and self.updates[-1] in visible:
+            hints.append(f"After host event: {self.updates[-1]}")
+        if self.stopped in visible and self.events[-1][0] != self.stopped:
+            hints.append(f"Interrupted event: {self.stopped}")
         if self.events:
             last, info = self.events[-1]
             if last in visible:
                 activity = self.dependencies.get(last)
                 label = "Interrupted event" if info.get("interrupted") or self.roles[last] == "interruption" else "Host event"
                 hints.append(f"{label}: {last}" + (f" for operation {activity[0]}" if activity else ""))
-        if self.review and self.review[-1] in visible:
-            hints.append(f"Peer evidence: {self.review[-1]}")
+        if self.review:
+            last = self.review[-1]
+            if last in chosen or self.confirmed_reports.get(str(last)) or (
+                    last in visible and self.roles[last] == "peer"):
+                hints.append(f"Peer evidence: {last}")
+            elif last in visible:
+                hints.append(f"Peer report in local history: {last}")
+        if self.pending_peer:
+            hints.append("Pending peer report without a verified host")
         if repair:
             changes = [str(n) for n in sorted(seen)
                        if self.roles.get(n) in ("notification", "local", "peer", "event", "interruption")]
@@ -277,9 +345,7 @@ def plan(db, after, seen, fingerprints, bands, window=None):
     eligible = []
     headings = []
     window = window or Window()
-    if after:
-        # A delta alone cannot exclude an older use of the same ID.
-        window.complete_ids = False
+    window.increment = bool(after)
     for row in descriptors(db, after):
         seq, fingerprint = row["seq"], row["digest"]
         role, refs, review = descriptor(row)
@@ -363,6 +429,10 @@ def choose(db, budget, seen, *, after=0, fingerprints=(), render, body_text, met
     delivered = set(fingerprints)
     window = window or Window()
     mandatory, ranked, available, headings = plan(db, after, seen, delivered, 12 if budget >= 50_000 else 6, window)
+    priority = set(mandatory)
+    reviews = set(window.review)
+    recent = {n for group in window.exchanges[-2:] for n in group}
+    shortened = []
     if repair:
         # Only the historical portion is restricted to gap repair. Keep
         # the ordinary ranked selection for new evidence after the watermark.
@@ -398,15 +468,11 @@ def choose(db, budget, seen, *, after=0, fingerprints=(), render, body_text, met
                 return
             role = window.roles[n]
             text = body_text(row)
-            if len(text) > limits[role]:
-                return
             value = render(row, size=len(text), value=text)
             other = pair[1] if n == pair[0]["seq"] else pair[0]
             if window.confirmed.get(str(other["seq"])) == other["digest"]:
                 value += f'\n[Related row {other["seq"]} previously delivered]'
             cost = len(value.encode()) + 16
-            if role_used[role] + cost > role_budget.get(role, budget):
-                return
             parts.append((n, role, digest, value, cost))
         if amount + sum(part[-1] for part in parts) > budget:
             return
@@ -422,13 +488,48 @@ def choose(db, budget, seen, *, after=0, fingerprints=(), render, body_text, met
             if number in chosen:
                 yield from window.dependencies.get(number, ())
 
+    def supplement():
+        nonlocal amount
+        for n, stamp, quote in window.missing_reports(db, seen):
+            prefix = "\n\n" if n in chosen else f"[{n} · additional peer evidence]\n"
+            cost = len((prefix + quote).encode()) + 16
+            if amount + cost <= budget:
+                chosen[n] = chosen.get(n, "") + prefix + quote
+                window.supplements.add(n)
+                window.sent_reports.setdefault(str(n), []).append(stamp)
+                amount += cost
+            else:
+                # A later explicit refresh can supply the omitted report.
+                window.sent_reports.setdefault(str(n), [])
+
+    def complete_exchange():
+        nonlocal amount
+        # Per-excerpt limits are reservations, not fixed cuts through
+        # a reply. Spend spare bytes on the exchange before ranked rows.
+        for n in shortened:
+            row = db.execute("SELECT * FROM records WHERE seq=?", (n,)).fetchone()
+            text = body_text(row)
+            whole = render(row, size=len(text), value=text)
+            extra = len(whole.encode()) - len(chosen[n].encode())
+            if amount + extra <= budget:
+                amount += extra
+                chosen[n] = whole
+                counts["context_truncated"] -= 1
+
     def candidates():
         yield from with_dependencies(mandatory)
-        # ID uniqueness can only be checked over the full verified history.
+        supplement()
+        # The private count index covers the entire verified history.
         if window.complete_ids:
             for pair in window.supporting_pairs(db, chosen):
                 reserve_pair(pair)
+        complete_exchange()
+        yield from reversed(window.review)
         yield from with_dependencies(chain(ordered(ranked), reversed(headings)))
+        # Lower priority than the primary exchange and ranked evidence.
+        # Do not impose a count cutoff on a possible late answer.
+        for replies in reversed(window.followups[-2:]):
+            yield from replies
 
     for seq in candidates():
         if seq in chosen or seq in seen:
@@ -452,13 +553,13 @@ def choose(db, budget, seen, *, after=0, fingerprints=(), render, body_text, met
         # Compress only long, repeated output in the selected view.
         signature = ((role, hashlib.blake2b(body.encode("utf-8"), digest_size=16).digest())
                      if role in {"tool", "assistant"} and len(body) > 2048 else (role, seq))
-        if signature in body_signatures and seq not in mandatory:
+        if signature in body_signatures and seq not in priority:
             counts["context_duplicate_text"] += 1
             dedup_time += time.perf_counter_ns() - step
             continue
         dedup_time += time.perf_counter_ns() - step
         limit = limits[role]
-        if seq in window.review and seq in mandatory:
+        if seq in reviews and seq in priority:
             limit = max(limit, min(3200, budget // 4))
         if role == "tool" and len(body) > limit:
             limit = min(limit, max(200, allowed - 112))
@@ -483,6 +584,15 @@ def choose(db, budget, seen, *, after=0, fingerprints=(), render, body_text, met
         delivered.add(digest)
         body_signatures.add(signature)
         counts["context_truncated"] += len(body) > limit
+        if len(body) > limit and (seq in recent or seq in reviews):
+            shortened.append(seq)
+    for n in reviews.intersection(chosen).difference(window.supplements):
+        row = db.execute("SELECT * FROM records WHERE seq=?", (n,)).fetchone()
+        quotes = list(history.peer_evidence(row))
+        if quotes:
+            # A clipped tail is not proof of delivery of the full quotation.
+            complete = chosen[n].endswith("\n\n".join(quote for _, quote in quotes))
+            window.sent_reports[str(n)] = [stamp for stamp, _ in quotes] if complete else []
     if metrics:
         metrics.add_time("Context deduplication", dedup_time)
         metrics.add_time("Token estimation", token_time)

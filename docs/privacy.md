@@ -13,7 +13,10 @@ The [beta.3 return view](return-study.md) rearranges fields of eligible records 
 ### Reports in Claude transcripts
 
 An incoming agent report can be part of the selected conversation. Claudexx
-recognizes host-labelled peer messages and filters the quoted body. It can
+filters each text block before extracting a quote from a host-labelled
+peer message. Reindexing uses the original transcript when available.
+Archive-only recovery hides earlier experimental quotes that lack proof
+of filtered extraction. Claudexx can
 attach a report to the next eligible record along a verified chain of parents,
 through at most 32 linked records. This does not open the peer's session.
 Reports that lack sufficient evidence, cross a compaction boundary or have no

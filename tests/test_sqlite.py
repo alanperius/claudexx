@@ -68,7 +68,7 @@ class SQLiteTest(unittest.TestCase):
             out.write(line(row(self.uuid, "cmd", "user", "/model", "origin")))
         newer = self.ingest()
         self.assertEqual(newer["preserved"], 2)
-        self.assertEqual(newer["attribution"], 1)
+        self.assertEqual(newer["attribution"], 2)
         with history.read_archive(self.archive) as db:
             self.assertEqual(json.loads(db.execute("SELECT body FROM records WHERE seq=2").fetchone()[0])["actor"], "local")
 
@@ -83,7 +83,7 @@ class SQLiteTest(unittest.TestCase):
                     clone = self.source.with_suffix(".tmp")
                     clone.write_bytes(self.source.read_bytes())
                     clone.replace(self.source)
-                self.assertEqual(self.ingest()["attribution"], 1)
+                self.assertEqual(self.ingest()["attribution"], 2)
                 with history.read_archive(self.archive) as db:
                     record = db.execute("SELECT * FROM records").fetchone()
                     self.assertEqual(history.row_text(record), "Synthetic project")

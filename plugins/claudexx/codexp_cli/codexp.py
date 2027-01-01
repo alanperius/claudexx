@@ -780,7 +780,7 @@ def model_config(server, cwd, model=None, *, home=None):
 
 def sample(db, budget, seen, after=0, *, progress=None, fingerprints=(), window=None, repair=False):
     return selection.choose(db, budget, seen, after=after, fingerprints=fingerprints,
-                            render=h.format_row, body_text=h.row_text, metrics=progress,
+                            render=h.format_row, body_text=h.transfer_text, metrics=progress,
                             window=window, repair=repair)
 
 
@@ -1785,9 +1785,10 @@ def inject(args, progress, binary, env, archive, report, state, state_path,
         byte_limit = budget
         overhead = len((header + instruction + prep_prompt).encode()) + 256
         scope = {"revision": report["sha256"], "budget": budget, "instructions": INSTRUCTIONS_VERSION}
-        window = selection.Window(report, state.get("delivered"))
+        window = selection.Window(report, state.get("delivered"), binding=state)
         after = 0 if refresh or recategorized or repair else state.get("last_seq", 0)
         if after:
+            window.admin = bool(state.get("admin_context"))
             window.resume(state.get("open_prompt"), state.get("delivered", {}))
         if refresh and state.get("refresh_scope") == scope:
             excerpts, selected = "", []
@@ -1829,6 +1830,8 @@ def inject(args, progress, binary, env, archive, report, state, state_path,
             if selected or (correction and guide and guide in header):
                 items.append(item("assistant", header + "\n\n" + excerpts))
         if not selected and not state.get("revision"):
+            if window.roles and not any(role in selection.BASE for role in window.roles.values()):
+                raise h.TransferError("No substantive conversation excerpt was found to transfer.")
             raise h.TransferError("The configured budget cannot fit the initial context.")
         wrapped = [entry.get("item", entry) for entry in items]
         used_bytes = sum(len(part["text"].encode()) for entry in wrapped for part in entry["content"])
@@ -1852,14 +1855,17 @@ def inject(args, progress, binary, env, archive, report, state, state_path,
         state.update(uuid=sid, thread_id=thread_id, projects=projects, cwd=working_dir,
                      profile_id=h.ROOT.name, task_id=state.get("task_id") or sid)
         progress.stage("Injecting the prepared context" if items else "Saving the transfer state")
-        fingerprints = h.markers(db, selected)
+        fingerprints = h.markers(db, [n for n in selected if n not in window.supplements])
         plan = delivery.make_plan(report, thread_id, fingerprints,
                                   INSTRUCTIONS_VERSION if update_instructions else None,
                                   scope if refresh else None, bridge.stable_digest(items) if items else None)
         if selected or repair:
             plan["task_state_v1"] = index.packet()
+        if window.sent_reports:
+            plan["peer_evidence"] = window.sent_reports
         if window.roles:
             plan["open_prompt"] = window.anchor(visible.union(selected))
+            plan["admin_context"] = window.admin
         if getattr(args, "workspace_snapshot", None):
             plan["workspace_v1"] = args.workspace_snapshot
         if items:

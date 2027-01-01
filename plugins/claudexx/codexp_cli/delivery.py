@@ -27,10 +27,20 @@ def validate(plan, thread, db):
     report = history.metadata(db)
     if report["sha256"] != plan["revision"] or history.markers(db, markers) != markers:
         raise history.TransferError("The archive changed since the pending delivery. Its receipt remains intact.")
+    for seq, stamps in plan.get("peer_evidence", {}).items():
+        row = db.execute("SELECT * FROM records WHERE seq=?", (int(seq),)).fetchone()
+        if not row or row["lane"] == "other" or not set(stamps) <= dict(history.peer_evidence(row)).keys():
+            raise history.TransferError("A pending peer report could not be verified.")
 
 
 def apply(state, plan, *, uncertain=False):
     markers = plan["markers"]
+    if plan.get("peer_evidence"):
+        receipts = state.setdefault("uncertain_peer_evidence" if uncertain else "peer_evidence", {})
+        for seq, stamps in plan["peer_evidence"].items():
+            receipts[seq] = sorted(set(receipts.get(seq, ())).union(stamps))
+    if "admin_context" in plan:
+        state["admin_context"] = plan["admin_context"]
     if uncertain:
         state.pop("open_prompt", None)
         if plan["instructions_version"] is not None:
